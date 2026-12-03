@@ -601,6 +601,8 @@
     <symbol id="i-rotate" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></symbol>
+    <symbol id="i-graph" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="10.8" y2="15.2"/><line x1="15.5" y1="7.5" x2="13.2" y2="15.2"/><line x1="9" y1="6" x2="15" y2="6"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
   </svg>
 
   <!-- SIDEBAR: 5 PHÂN HỆ QUẢN TRỊ -->
@@ -630,6 +632,10 @@
       <button class="nav-btn" data-tab="history" onclick="switchTab('history')">
         <span class="nav-label"><svg class="ic"><use href="#i-chat"/></svg>Lịch sử chat</span>
         <span class="nav-count" id="cntConv">0</span>
+      </button>
+      <button class="nav-btn" data-tab="graph" onclick="switchTab('graph')">
+        <span class="nav-label"><svg class="ic"><use href="#i-graph"/></svg>Graph</span>
+        <span class="nav-count">Demo</span>
       </button>
     </nav>
 
@@ -1173,6 +1179,24 @@
             </table>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- ================================================================= -->
+    <!-- PHÂN HỆ 6: LIVE EXECUTION GRAPH (NHÚNG /graph + MỞ TOÀN MÀN HÌNH)  -->
+    <!-- ================================================================= -->
+    <section id="tab-graph" class="section">
+      <div class="page-header" style="margin-bottom:12px;">
+        <div>
+          <h1>Live Execution Graph</h1>
+          <p>Mô phỏng kiến trúc chạy theo thời gian thực với 3 kịch bản demo (chạy được cả khi tắt server tại <code>static/graph.html</code>).</p>
+        </div>
+        <a class="btn btn-icon" href="/graph" target="_blank" title="Mở toàn màn hình (/graph)" aria-label="Mở toàn màn hình">
+          <svg class="ic"><use href="#i-ext"/></svg>
+        </a>
+      </div>
+      <div class="card" style="padding:0; overflow:hidden; margin-bottom:0;">
+        <iframe id="graphFrame" src="/graph" title="Live Execution Graph" style="width:100%; height:calc(100vh - 135px); min-height:560px; border:0; display:block;"></iframe>
       </div>
     </section>
   </main>

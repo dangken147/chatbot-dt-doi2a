@@ -156,6 +156,14 @@ async def serve_dashboard():
     return FileResponse(str(index_path))
 
 
+@app.get("/graph", include_in_schema=False)
+async def serve_graph():
+    graph_path = STATIC_DIR / "graph.html"
+    if not graph_path.exists():
+        return PlainTextResponse("Không tìm thấy static/graph.html", status_code=404)
+    return FileResponse(str(graph_path))
+
+
 @app.get("/api/health")
 async def health_check() -> dict[str, Any]:
     identity = load_bot_identity()

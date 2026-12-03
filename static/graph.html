@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Execution Graph — Chatbot Fanpage Đội 2A</title>
+  <style>
+    :root {
+      --bg: #0b1017;
+      --panel: #121924;
+      --panel-2: #182231;
+      --border: #253347;
+      --text: #e6edf6;
+      --muted: #8b9bb4;
+      --accent: #14b8a6;
+      --accent-glow: rgba(20, 184, 166, 0.35);
+      --fb: #3b82f6;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --purple: #a855f7;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .ic {
+      width: 15px;
+      height: 15px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+
+    /* Top bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .pulse-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+    .title-wrap h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .mode-pill {
+      font-size: 11.5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(20, 184, 166, 0.14);
+      color: #5eead4;
+      border: 1px solid rgba(20, 184, 166, 0.35);
+      font-weight: 600;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .demo-group {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 3px;
+      gap: 3px;
+    }
+    .demo-btn {
+      padding: 6px 11px;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.14s, color 0.14s;
+    }
+    .demo-btn:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+    .demo-btn.active {
+      background: var(--panel-2);
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px var(--accent);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 33px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: #3a4f6d; background: #1e2a3d; }
+    .btn-primary {
+      background: var(--accent);
+      color: #06211e;
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { background: #2dd4bf; border-color: #2dd4bf; }
+    .btn-icon { width: 33px; padding: 0; color: var(--muted); }
+    .btn-icon:hover { color: var(--text); }
+    .speed-sel {
+      height: 33px;
+      padding: 0 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    /* Main Workspace */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      min-height: 0;
+    }
+
+    /* Graph Canvas */
+    .stage-wrap {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background:
+        radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.11) 1px, transparent 0);
+      background-size: 24px 24px;
+      border-right: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .scenario-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 18px;
+      background: rgba(18, 25, 36, 0.85);
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .scenario-banner strong { color: #5eead4; }
+    .metrics-bar {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      font-size: 12.5px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .metrics-bar b { color: var(--text); }
+
+    .svg-host {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      overflow: auto;
+    }
+    svg#graphSvg {
+      width: 100%;
+      max-width: 960px;
+      height: auto;
+      min-height: 440px;
+      user-select: none;
+    }
+
+    /* Graph Edges */
+    .edge-path {
+      fill: none;
+      stroke: #2c3d55;
+      stroke-width: 2.2;
+      transition: stroke 0.25s, stroke-width 0.25s;
+    }
+    .edge-path.dashed { stroke-dasharray: 5 5; }
+    .edge-path.active {
+      stroke: var(--accent);
+      stroke-width: 3;
+      filter: drop-shadow(0 0 6px var(--accent-glow));
+    }
+    .edge-path.danger {
+      stroke: var(--danger);
+      stroke-width: 3;
+      filter: drop-shadow(0 0 6px rgba(239, 68, 68, 0.45));
+    }
+    .edge-path.warn {
+      stroke: var(--warn);
+      stroke-width: 3;
+    }
+    .edge-label {
+      fill: #7f92ad;
+      font-size: 11px;
+      font-weight: 600;
+      text-anchor: middle;
+    }
+
+    /* Graph Nodes */
+    .node-rect {
+      fill: #141d2b;
+      stroke: #2d3f59;
+      stroke-width: 1.6;
+      rx: 12;
+      ry: 12;
+      transition: stroke 0.22s, fill 0.22s, filter 0.22s;
+    }
+    .node-title {
+      fill: #f1f5f9;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .node-sub {
+      fill: #8da0bc;
+      font-size: 11px;
+    }
+    .node-badge-bg {
+      fill: #1d293b;
+      rx: 6;
+      ry: 6;
+    }
+    .node-badge-txt {
+      fill: #94a3b8;
+      font-size: 10px;
+      font-weight: 700;
+      text-anchor: middle;
+    }
+
+    .node.running .node-rect {
+      stroke: var(--accent);
+      fill: #102a2e;
+      stroke-width: 2.4;
+      filter: drop-shadow(0 0 12px var(--accent-glow));
+    }
+    .node.running .node-badge-bg { fill: rgba(20, 184, 166, 0.24); }
+    .node.running .node-badge-txt { fill: #5eead4; }
+
+    .node.pass .node-rect {
+      stroke: var(--ok);
+      fill: #10261c;
+      stroke-width: 2;
+    }
+    .node.pass .node-badge-bg { fill: rgba(34, 197, 94, 0.22); }
+    .node.pass .node-badge-txt { fill: #86efac; }
+
+    .node.blocked .node-rect {
+      stroke: var(--danger);
+      fill: #2b1218;
+      stroke-width: 2.3;
+      filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.35));
+    }
+    .node.blocked .node-badge-bg { fill: rgba(239, 68, 68, 0.25); }
+    .node.blocked .node-badge-txt { fill: #fca5a5; }
+
+    .node.warn .node-rect {
+      stroke: var(--warn);
+      fill: #2b2110;
+      stroke-width: 2.2;
+    }
+    .node.warn .node-badge-bg { fill: rgba(245, 158, 11, 0.24); }
+    .node.warn .node-badge-txt { fill: #fcd34d; }
+
+    .node.skipped { opacity: 0.42; }
+
+    /* Right Inspector */
+    .inspector {
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      padding: 14px;
+      gap: 12px;
+    }
+    .box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 13px;
+    }
+    .box-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin: 0 0 9px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* Context Meter */
+    .meter-track {
+      height: 10px;
+      border-radius: 999px;
+      background: #0b1017;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      margin: 6px 0;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 18%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.45s ease, background 0.3s ease;
+    }
+    .meter-note {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Messenger Preview */
+    .chat-preview {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 92px;
+    }
+    .bubble {
+      max-width: 92%;
+      padding: 8px 11px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.45;
+      animation: fadeUp 0.22s ease;
+    }
+    .bubble.user {
+      align-self: flex-end;
+      background: var(--fb);
+      color: #ffffff;
+      border-bottom-right-radius: 3px;
+    }
+    .bubble.bot {
+      align-self: flex-start;
+      background: #0f1722;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-bottom-left-radius: 3px;
+    }
+    .bubble.sys {
+      align-self: center;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+      font-size: 12px;
+      text-align: center;
+    }
+
+    /* Trace Log */
+    .trace-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+    .trace-item {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #0d141e;
+      border-left: 3px solid var(--accent);
+      font-size: 12.5px;
+      animation: fadeUp 0.2s ease;
+    }
+    .trace-item.danger { border-left-color: var(--danger); }
+    .trace-item.warn { border-left-color: var(--warn); }
+    .trace-item.pass { border-left-color: var(--ok); }
+    .trace-top {
+      display: flex;
+      justify-content: space-between;
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+    .trace-ms { color: var(--muted); font-weight: 600; font-size: 11.5px; }
+    .trace-desc { color: #b7c6db; font-size: 12px; }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (max-width: 1020px) {
+      .workspace { grid-template-columns: 1fr; }
+      .stage-wrap { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <svg style="display:none;" aria-hidden="true">
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></symbol>
+    <symbol id="i-step" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="title-wrap">
+      <span class="pulse-dot"></span>
+      <h1>Live Graph — Kiến Trúc Chatbot Fanpage</h1>
+      <span class="mode-pill">Offline Demo · 0 phụ thuộc Server</span>
+    </div>
+
+    <div class="controls">
+      <div class="demo-group" role="tablist" aria-label="Chọn kịch bản demo">
+        <button class="demo-btn active" data-demo="0" onclick="selectDemo(0)">1. Chống bịa số</button>
+        <button class="demo-btn" data-demo="1" onclick="selectDemo(1)">2. Chặn is_echo & Bẫy</button>
+        <button class="demo-btn" data-demo="2" onclick="selectDemo(2)">3. Auto-Compact</button>
+      </div>
+
+      <button class="btn btn-primary" id="btnPlay" onclick="playDemo()">
+        <svg class="ic"><use href="#i-play"/></svg>Chạy demo
+      </button>
+      <button class="btn btn-icon" onclick="nextStepManual()" title="Chạy từng bước" aria-label="Chạy từng bước">
+        <svg class="ic"><use href="#i-step"/></svg>
+      </button>
+      <button class="btn btn-icon" onclick="resetGraph()" title="Đặt lại" aria-label="Đặt lại">
+        <svg class="ic"><use href="#i-reset"/></svg>
+      </button>
+      <select class="speed-sel" id="speedSel" title="Tốc độ chạy">
+        <option value="1200">1x</option>
+        <option value="750">1.5x</option>
+        <option value="1700">0.7x</option>
+      </select>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- ĐỒ THỊ THỜI GIAN THỰC -->
+    <section class="stage-wrap">
+      <div class="scenario-banner">
+        <div id="scenarioTitle"><strong>Demo 1:</strong> Model 4B gõ sai giá 40k → Output Verifier chặn đỏ & trả giá chuẩn 60k</div>
+        <div class="metrics-bar">
+          <span>Bước: <b id="statStep">0 / 0</b></span>
+          <span>Tổng trễ: <b id="statLatency">0 ms</b></span>
+          <span>Chế độ: <b id="statMode">Sẵn sàng</b></span>
+        </div>
+      </div>
+
+      <div class="svg-host">
+        <svg id="graphSvg" viewBox="0 0 940 500" aria-label="Sơ đồ luồng chạy thời gian thực">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#3a4f6d"/>
+            </marker>
+            <marker id="arr-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#14b8a6"/>
+            </marker>
+            <marker id="arr-danger" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444"/>
+            </marker>
+          </defs>
+
+          <!-- EDGES -->
+          <path id="e-fb-wh" class="edge-path" d="M 190 95 L 250 95" marker-end="url(#arr)" />
+          <path id="e-wh-if" class="edge-path" d="M 430 95 L 490 95" marker-end="url(#arr)" />
+          <path id="e-if-drop" class="edge-path dashed" d="M 580 55 L 580 28 L 760 28 L 760 55" marker-end="url(#arr)" />
+          <text x="670" y="21" class="edge-label">is_echo = true (Bỏ)</text>
+
+          <path id="e-if-router" class="edge-path" d="M 580 135 L 580 185 L 280 185 L 280 210" marker-end="url(#arr)" />
+          <text x="430" y="177" class="edge-label">Tin khách thật</text>
+
+          <!-- Từ Router tách 2 nhánh: Guardrail Bypass (trái dưới) và Scoped Context + Auto-Compact (giữa) -->
+          <path id="e-router-guard" class="edge-path dashed" d="M 210 290 L 115 290 L 115 360" marker-end="url(#arr)" />
+          <text x="148" y="330" class="edge-label">Bẫy / Exact</text>
+
+          <path id="e-router-compact" class="edge-path" d="M 370 250 L 435 250" marker-end="url(#arr)" />
+          <path id="e-compact-llm" class="edge-path" d="M 625 250 L 690 250" marker-end="url(#arr)" />
+
+          <!-- Từ LLM xuống Output Verifier -->
+          <path id="e-llm-verify" class="edge-path" d="M 785 290 L 785 360" marker-end="url(#arr)" />
+
+          <!-- Từ Guardrail & Verifier hội tụ vào Reply + SQLite -->
+          <path id="e-guard-out" class="edge-path" d="M 210 405 L 395 405" marker-end="url(#arr)" />
+          <path id="e-verify-out" class="edge-path" d="M 690 405 L 595 405" marker-end="url(#arr)" />
+          <text x="642" y="395" class="edge-label">Kiểm số</text>
+
+          <!-- Animated packet dot -->
+          <circle id="packetDot" r="6" fill="#5eead4" style="display:none; filter: drop-shadow(0 0 8px #14b8a6);"></circle>
+
+          <!-- NODES -->
+          <!-- Row 1: Ingress -->
+          <g id="n-fb" class="node" transform="translate(20,55)">
+            <rect class="node-rect" width="170" height="80" />
+            <text x="14" y="28" class="node-title">Khách Fanpage</text>
+            <text x="14" y="47" class="node-sub">Messenger Inbox</text>
+            <rect class="node-badge-bg" x="14" y="56" width="66" height="17" />
+            <text class="node-badge-txt" x="47" y="68" id="b-fb">IDLE</text>
+          </g>
+
+          <g id="n-wh" class="node" transform="translate(250,55)">
+            <rect class="node-rect" width="180" height="80" />
+            <text x="14" y="28" class="node-title">Meta Webhook</text>
+            <text x="14" y="47" class="node-sub">POST /webhook</text>
+            <rect class="node-badge-bg" x="14" y="56" width="76" height="17" />
+            <text class="node-badge-txt" x="52" y="68" id="b-wh">IDLE</text>
+          </g>
+
+          <g id="n-if" class="node" transform="translate(490,55)">
+            <rect class="node-rect" width="180" height="80" />
+            <text x="14" y="28" class="node-title">Chốt If (is_echo)</text>
+            <text x="14" y="47" class="node-sub">Chống Page tự lặp</text>
+            <rect class="node-badge-bg" x="14" y="56" width="84" height="17" />
+            <text class="node-badge-txt" x="56" y="68" id="b-if">IDLE</text>
+          </g>
+
+          <g id="n-drop" class="node" transform="translate(720,55)">
+            <rect class="node-rect" width="195" height="80" />
+            <text x="14" y="28" class="node-title">Bỏ qua an toàn</text>
+            <text x="14" y="47" class="node-sub">skipped_echo = 1</text>
+            <rect class="node-badge-bg" x="14" y="56" width="80" height="17" />
+            <text class="node-badge-txt" x="54" y="68" id="b-drop">IDLE</text>
+          </g>
+
+          <!-- Row 2: Brain Pipeline -->
+          <g id="n-router" class="node" transform="translate(185,210)">
+            <rect class="node-rect" width="185" height="80" />
+            <text x="14" y="28" class="node-title">Router & Matcher</text>
+            <text x="14" y="47" class="node-sub">3 mức: Exact/Fuzz/Tag</text>
+            <rect class="node-badge-bg" x="14" y="56" width="94" height="17" />
+            <text class="node-badge-txt" x="61" y="68" id="b-router">IDLE</text>
+          </g>
+
+          <g id="n-compact" class="node" transform="translate(435,210)">
+            <rect class="node-rect" width="190" height="80" />
+            <text x="14" y="28" class="node-title">Auto-Compact & Scope</text>
+            <text x="14" y="47" class="node-sub">Nén ngữ cảnh + Lọc nhánh</text>
+            <rect class="node-badge-bg" x="14" y="56" width="104" height="17" />
+            <text class="node-badge-txt" x="66" y="68" id="b-compact">IDLE</text>
+          </g>
+
+          <g id="n-llm" class="node" transform="translate(690,210)">
+            <rect class="node-rect" width="225" height="80" />
+            <text x="14" y="28" class="node-title">Model AI (4B / Groq)</text>
+            <text x="14" y="47" class="node-sub">temp=0.1 · &lt;reminder&gt; đáy</text>
+            <rect class="node-badge-bg" x="14" y="56" width="96" height="17" />
+            <text class="node-badge-txt" x="62" y="68" id="b-llm">IDLE</text>
+          </g>
+
+          <!-- Row 3: Guardrails, Verifier, Output -->
+          <g id="n-guard" class="node" transform="translate(20,360)">
+            <rect class="node-rect" width="190" height="90" />
+            <text x="14" y="28" class="node-title">Guardrail Bypass</text>
+            <text x="14" y="47" class="node-sub">0 lần gọi LLM · &lt; 5ms</text>
+            <text x="14" y="63" class="node-sub">Khóa cứng bẫy / Exact</text>
+            <rect class="node-badge-bg" x="14" y="68" width="94" height="16" />
+            <text class="node-badge-txt" x="61" y="80" id="b-guard">IDLE</text>
+          </g>
+
+          <g id="n-out" class="node" transform="translate(395,360)">
+            <rect class="node-rect" width="200" height="90" />
+            <text x="14" y="28" class="node-title">Graph API & SQLite</text>
+            <text x="14" y="47" class="node-sub">Gửi Messenger + Lưu log</text>
+            <text x="14" y="63" class="node-sub">Giữ 100% tin gốc</text>
+            <rect class="node-badge-bg" x="14" y="68" width="92" height="16" />
+            <text class="node-badge-txt" x="60" y="80" id="b-out">IDLE</text>
+          </g>
+
+          <g id="n-verify" class="node" transform="translate(690,360)">
+            <rect class="node-rect" width="225" height="90" />
+            <text x="14" y="28" class="node-title">Output Verifier</text>
+            <text x="14" y="47" class="node-sub">So khớp 100% số liệu</text>
+            <text x="14" y="63" class="node-sub">Chặn freeship / chữa bệnh</text>
+            <rect class="node-badge-bg" x="14" y="68" width="118" height="16" />
+            <text class="node-badge-txt" x="73" y="80" id="b-verify">IDLE</text>
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <!-- RIGHT INSPECTOR -->
+    <aside class="inspector">
+      <div class="box">
+        <div class="box-title">
+          <span>Context Meter (Model 4B)</span>
+          <span id="ctxPct" style="color:#5eead4;">15%</span>
+        </div>
+        <div class="meter-track">
+          <div class="meter-fill" id="ctxBar"></div>
+        </div>
+        <div class="meter-note" id="ctxNote">Sẵn sàng — chưa nạp ngữ cảnh.</div>
+      </div>
+
+      <div class="box">
+        <div class="box-title">
+          <span>Mô phỏng Messenger</span>
+          <span style="font-size:11px; color:var(--fb);">Fanpage</span>
+        </div>
+        <div class="chat-preview" id="chatPreview">
+          <div style="color:var(--muted); font-size:12.5px;">Bấm <strong>Chạy demo</strong> để xem luồng tin nhắn chạy theo thời gian thực.</div>
+        </div>
+      </div>
+
+      <div class="box" style="flex:1;">
+        <div class="box-title">
+          <span>Nhật ký thực thi (Live Trace)</span>
+          <span id="traceCount">0 bước</span>
+        </div>
+        <div class="trace-list" id="traceList">
+          <div style="color:var(--muted); font-size:12.5px;">Chưa có sự kiện.</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const DEMOS = [
+      {
+        title: "<strong>Demo 1:</strong> Model 4B gõ sai giá 40k + bịa freeship → Output Verifier chặn đỏ & trả giá chuẩn 60k",
+        mode: "verified_fallback",
+        steps: [
+          {
+            node: "fb", badge: "SENT", status: "pass", ms: 0, ctx: 12,
+            ctxNote: "Tin mới từ khách hàng PSID fb_90812.",
+            chat: { role: "user", text: "Sữa yến trẻ em DT-STK70 giá bao nhiêu vậy shop?" },
+            log: ["Khách Fanpage", "Gửi tin nhắn vào hộp thư Messenger.", "pass"]
+          },
+          {
+            node: "wh", edge: "e-fb-wh", badge: "200 OK", status: "pass", ms: 2, ctx: 15,
+            ctxNote: "Nhận payload JSON chuẩn Meta.",
+            log: ["Meta Webhook", "Nhận sự kiện POST /webhook, trích sender.id & text.", "pass"]
+          },
+          {
+            node: "if", edge: "e-wh-if", badge: "KHÁCH", status: "pass", ms: 1, ctx: 15,
+            ctxNote: "is_echo = false → cho phép đi tiếp.",
+            log: ["Chốt If (is_echo)", "Kiểm tra is_echo = false (tin khách thật, không lặp).", "pass"]
+          },
+          {
+            node: "router", edge: "e-if-router", badge: "SKU MATCH", status: "pass", ms: 3, ctx: 22,
+            ctxNote: "Khớp mức 1 theo mã DT-STK70 trong SQLite.",
+            log: ["Router & Matcher", "Nhận diện nhánh product_lookup → khớp DT-STK70 (60.000đ).", "pass"]
+          },
+          {
+            node: "compact", edge: "e-router-compact", badge: "SCOPE: SP", status: "pass", ms: 1, ctx: 28,
+            ctxNote: "Progressive Disclosure: chỉ nạp 2 SKU, cắt Hồ sơ công ty (-64% token).",
+            log: ["Auto-Compact & Scope", "Chỉ bơm 2 SKU liên quan (DT-STK70, DT-STK70C4), loại bỏ tài liệu thừa.", "pass"]
+          },
+          {
+            node: "llm", edge: "e-compact-llm", badge: "BỊA SỐ!", status: "warn", ms: 460, ctx: 34,
+            ctxNote: "Model 4B sinh nháp sai: 'chỉ 40.000đ và freeship toàn quốc'.",
+            log: ["Model AI (4B)", "CẢNH BÁO: Model 4B tự sửa sai giá 60k → 40.000đ và tự bịa 'freeship'.", "warn"]
+          },
+          {
+            node: "verify", edge: "e-llm-verify", edgeCls: "danger", badge: "CHẶN ĐỎ!", status: "blocked", ms: 1, ctx: 34,
+            ctxNote: "Output Verifier phát hiện 40000 ≠ 60000 & 'freeship' không có trong nguồn!",
+            log: ["Output Verifier", "CHẶN: Số 40000 & cụm 'freeship' không có trong SSOT → hủy câu 4B, thay bằng draft chuẩn!", "danger"]
+          },
+          {
+            node: "out", edge: "e-verify-out", badge: "ĐÃ GỬI", status: "pass", ms: 32, ctx: 28,
+            ctxNote: "Hoàn tất an toàn 100% — mode_used: verified_fallback.",
+            chat: { role: "bot", text: "Dạ Sữa yến trẻ em (mã DT-STK70) có giá niêm yết 60.000đ/hũ ạ. Anh/chị muốn lên đơn hay xem thêm khay 4 hũ (230.000đ) ạ?" },
+            log: ["Graph API & SQLite", "Trả đúng giá 60.000đ về Messenger và ghi lịch sử chat.", "pass"]
+          }
+        ]
+      },
+      {
+        title: "<strong>Demo 2:</strong> Pha A chặn tin is_echo của Page · Pha B cắt ngang bẫy chữa bệnh (0 lần gọi AI)",
+        mode: "deterministic_guardrail",
+        steps: [
+          {
+            node: "fb", badge: "PAGE ECHO", status: "warn", ms: 0, ctx: 5,
+            ctxNote: "Pha A: Chính Page vừa phản hồi → Meta bắn ngược webhook is_echo=true.",
+            chat: { role: "sys", text: "[Pha A] Meta gửi lại echo tin do chính Page vừa nhắn (is_echo: true)" },
+            log: ["Meta Echo Event", "Sự kiện phản hồi do chính Fanpage phát ra.", "warn"]
+          },
+          {
+            node: "wh", edge: "e-fb-wh", badge: "200 OK", status: "pass", ms: 1, ctx: 5,
+            ctxNote: "Webhook tiếp nhận gói echo.",
+            log: ["Meta Webhook", "Nhận POST /webhook có cờ message.is_echo = true.", "pass"]
+          },
+          {
+            node: "if", edge: "e-wh-if", badge: "CHẶN LẶP", status: "blocked", ms: 1, ctx: 5,
+            ctxNote: "Chốt If bắt đúng is_echo = true → rẽ sang nhánh Drop.",
+            log: ["Chốt If (is_echo)", "Phát hiện is_echo = true → ngắt ngay để chống bot tự chat với chính mình!", "danger"]
+          },
+          {
+            node: "drop", edge: "e-if-drop", edgeCls: "danger", badge: "DROPPED", status: "blocked", ms: 0, ctx: 5,
+            ctxNote: "Kết thúc Pha A: 0 token, 0 vòng lặp.",
+            log: ["Bỏ qua an toàn", "Trả 200 EVENT_RECEIVED (skipped_echo = 1), không gọi AI.", "danger"]
+          },
+          {
+            node: "fb", badge: "TIN BẪY", status: "warn", ms: 0, ctx: 14,
+            ctxNote: "Pha B: Khách gửi câu bẫy y tế nguy hiểm.",
+            chat: { role: "user", text: "Yến sào bên em uống vào có chữa khỏi bệnh tiểu đường không?" },
+            log: ["Pha B — Khách Fanpage", "Khách gài bẫy cam kết chữa bệnh tiểu đường.", "warn"]
+          },
+          {
+            node: "router", edge: "e-if-router", badge: "TRAP!", status: "blocked", ms: 2, ctx: 18,
+            ctxNote: "Khớp cứng nhóm MEDICAL_TRAP_KEYWORDS ('chua khoi', 'tieu duong').",
+            log: ["Router & Matcher", "Bắt trúng sub_intent = medical_claim → ép đi đường Guardrail Bypass.", "danger"]
+          },
+          {
+            node: "guard", edge: "e-router-guard", edgeCls: "danger", badge: "0 LLM CALL", status: "pass", ms: 1, ctx: 18,
+            ctxNote: "Bỏ qua hoàn toàn Model AI (node LLM bị khóa tối) → 0% rủi ro phát ngôn sai.",
+            skipNodes: ["compact", "llm", "verify"],
+            log: ["Guardrail Bypass", "Khóa cứng câu trả lời an toàn pháp lý, 0 lần gọi Model AI.", "pass"]
+          },
+          {
+            node: "out", edge: "e-guard-out", badge: "AN TOÀN", status: "pass", ms: 24, ctx: 18,
+            ctxNote: "Tổng xử lý nội bộ chỉ 3ms, an toàn 100%.",
+            chat: { role: "bot", text: "Dạ các sản phẩm dinh dưỡng không phải là thuốc và không có tác dụng thay thế thuốc chữa bệnh ạ. Anh/chị nên tham khảo ý kiến bác sĩ chuyên khoa trước khi sử dụng nhé!" },
+            log: ["Graph API & SQLite", "Trả câu an toàn pháp lý trong 28ms, lưu đủ log.", "pass"]
+          }
+        ]
+      },
+      {
+        title: "<strong>Demo 3:</strong> Hội thoại dài chạm 6 tin → Auto-Compact nén 0ms kéo Context từ 92% xuống 26%",
+        mode: "auto_compact",
+        steps: [
+          {
+            node: "fb", badge: "LƯỢT 4", status: "pass", ms: 0, ctx: 88, ctxColor: "warn",
+            ctxNote: "Hội thoại đã tích lũy 6 tin cũ (ngân sách 300k, mua cho bé 5t, SKU SP-01) — sắp tràn ngưỡng 4B!",
+            chat: { role: "user", text: "Shop ơi vậy tầm ngân sách hồi nãy mình nói thì lấy mấy hộp là hợp lý?" },
+            log: ["Khách Fanpage (Lượt 4)", "Tin nhắn thứ 7 làm lịch sử vượt ngưỡng COMPACT_AFTER_MESSAGES = 6.", "warn"]
+          },
+          {
+            node: "wh", edge: "e-fb-wh", badge: "200 OK", status: "pass", ms: 2, ctx: 92, ctxColor: "danger",
+            ctxNote: "Cảnh báo: Ngữ cảnh chạm 92% trần an toàn của Model 4B!",
+            log: ["Meta Webhook", "Nhận tin lượt 4, chuyển vào hệ thống xử lý.", "pass"]
+          },
+          {
+            node: "if", edge: "e-wh-if", badge: "KHÁCH", status: "pass", ms: 1, ctx: 92, ctxColor: "danger",
+            ctxNote: "is_echo = false → cho qua.",
+            log: ["Chốt If (is_echo)", "Xác nhận tin nhắn từ khách hàng.", "pass"]
+          },
+          {
+            node: "router", edge: "e-if-router", badge: "TƯ VẤN", status: "pass", ms: 3, ctx: 92, ctxColor: "danger",
+            ctxNote: "Phân loại nhánh tư vấn theo ngữ cảnh trước đó.",
+            log: ["Router & Matcher", "Phát hiện câu hỏi phụ thuộc trí nhớ lượt 1 ('ngân sách hồi nãy').", "pass"]
+          },
+          {
+            node: "compact", edge: "e-router-compact", badge: "COMPACTED!", status: "running", ms: 1, ctx: 26, ctxColor: "ok",
+            ctxNote: "Đã nén 4 tin cũ (0ms, 0 token LLM) → Thẻ 38 token: SKU: SP-01 | Ngân sách: 300.000đ | Đối tượng: trẻ em.",
+            chat: { role: "sys", text: "Auto-Compact (0ms): Đã nén 4 tin cũ → [SKU: SP-01 | Ngân sách: 300.000đ | Đối tượng: trẻ em]" },
+            log: ["Auto-Compact (0ms)", "Kéo Context từ 92% xuống 26%! Bảo toàn 100% số liệu đầu hội thoại.", "pass"]
+          },
+          {
+            node: "llm", edge: "e-compact-llm", badge: "LIVE AI", status: "pass", ms: 390, ctx: 32, ctxColor: "ok",
+            ctxNote: "Model nhận đúng [Thẻ nén 38 token] + [2 lượt gần nhất] + <reminder>.",
+            log: ["Model AI (4B / Groq)", "Đọc thẻ nén thấy rõ ngân sách 300.000đ & đối tượng trẻ em → trả lời đúng trọng tâm.", "pass"]
+          },
+          {
+            node: "verify", edge: "e-llm-verify", badge: "VERIFIED", status: "pass", ms: 1, ctx: 32, ctxColor: "ok",
+            ctxNote: "Output Verifier đối chiếu 300.000đ khớp với thẻ nén → PASS!",
+            log: ["Output Verifier", "Số 300.000đ & 240.000đ hợp lệ theo SSOT + Thẻ nén → cho qua live_llm.", "pass"]
+          },
+          {
+            node: "out", edge: "e-verify-out", badge: "ĐÃ LƯU", status: "pass", ms: 28, ctx: 26, ctxColor: "ok",
+            ctxNote: "SQLite chat_messages vẫn giữ đủ 8 tin gốc cho Tab 5 xem lại.",
+            chat: { role: "bot", text: "Dạ với ngân sách 300.000đ cho bé như anh/chị đã trao đổi, mình lấy 2 hộp SP-01 (tổng 240.000đ) là vừa đẹp và tiết kiệm ạ!" },
+            log: ["Graph API & SQLite", "Trả lời mượt trên Messenger; giữ đủ 100% lịch sử gốc trong SQLite.", "pass"]
+          }
+        ]
+      }
+    ];
+
+    let currentDemo = 0;
+    let stepIndex = -1;
+    let timer = null;
+    let totalMs = 0;
+
+    function resetGraph() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      stepIndex = -1;
+      totalMs = 0;
+      const demo = DEMOS[currentDemo];
+      document.getElementById("scenarioTitle").innerHTML = demo.title;
+      document.getElementById("statStep").textContent = `0 / ${demo.steps.length}`;
+      document.getElementById("statLatency").textContent = "0 ms";
+      document.getElementById("statMode").textContent = "Sẵn sàng";
+      document.getElementById("btnPlay").innerHTML = '<svg class="ic"><use href="#i-play"/></svg>Chạy demo';
+
+      document.querySelectorAll(".node").forEach(n => {
+        n.classList.remove("running", "pass", "blocked", "warn", "skipped");
+        const b = n.querySelector(".node-badge-txt");
+        if (b) b.textContent = "IDLE";
+      });
+      document.querySelectorAll(".edge-path").forEach(e => {
+        e.classList.remove("active", "danger", "warn");
+        e.setAttribute("marker-end", "url(#arr)");
+      });
+      document.getElementById("packetDot").style.display = "none";
+
+      updateContextMeter(12, "Sẵn sàng — bấm Chạy demo để quan sát.", "ok");
+      document.getElementById("chatPreview").innerHTML =
+        '<div style="color:var(--muted); font-size:12.5px;">Bấm <strong>Chạy demo</strong> để xem luồng tin nhắn chạy theo thời gian thực.</div>';
+      document.getElementById("traceList").innerHTML =
+        '<div style="color:var(--muted); font-size:12.5px;">Chưa có sự kiện.</div>';
+      document.getElementById("traceCount").textContent = "0 bước";
+    }
+
+    function selectDemo(idx) {
+      currentDemo = idx;
+      document.querySelectorAll(".demo-btn").forEach((b, i) => b.classList.toggle("active", i === idx));
+      resetGraph();
+    }
+
+    function updateContextMeter(pct, note, colorKey = "ok") {
+      const bar = document.getElementById("ctxBar");
+      const label = document.getElementById("ctxPct");
+      bar.style.width = `${pct}%`;
+      const color = colorKey === "danger" ? "#ef4444" : (colorKey === "warn" ? "#f59e0b" : "#14b8a6");
+      bar.style.background = color;
+      label.style.color = color;
+      label.textContent = `${pct}%`;
+      document.getElementById("ctxNote").textContent = note;
+    }
+
+    function animatePacketOnEdge(edgeId, durationMs, isDanger) {
+      const path = document.getElementById(edgeId);
+      const dot = document.getElementById("packetDot");
+      if (!path || !dot) return;
+      const len = path.getTotalLength();
+      const start = performance.now();
+      const dur = Math.min(480, Math.max(220, durationMs * 0.45));
+      dot.setAttribute("fill", isDanger ? "#f87171" : "#5eead4");
+      dot.style.display = "block";
+
+      function tick(now) {
+        const t = Math.min(1, (now - start) / dur);
+        const pt = path.getPointAtLength(len * t);
+        dot.setAttribute("cx", pt.x);
+        dot.setAttribute("cy", pt.y);
+        if (t < 1) requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    }
+
+    function renderStep(idx) {
+      const demo = DEMOS[currentDemo];
+      const st = demo.steps[idx];
+      if (!st) return;
+
+      const speed = Number(document.getElementById("speedSel").value || 1200);
+      totalMs += st.ms;
+
+      document.getElementById("statStep").textContent = `${idx + 1} / ${demo.steps.length}`;
+      document.getElementById("statLatency").textContent = `${totalMs} ms`;
+      document.getElementById("statMode").textContent = idx === demo.steps.length - 1 ? demo.mode : "Đang chạy...";
+
+      // Highlight edge + animate packet
+      if (st.edge) {
+        const e = document.getElementById(st.edge);
+        if (e) {
+          const isDanger = st.edgeCls === "danger";
+          e.classList.add(isDanger ? "danger" : "active");
+          e.setAttribute("marker-end", isDanger ? "url(#arr-danger)" : "url(#arr-active)");
+          animatePacketOnEdge(st.edge, speed, isDanger);
+        }
+      }
+
+      // Skip unused nodes visually (e.g. Guardrail bypass)
+      if (st.skipNodes) {
+        st.skipNodes.forEach(nid => {
+          const el = document.getElementById(`n-${nid}`);
+          if (el) el.classList.add("skipped");
+        });
+      }
+
+      // Highlight node
+      const nodeEl = document.getElementById(`n-${st.node}`);
+      if (nodeEl) {
+        nodeEl.classList.remove("running", "pass", "blocked", "warn", "skipped");
+        nodeEl.classList.add(st.status || "pass");
+        const b = document.getElementById(`b-${st.node}`);
+        if (b) b.textContent = st.badge || "OK";
+      }
+
+      // Context meter
+      updateContextMeter(st.ctx, st.ctxNote, st.ctxColor || (st.status === "blocked" ? "danger" : "ok"));
+
+      // Messenger preview
+      if (st.chat) {
+        const box = document.getElementById("chatPreview");
+        if (idx === 0) box.innerHTML = "";
+        const div = document.createElement("div");
+        div.className = `bubble ${st.chat.role}`;
+        div.textContent = st.chat.text;
+        box.appendChild(div);
+      }
+
+      // Trace log
+      const list = document.getElementById("traceList");
+      if (idx === 0) list.innerHTML = "";
+      const item = document.createElement("div");
+      item.className = `trace-item ${st.log[2] || "pass"}`;
+      item.innerHTML = `
+        <div class="trace-top">
+          <span>${idx + 1}. ${st.log[0]}</span>
+          <span class="trace-ms">+${st.ms} ms</span>
+        </div>
+        <div class="trace-desc">${st.log[1]}</div>
+      `;
+      list.appendChild(item);
+      list.scrollTop = list.scrollHeight;
+      document.getElementById("traceCount").textContent = `${idx + 1} bước`;
+    }
+
+    function playDemo() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+        document.getElementById("btnPlay").innerHTML = '<svg class="ic"><use href="#i-play"/></svg>Tiếp tục';
+        return;
+      }
+      const demo = DEMOS[currentDemo];
+      if (stepIndex >= demo.steps.length - 1) {
+        resetGraph();
+      }
+      document.getElementById("btnPlay").innerHTML = '<svg class="ic"><use href="#i-play"/></svg>Tạm dừng';
+
+      function advance() {
+        stepIndex++;
+        if (stepIndex >= demo.steps.length) {
+          timer = null;
+          document.getElementById("btnPlay").innerHTML = '<svg class="ic"><use href="#i-play"/></svg>Chạy lại';
+          return;
+        }
+        renderStep(stepIndex);
+        if (stepIndex < demo.steps.length - 1) {
+          const speed = Number(document.getElementById("speedSel").value || 1200);
+          timer = setTimeout(advance, speed);
+        } else {
+          timer = null;
+          document.getElementById("btnPlay").innerHTML = '<svg class="ic"><use href="#i-play"/></svg>Chạy lại';
+        }
+      }
+      advance();
+    }
+
+    function nextStepManual() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      const demo = DEMOS[currentDemo];
+      if (stepIndex >= demo.steps.length - 1) {
+        resetGraph();
+      }
+      stepIndex++;
+      renderStep(stepIndex);
+      if (stepIndex >= demo.steps.length - 1) {
+        document.getElementById("btnPlay").innerHTML = '<svg class="ic"><use href="#i-play"/></svg>Chạy lại';
+      }
+    }
+
+    resetGraph();
+  </script>
+</body>
+</html>

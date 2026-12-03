@@ -90,6 +90,7 @@ def test_00_real_workspace_stays_empty_shell():
 
     client = TestClient(main_mod.app)
     assert client.get("/").status_code == 200
+    assert client.get("/graph").status_code == 200
     assert client.get("/shop-demo").status_code == 404
     h = client.get("/api/health").json()
     assert h["products_count"] == 0
