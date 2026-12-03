@@ -12,6 +12,32 @@ from app.pricing import normalize_text
 
 MAX_LLM_REPLY_CHARS = 450
 
+_REASONING_MODEL_HINTS = ("gpt-oss", "deepseek-r1", "qwq", "thinking", "/o1", "/o3")
+
+
+def is_reasoning_model(model_name: str) -> bool:
+    low = (model_name or "").strip().lower()
+    return any(h in low for h in _REASONING_MODEL_HINTS) or low.startswith(("o1", "o3"))
+
+
+def build_llm_payload(
+    model: str,
+    messages: list[dict[str, str]],
+    max_tokens: int = 220,
+    temperature: float = 0.1,
+) -> dict[str, Any]:
+    """Dựng payload OpenAI-compatible; tự động tối ưu cho reasoning model (gpt-oss, r1...) tránh rỗng content."""
+    reasoning = is_reasoning_model(model)
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max(max_tokens, 512) if reasoning else max_tokens,
+    }
+    if reasoning:
+        payload["reasoning_effort"] = "low"
+    return payload
+
 UNSAFE_MEDICAL_PHRASES = (
     "chua khoi",
     "tri dut diem",
@@ -178,12 +204,12 @@ async def generate_llm_reply(
         "Authorization": f"Bearer {settings.llm_api_key}",
         "Content-Type": "application/json",
     }
-    payload: dict[str, Any] = {
-        "model": settings.llm_model,
-        "messages": messages,
-        "temperature": 0.1,
-        "max_tokens": 220,
-    }
+    payload = build_llm_payload(
+        model=settings.llm_model,
+        messages=messages,
+        max_tokens=220,
+        temperature=0.1,
+    )
 
     try:
         async with httpx.AsyncClient(timeout=settings.llm_timeout_sec) as client:

@@ -28,6 +28,7 @@ from app.config import (
 )
 from app.database import Database
 from app.engine import ChatEngine, format_compact_summary
+from app.llm_client import build_llm_payload
 
 # Đảm bảo console Windows xuất tiếng Việt UTF-8 không lỗi
 if hasattr(sys.stdout, "reconfigure"):
@@ -391,11 +392,12 @@ async def api_test_llm() -> dict[str, Any]:
         "Authorization": f"Bearer {settings.llm_api_key}",
         "Content-Type": "application/json",
     }
-    payload = {
-        "model": settings.llm_model,
-        "messages": [{"role": "user", "content": "Chào bạn, trả lời đúng 1 chữ: OK"}],
-        "max_tokens": 16,
-    }
+    payload = build_llm_payload(
+        model=settings.llm_model,
+        messages=[{"role": "user", "content": "Chào bạn, trả lời đúng 1 chữ: OK"}],
+        max_tokens=64,
+        temperature=0.0,
+    )
     try:
         async with httpx.AsyncClient(timeout=settings.llm_timeout_sec) as client:
             resp = await client.post(endpoint, headers=headers, json=payload)
