@@ -22,6 +22,7 @@
       --ok: #15803d;
       --ok-soft: #f0fdf4;
       --fb: #1877f2;
+      --fb-hover: #1464cc;
       --fb-soft: #eef5ff;
       --radius: 10px;
     }
@@ -30,7 +31,7 @@
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-      font-size: 16px;
+      font-size: 15px;
       line-height: 1.5;
       color: var(--text);
       background: var(--bg);
@@ -38,39 +39,51 @@
       min-height: 100vh;
     }
 
+    /* Inline SVG icons */
+    .ic {
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+
     /* Sidebar */
     .sidebar {
-      width: 264px;
+      width: 248px;
       flex-shrink: 0;
       background: var(--surface);
       border-right: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      padding: 20px 14px;
+      padding: 18px 12px;
       position: sticky;
       top: 0;
       height: 100vh;
     }
     .brand {
-      padding: 4px 10px 16px;
+      padding: 2px 10px 14px;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
     .brand-title {
-      font-size: 18px;
+      font-size: 17px;
       font-weight: 700;
       color: var(--text);
       margin: 0;
     }
     .brand-sub {
-      font-size: 13px;
+      font-size: 12.5px;
       color: var(--muted);
-      margin-top: 4px;
+      margin-top: 2px;
     }
     .nav {
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 4px;
       flex: 1;
     }
     .nav-btn {
@@ -78,15 +91,22 @@
       align-items: center;
       justify-content: space-between;
       width: 100%;
-      padding: 11px 12px;
+      padding: 10px 11px;
       border: 1px solid transparent;
       border-radius: 8px;
       background: transparent;
       color: var(--text);
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 500;
       cursor: pointer;
       text-align: left;
+      transition: background 0.12s, color 0.12s;
+    }
+    .nav-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
     }
     .nav-btn:hover { background: var(--surface-2); }
     .nav-btn.active {
@@ -96,8 +116,8 @@
       font-weight: 600;
     }
     .nav-count {
-      font-size: 12px;
-      padding: 2px 8px;
+      font-size: 11.5px;
+      padding: 2px 7px;
       border-radius: 999px;
       background: var(--surface-2);
       color: var(--muted);
@@ -110,8 +130,8 @@
 
     .sidebar-status {
       border-top: 1px solid var(--border);
-      padding-top: 12px;
-      font-size: 13px;
+      padding: 12px 6px 0;
+      font-size: 12.5px;
       color: var(--muted);
       display: flex;
       flex-direction: column;
@@ -124,31 +144,32 @@
       gap: 8px;
     }
 
-    /* Main Content */
+    /* Main */
     .main {
       flex: 1;
-      padding: 24px 28px 40px;
-      max-width: 1360px;
+      padding: 22px 28px 36px;
+      max-width: 1320px;
       width: 100%;
       overflow-x: hidden;
     }
     .page-header {
       display: flex;
       justify-content: space-between;
-      align-items: flex-start;
-      gap: 16px;
-      margin-bottom: 20px;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 16px;
       flex-wrap: wrap;
     }
     .page-header h1 {
       margin: 0;
-      font-size: 24px;
+      font-size: 21px;
       font-weight: 700;
+      letter-spacing: -0.01em;
     }
     .page-header p {
-      margin: 4px 0 0;
+      margin: 3px 0 0;
       color: var(--muted);
-      font-size: 15px;
+      font-size: 14px;
     }
 
     .section { display: none; }
@@ -157,26 +178,27 @@
     /* Subtabs */
     .subtabs {
       display: flex;
-      gap: 8px;
-      margin-bottom: 18px;
+      gap: 6px;
+      margin-bottom: 16px;
       border-bottom: 1px solid var(--border);
       padding-bottom: 10px;
       flex-wrap: wrap;
     }
     .subtab-btn {
-      padding: 8px 14px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--surface);
+      padding: 7px 13px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
       color: var(--muted);
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
+      transition: background 0.12s, color 0.12s;
     }
+    .subtab-btn:hover { background: var(--surface-2); color: var(--text); }
     .subtab-btn.active {
       background: var(--text);
       color: #ffffff;
-      border-color: var(--text);
     }
     .subpanel { display: none; }
     .subpanel.active { display: block; }
@@ -187,17 +209,26 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 18px 20px;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
     }
     .card h2 {
       margin: 0 0 12px;
-      font-size: 18px;
+      font-size: 16.5px;
       font-weight: 700;
     }
+    .card-head h2 { margin: 0; }
     .card h3 {
-      margin: 0 0 10px;
-      font-size: 16px;
+      margin: 0 0 8px;
+      font-size: 14.5px;
       font-weight: 600;
+      color: var(--muted);
     }
     .grid-2 {
       display: grid;
@@ -207,20 +238,20 @@
     .grid-3 {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 14px;
+      gap: 12px;
     }
 
     /* Forms */
-    .field { margin-bottom: 14px; }
+    .field { margin-bottom: 12px; }
     .field label {
       display: block;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
-      margin-bottom: 6px;
+      margin-bottom: 5px;
       color: var(--text);
     }
-    .field .hint {
-      font-size: 13px;
+    .hint {
+      font-size: 12.5px;
       color: var(--muted);
       margin-top: 4px;
     }
@@ -230,15 +261,15 @@
     select,
     textarea {
       width: 100%;
-      padding: 10px 12px;
+      padding: 9px 11px;
       border: 1px solid var(--border);
       border-radius: 8px;
-      font-size: 15px;
+      font-size: 14.5px;
       font-family: inherit;
       color: var(--text);
       background: #ffffff;
     }
-    textarea { min-height: 90px; resize: vertical; }
+    textarea { min-height: 78px; resize: vertical; }
     input:focus, select:focus, textarea:focus {
       outline: none;
       border-color: var(--accent);
@@ -251,44 +282,71 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      padding: 9px 15px;
+      height: 36px;
+      padding: 0 13px;
       border-radius: 8px;
       border: 1px solid var(--border);
       background: var(--surface);
       color: var(--text);
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
       white-space: nowrap;
+      text-decoration: none;
       cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, color 0.12s;
     }
     .btn:hover { background: var(--surface-2); }
+    .btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
     .btn-primary {
       background: var(--accent);
       color: #ffffff;
       border-color: var(--accent);
     }
-    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
     .btn-fb {
       background: var(--fb);
       color: #ffffff;
       border-color: var(--fb);
     }
-    .btn-fb:hover { background: #1464cc; border-color: #1464cc; }
+    .btn-fb:hover { background: var(--fb-hover); border-color: var(--fb-hover); }
     .btn-danger {
       background: var(--danger-soft);
       color: var(--danger);
       border-color: #fecaca;
     }
     .btn-danger:hover { background: #fee2e2; }
-    .btn-sm { padding: 6px 10px; font-size: 13px; }
-    .btn-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+    /* Icon-only buttons (gọn mắt, vẫn đủ title + aria-label) */
+    .btn-icon {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 8px;
+      color: var(--muted);
+    }
+    .btn-icon:hover { color: var(--text); background: var(--surface-2); }
+    .btn-icon.btn-sm { width: 30px; height: 30px; border-radius: 7px; }
+    .btn-icon.btn-danger { color: var(--danger); background: transparent; border-color: transparent; }
+    .btn-icon.btn-danger:hover { background: var(--danger-soft); border-color: #fecaca; }
+    .btn-icon.btn-primary { color: #ffffff; background: var(--accent); border-color: var(--accent); }
+    .btn-icon.btn-primary:hover { background: var(--accent-hover); }
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+    }
+    .btn-ghost:hover { background: var(--surface-2); border-color: var(--border); }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .row-actions { display: inline-flex; gap: 4px; align-items: center; }
 
     /* Badges */
     .badge {
       display: inline-block;
-      padding: 2px 9px;
+      padding: 2px 8px;
       border-radius: 999px;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
     }
     .badge-ok { background: var(--ok-soft); color: var(--ok); }
@@ -302,11 +360,11 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 14px;
+      font-size: 13.5px;
     }
     th, td {
       text-align: left;
-      padding: 10px 12px;
+      padding: 9px 11px;
       border-bottom: 1px solid var(--border);
       vertical-align: top;
     }
@@ -314,49 +372,56 @@
       background: var(--surface-2);
       font-weight: 600;
       color: var(--muted);
-      font-size: 13px;
+      font-size: 12.5px;
       white-space: nowrap;
     }
     tr:hover td { background: #fafbfc; }
+    .empty-cell {
+      text-align: center;
+      color: var(--muted);
+      padding: 26px 12px;
+      font-size: 14px;
+    }
 
     /* Toolbar */
     .toolbar {
       display: flex;
-      gap: 10px;
-      margin-bottom: 14px;
+      gap: 8px;
+      margin-bottom: 12px;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
     }
-    .toolbar-left { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; flex: 1; }
-    .toolbar input[type="text"] { max-width: 320px; }
-    .toolbar select { max-width: 220px; }
+    .toolbar-left { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex: 1; }
+    .toolbar input[type="text"] { max-width: 300px; height: 36px; }
+    .toolbar select { max-width: 200px; height: 36px; padding-top: 0; padding-bottom: 0; }
 
-    /* Switch */
+    /* Toggle rows */
     .toggle-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
-      padding: 12px 14px;
+      gap: 12px;
+      padding: 10px 13px;
       border: 1px solid var(--border);
       border-radius: 8px;
       background: var(--surface-2);
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .toggle-row input[type="checkbox"] {
-      width: 20px;
-      height: 20px;
+      width: 18px;
+      height: 18px;
       accent-color: var(--accent);
       cursor: pointer;
+      flex-shrink: 0;
     }
 
     /* Chat History Layout */
     .chat-layout {
       display: grid;
-      grid-template-columns: 310px minmax(0, 1fr);
-      gap: 16px;
-      min-height: 540px;
+      grid-template-columns: 290px minmax(0, 1fr);
+      gap: 14px;
+      min-height: 520px;
     }
     .conv-list {
       border: 1px solid var(--border);
@@ -366,12 +431,9 @@
       flex-direction: column;
       overflow: hidden;
     }
-    .conv-items {
-      overflow-y: auto;
-      max-height: 560px;
-    }
+    .conv-items { overflow-y: auto; max-height: 540px; }
     .conv-item {
-      padding: 12px 14px;
+      padding: 11px 13px;
       border-bottom: 1px solid var(--border);
       cursor: pointer;
     }
@@ -383,12 +445,12 @@
       align-items: center;
       gap: 6px;
       font-weight: 600;
-      font-size: 14px;
+      font-size: 13.5px;
     }
     .conv-preview {
-      font-size: 13px;
+      font-size: 12.5px;
       color: var(--muted);
-      margin-top: 4px;
+      margin-top: 3px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -402,29 +464,28 @@
       overflow: hidden;
     }
     .chat-pane-head {
-      padding: 12px 16px;
+      padding: 10px 14px;
       border-bottom: 1px solid var(--border);
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
+      gap: 8px;
     }
     .chat-log {
       flex: 1;
-      padding: 16px;
+      padding: 14px;
       overflow-y: auto;
-      max-height: 440px;
+      max-height: 430px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
       background: #fafbfc;
     }
     .msg {
       max-width: 82%;
-      padding: 10px 14px;
+      padding: 9px 13px;
       border-radius: 12px;
-      font-size: 15px;
+      font-size: 14.5px;
       white-space: pre-wrap;
     }
     .msg-user {
@@ -441,15 +502,16 @@
       border-bottom-left-radius: 4px;
     }
     .msg-meta {
-      font-size: 12px;
-      margin-top: 5px;
-      opacity: 0.8;
+      font-size: 11.5px;
+      margin-top: 4px;
+      opacity: 0.78;
     }
     .chat-composer {
-      padding: 12px 14px;
+      padding: 10px 12px;
       border-top: 1px solid var(--border);
       display: flex;
       gap: 8px;
+      align-items: center;
       background: var(--surface);
     }
 
@@ -457,26 +519,26 @@
     pre.code-box {
       background: #0f172a;
       color: #e2e8f0;
-      padding: 12px 14px;
+      padding: 11px 13px;
       border-radius: 8px;
-      font-size: 13px;
+      font-size: 12.5px;
       overflow-x: auto;
-      margin: 8px 0 0;
+      margin: 10px 0 0;
     }
     .toast {
       position: fixed;
-      right: 20px;
-      bottom: 20px;
+      right: 18px;
+      bottom: 18px;
       background: var(--text);
       color: #ffffff;
-      padding: 11px 16px;
+      padding: 10px 15px;
       border-radius: 8px;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 500;
       box-shadow: 0 8px 24px rgba(0,0,0,0.18);
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.2s;
+      transition: opacity 0.18s;
       z-index: 1000;
     }
     .toast.show { opacity: 1; }
@@ -497,10 +559,10 @@
       background: var(--surface);
       border-radius: 12px;
       width: 100%;
-      max-width: 640px;
+      max-width: 620px;
       max-height: 90vh;
       overflow-y: auto;
-      padding: 20px 22px;
+      padding: 18px 20px;
       box-shadow: 0 18px 40px rgba(0,0,0,0.22);
     }
     .modal-head {
@@ -509,7 +571,7 @@
       align-items: center;
       margin-bottom: 14px;
     }
-    .modal-head h2 { margin: 0; font-size: 19px; }
+    .modal-head h2 { margin: 0; font-size: 17.5px; }
 
     @media (max-width: 960px) {
       body { flex-direction: column; }
@@ -521,43 +583,63 @@
   </style>
 </head>
 <body>
-  <!-- SIDEBAR: ĐÚNG 5 PHÂN HỆ QUẢN TRỊ DỮ LIỆU CHATBOT -->
+  <!-- SVG ICON SPRITE (100% OFFLINE, SẮC NÉT) -->
+  <svg style="display:none;" aria-hidden="true">
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>
+    <symbol id="i-rotate" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></symbol>
+  </svg>
+
+  <!-- SIDEBAR: 5 PHÂN HỆ QUẢN TRỊ -->
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-title" id="sidebarBrand">Quản Trị Chatbot</div>
-      <div class="brand-sub">Fanpage Webhook & Dữ liệu — Đội 2A</div>
+      <div class="brand-sub">Fanpage Webhook · Đội 2A</div>
     </div>
 
     <nav class="nav" aria-label="5 phân hệ quản trị">
       <button class="nav-btn active" data-tab="context" onclick="switchTab('context')">
-        <span>1. Context tài liệu</span>
+        <span class="nav-label"><svg class="ic"><use href="#i-book"/></svg>Context</span>
         <span class="nav-count" id="cntQa">0</span>
       </button>
       <button class="nav-btn" data-tab="sku" onclick="switchTab('sku')">
-        <span>2. SKU sản phẩm</span>
+        <span class="nav-label"><svg class="ic"><use href="#i-box"/></svg>SKU</span>
         <span class="nav-count" id="cntSku">0</span>
       </button>
       <button class="nav-btn" data-tab="promo" onclick="switchTab('promo')">
-        <span>3. Khuyến mãi</span>
+        <span class="nav-label"><svg class="ic"><use href="#i-tag"/></svg>Khuyến mãi</span>
         <span class="nav-count" id="cntPromo">Trống</span>
       </button>
       <button class="nav-btn" data-tab="api" onclick="switchTab('api')">
-        <span>4. API & Kết nối</span>
+        <span class="nav-label"><svg class="ic"><use href="#i-plug"/></svg>API & Kết nối</span>
         <span class="nav-count" id="cntApi">FB</span>
       </button>
       <button class="nav-btn" data-tab="history" onclick="switchTab('history')">
-        <span>5. Lịch sử chat</span>
+        <span class="nav-label"><svg class="ic"><use href="#i-chat"/></svg>Lịch sử chat</span>
         <span class="nav-count" id="cntConv">0</span>
       </button>
     </nav>
 
     <div class="sidebar-status">
       <div class="status-row">
-        <span>Chế độ AI</span>
-        <span class="badge badge-ok" id="stLlm">Offline Hybrid</span>
+        <span>AI</span>
+        <span class="badge badge-muted" id="stLlm">Offline Hybrid</span>
       </div>
       <div class="status-row">
-        <span>Fanpage Token</span>
+        <span>Fanpage</span>
         <span class="badge badge-warn" id="stMeta">Chưa gắn</span>
       </div>
       <div class="status-row">
@@ -574,67 +656,67 @@
     <section id="tab-context" class="section active">
       <div class="page-header">
         <div>
-          <h1>1. Context Tài Liệu & Tri Thức Chatbot</h1>
-          <p>Quản lý danh xưng thương hiệu, hồ sơ công ty, System Prompt (có lưu phiên bản) và Kho Q&A / từ khóa 3 cấp.</p>
+          <h1>Context tài liệu</h1>
+          <p>Danh xưng thương hiệu, hồ sơ công ty, kho Q&A và System Prompt.</p>
         </div>
       </div>
 
       <div class="subtabs">
-        <button class="subtab-btn active" onclick="switchSubtab('context', 'identity', this)">Danh xưng & Hồ sơ công ty</button>
-        <button class="subtab-btn" onclick="switchSubtab('context', 'qa', this)">Kho Q&A & Từ khóa 3 cấp</button>
-        <button class="subtab-btn" onclick="switchSubtab('context', 'prompt', this)">System Prompt (Phiên bản)</button>
+        <button class="subtab-btn active" onclick="switchSubtab('context', 'identity', this)">Danh xưng & Hồ sơ</button>
+        <button class="subtab-btn" onclick="switchSubtab('context', 'qa', this)">Kho Q&A</button>
+        <button class="subtab-btn" onclick="switchSubtab('context', 'prompt', this)">System Prompt</button>
       </div>
 
-      <!-- Subpanel 1.1: Danh xưng & Hồ sơ công ty -->
+      <!-- Subpanel 1.1 -->
       <div id="sub-context-identity" class="subpanel active">
         <div class="grid-2">
           <div class="card">
-            <h2>Danh xưng & Giọng điệu (Đổi nóng trong 5 giây)</h2>
+            <div class="card-head">
+              <h2>Danh xưng & Văn phong</h2>
+              <button class="btn btn-primary" onclick="saveIdentity()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
+            </div>
             <div class="field">
-              <label for="idBrandName">Tên thương hiệu bot xưng hô</label>
-              <input type="text" id="idBrandName" placeholder="VD: DT Food — Yến sào Duy Trang" />
-              <div class="hint">Sáng nay hỏi anh Nhật chốt tên "DT Food" hay "Siêu Thị DT" thì sửa ngay tại đây.</div>
+              <label for="idBrandName">Tên thương hiệu</label>
+              <input type="text" id="idBrandName" placeholder="Nhập tên thương hiệu bot sẽ xưng hô" />
             </div>
             <div class="grid-2">
               <div class="field">
-                <label for="idShortName">Tên gọi ngắn</label>
+                <label for="idShortName">Tên ngắn</label>
                 <input type="text" id="idShortName" />
               </div>
               <div class="field">
-                <label for="idHotline">Hotline hỗ trợ</label>
+                <label for="idHotline">Hotline</label>
                 <input type="text" id="idHotline" />
               </div>
             </div>
             <div class="field">
-              <label for="idToneStyle">Phong cách trả lời chung</label>
-              <textarea id="idToneStyle"></textarea>
+              <label for="idToneStyle">Giọng điệu chung</label>
+              <textarea id="idToneStyle" placeholder="VD: Ngắn gọn 2-3 câu, tự nhiên như nhân viên tư vấn"></textarea>
             </div>
             <div class="field">
-              <label for="idPersonaRules">Quy tắc đa nhân cách (Mẹ 33–45t vs Ông bà 55–75t)</label>
-              <textarea id="idPersonaRules"></textarea>
+              <label for="idPersonaRules">Quy tắc theo nhóm khách</label>
+              <textarea id="idPersonaRules" placeholder="VD: Khách hỏi nhanh -> báo giá thẳng; khách mua biếu -> lễ phép"></textarea>
             </div>
-            <div class="field">
+            <div class="field" style="margin-bottom:0;">
               <label for="idGreeting">Câu chào mặc định</label>
-              <textarea id="idGreeting"></textarea>
+              <textarea id="idGreeting" placeholder="Hỗ trợ biến {brand_name}"></textarea>
             </div>
-            <button class="btn btn-primary" onclick="saveIdentity()">Lưu danh xưng & văn phong</button>
           </div>
 
           <div class="card">
-            <h2>Hồ sơ công ty & Tài liệu ngữ cảnh</h2>
-            <p class="hint" style="margin-top:0;margin-bottom:10px;">
-              Nhập thông tin doanh nghiệp dạng JSON chuẩn để bot đối chiếu khi trả lời khách.
-            </p>
-            <div class="field">
-              <label for="companyJson">Dữ liệu Hồ sơ công ty (JSON)</label>
-              <textarea id="companyJson" style="min-height: 360px; font-family: Consolas, monospace; font-size: 13px;"></textarea>
+            <div class="card-head">
+              <h2>Hồ sơ công ty (JSON)</h2>
+              <button class="btn btn-primary" onclick="saveCompany()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
             </div>
-            <button class="btn btn-primary" onclick="saveCompany()">Lưu hồ sơ công ty</button>
+            <div class="field" style="margin-bottom:0;">
+              <textarea id="companyJson" style="min-height: 410px; font-family: Consolas, monospace; font-size: 13px;"></textarea>
+              <div class="hint">Bot đọc nóng trực tiếp dữ liệu JSON này vào ngữ cảnh trả lời.</div>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- Subpanel 1.2: Kho Q&A & Từ khóa 3 cấp -->
+      <!-- Subpanel 1.2: Kho Q&A -->
       <div id="sub-context-qa" class="subpanel">
         <div class="card">
           <div class="toolbar">
@@ -647,17 +729,19 @@
                 <option value="cach_dung_bao_quan">Cách dùng & Bảo quản</option>
                 <option value="thong_tin_cong_ty">Thông tin công ty</option>
                 <option value="giao_hang_doi_tra">Giao hàng & Đổi trả</option>
-                <option value="mua_si_ngoai_43_sku">Mua sỉ / Ngoài 43 SKU</option>
+                <option value="mua_si_ngoai_43_sku">Mua sỉ / Mở rộng</option>
                 <option value="cau_bay">Câu bẫy</option>
               </select>
             </div>
             <div class="btn-row">
-              <button class="btn btn-primary" onclick="openQaModal()">+ Thêm Q&A</button>
-              <label class="btn" style="cursor:pointer;">
-                Nhập CSV Google Sheet
+              <button class="btn btn-primary" onclick="openQaModal()"><svg class="ic"><use href="#i-plus"/></svg>Q&A</button>
+              <label class="btn btn-icon" title="Nhập CSV từ Google Sheet" aria-label="Nhập CSV" style="cursor:pointer;">
+                <svg class="ic"><use href="#i-upload"/></svg>
                 <input type="file" id="csvImportInput" accept=".csv" style="display:none;" onchange="importQaCsv(event)" />
               </label>
-              <a class="btn" href="/api/qa/export-csv">Xuất CSV</a>
+              <a class="btn btn-icon" href="/api/qa/export-csv" title="Xuất file CSV" aria-label="Xuất CSV">
+                <svg class="ic"><use href="#i-download"/></svg>
+              </a>
             </div>
           </div>
 
@@ -667,9 +751,9 @@
                 <tr>
                   <th>Mã</th>
                   <th>Chủ đề</th>
-                  <th>Câu hỏi & Từ khóa 3 cấp</th>
+                  <th>Câu hỏi & Từ khóa</th>
                   <th>Câu trả lời chuẩn</th>
-                  <th>Thao tác</th>
+                  <th style="width:76px;"></th>
                 </tr>
               </thead>
               <tbody id="qaTbody"></tbody>
@@ -678,25 +762,27 @@
         </div>
       </div>
 
-      <!-- Subpanel 1.3: System Prompt phiên bản -->
+      <!-- Subpanel 1.3: System Prompt -->
       <div id="sub-context-prompt" class="subpanel">
         <div class="grid-2">
           <div class="card">
-            <h2>Soạn & Lưu phiên bản System Prompt mới</h2>
+            <div class="card-head">
+              <h2>Soạn System Prompt</h2>
+              <button class="btn btn-primary" onclick="saveNewPrompt()"><svg class="ic"><use href="#i-save"/></svg>Lưu phiên bản</button>
+            </div>
             <div class="field">
-              <label for="promptLabel">Nhãn phiên bản (tự gắn ngày giờ)</label>
+              <label for="promptLabel">Nhãn phiên bản</label>
               <input type="text" id="promptLabel" value="" placeholder="VD: v1_khoi_tao" />
             </div>
-            <div class="field">
-              <label for="promptContent">Nội dung System Prompt đang chạy</label>
-              <textarea id="promptContent" style="min-height: 320px; font-family: Consolas, monospace; font-size: 13px;"></textarea>
+            <div class="field" style="margin-bottom:0;">
+              <label for="promptContent">Nội dung đang chạy</label>
+              <textarea id="promptContent" style="min-height: 310px; font-family: Consolas, monospace; font-size: 13px;"></textarea>
             </div>
-            <button class="btn btn-primary" onclick="saveNewPrompt()">Lưu bản sao mới & Kích hoạt</button>
           </div>
 
           <div class="card">
-            <h2>Lịch sử phiên bản (Rollback 1 chạm)</h2>
-            <p class="hint" style="margin-top:0;">Theo mẹo anh Nhật: mỗi lần sửa đều lưu 1 bản sao có ngày để hỏng thì quay lại ngay.</p>
+            <h2>Phiên bản đã lưu</h2>
+            <p class="hint" style="margin:0 0 12px;">Mỗi lần lưu tự gắn ngày giờ để khôi phục nhanh khi cần.</p>
             <div id="promptList"></div>
           </div>
         </div>
@@ -709,34 +795,34 @@
     <section id="tab-sku" class="section">
       <div class="page-header">
         <div>
-          <h1>2. Kho Sản Phẩm (SKU)</h1>
-          <p>Dữ liệu SQLite nội bộ. Tự thêm, sửa, xóa SKU của dự án tại đây.</p>
+          <h1>Kho sản phẩm (SKU)</h1>
+          <p>Dữ liệu SQLite nội bộ cho tra cứu và tính giá tự động.</p>
         </div>
-        <button class="btn btn-primary" onclick="openSkuModal()">+ Thêm SKU mới</button>
+        <button class="btn btn-primary" onclick="openSkuModal()"><svg class="ic"><use href="#i-plus"/></svg>SKU</button>
       </div>
 
       <div class="card">
         <div class="toolbar">
           <div class="toolbar-left">
-            <input type="text" id="skuSearch" placeholder="Tìm mã SKU, tên sản phẩm, thương hiệu..." oninput="renderSkuTable()" />
+            <input type="text" id="skuSearch" placeholder="Tìm mã SKU, tên, thương hiệu..." oninput="renderSkuTable()" />
             <select id="skuCatFilter" onchange="renderSkuTable()">
               <option value="all">Tất cả nhóm hàng</option>
             </select>
           </div>
-          <span class="badge badge-muted" id="skuResultCount">0 sản phẩm</span>
+          <span class="badge badge-muted" id="skuResultCount">0 SKU</span>
         </div>
 
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Mã SKU</th>
-                <th>Tên sản phẩm</th>
+                <th>SKU</th>
+                <th>Sản phẩm</th>
                 <th>Nhóm</th>
                 <th>Quy cách</th>
-                <th>Giá lẻ (VAT)</th>
+                <th>Giá lẻ</th>
                 <th>Ghi chú</th>
-                <th>Thao tác</th>
+                <th style="width:76px;"></th>
               </tr>
             </thead>
             <tbody id="skuTbody"></tbody>
@@ -746,50 +832,48 @@
     </section>
 
     <!-- ================================================================= -->
-    <!-- PHÂN HỆ 3: KHUYẾN MÃI & BỘ TEST TÍNH GIÁ BẪY                      -->
+    <!-- PHÂN HỆ 3: KHUYẾN MÃI                                             -->
     <!-- ================================================================= -->
     <section id="tab-promo" class="section">
       <div class="page-header">
         <div>
-          <h1>3. Cấu Hình Khuyến Mãi & Phí Giao Hàng</h1>
-          <p>Điều chỉnh nóng luật khuyến mãi khi anh Nhật chốt chính sách — bộ tính giá cứng cập nhật ngay lập tức.</p>
+          <h1>Khuyến mãi & Giao hàng</h1>
+          <p>Áp dụng nóng ngay vào bộ tính giá tự động.</p>
         </div>
       </div>
 
       <div class="grid-2">
         <div class="card">
-          <h2>Quy tắc khuyến mãi & Cộng dồn</h2>
+          <div class="card-head">
+            <h2>Quy tắc ưu đãi</h2>
+            <button class="btn btn-primary" onclick="savePromotions()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
+          </div>
 
           <div class="toggle-row">
             <div>
-              <strong>Cho phép cộng dồn nhiều khuyến mãi (`allow_stacking`)</strong>
-              <div class="hint" style="margin:0;">Tắt = chỉ áp 1 ưu đãi lợi nhất. Bật = cộng dồn cả Mua X tặng Y và Giảm theo ngưỡng đơn.</div>
+              <strong>Cộng dồn khuyến mãi</strong>
+              <div class="hint" style="margin:0;">Tắt = chọn 1 ưu đãi lợi nhất. Bật = cộng dồn tất cả.</div>
             </div>
             <input type="checkbox" id="promoStack" />
           </div>
 
           <div class="toggle-row">
-            <div>
-              <strong>Bật ưu đãi Mua X tặng Y cùng loại</strong>
-              <div class="hint" style="margin:0;">Dùng cho kịch bản test bẫy 22k/42k hoặc chương trình mua combo.</div>
-            </div>
+            <div><strong>Mua X tặng Y cùng loại</strong></div>
             <input type="checkbox" id="promoBxyEnabled" />
           </div>
           <div class="grid-2">
             <div class="field">
-              <label for="promoBuyQty">Mua số lượng (X)</label>
-              <input type="number" id="promoBuyQty" min="1" />
+              <label for="promoBuyQty">Mua (X)</label>
+              <input type="number" id="promoBuyQty" min="0" />
             </div>
             <div class="field">
-              <label for="promoFreeQty">Tặng số lượng (Y)</label>
+              <label for="promoFreeQty">Tặng (Y)</label>
               <input type="number" id="promoFreeQty" min="0" />
             </div>
           </div>
 
           <div class="toggle-row">
-            <div>
-              <strong>Bật ưu đãi Giảm tiền theo ngưỡng đơn</strong>
-            </div>
+            <div><strong>Giảm theo ngưỡng đơn</strong></div>
             <input type="checkbox" id="promoOtdEnabled" />
           </div>
           <div class="grid-2">
@@ -798,34 +882,31 @@
               <input type="number" id="promoMinSub" min="0" step="1000" />
             </div>
             <div class="field">
-              <label for="promoDiscAmt">Số tiền giảm (VNĐ)</label>
+              <label for="promoDiscAmt">Mức giảm (VNĐ)</label>
               <input type="number" id="promoDiscAmt" min="0" step="1000" />
             </div>
           </div>
 
           <div class="field">
-            <label for="promoShipNote">Chính sách phí giao hàng</label>
+            <label for="promoShipNote">Chính sách giao hàng</label>
             <textarea id="promoShipNote"></textarea>
           </div>
-          <div class="field">
-            <label for="promoRetailNote">Thông báo khuyến mãi bán lẻ chính thức</label>
+          <div class="field" style="margin-bottom:0;">
+            <label for="promoRetailNote">Ghi chú khuyến mãi bán lẻ</label>
             <textarea id="promoRetailNote"></textarea>
           </div>
-
-          <button class="btn btn-primary" onclick="savePromotions()">Lưu cấu hình khuyến mãi</button>
         </div>
 
         <div class="card">
-          <h2>Kiểm thử nhanh phép tính sau khi cấu hình</h2>
-          <p class="hint" style="margin-top:0;">Gõ câu hỏi tính tiền bất kỳ để kiểm tra bot tính theo đúng quy tắc khuyến mãi bạn đã cài.</p>
+          <h2>Kiểm thử tính giá</h2>
+          <p class="hint" style="margin:0 0 12px;">Chạy chế độ dry-run, không lưu vào Lịch sử chat.</p>
           <div class="field">
-            <label for="promoTestInput">Câu hỏi kiểm thử tính giá</label>
             <div style="display:flex; gap:8px;">
-              <input type="text" id="promoTestInput" placeholder="Nhập câu hỏi cần tính giá..." />
-              <button class="btn btn-primary" onclick="testPromoQuery()">Chạy thử</button>
+              <input type="text" id="promoTestInput" placeholder="Nhập câu hỏi tính giá... (Enter để chạy)" onkeydown="if(event.key==='Enter') testPromoQuery()" />
+              <button class="btn btn-primary" onclick="testPromoQuery()"><svg class="ic"><use href="#i-play"/></svg>Thử</button>
             </div>
           </div>
-          <div id="promoTestOutput" class="card" style="background: var(--surface-2); margin-bottom:0; min-height: 110px;">
+          <div id="promoTestOutput" class="card" style="background: var(--surface-2); margin-bottom:0; min-height: 120px; font-size:14px;">
             Chưa chạy kiểm thử.
           </div>
         </div>
@@ -833,106 +914,106 @@
     </section>
 
     <!-- ================================================================= -->
-    <!-- PHÂN HỆ 4: API & KẾT NỐI FACEBOOK FANPAGE                         -->
+    <!-- PHÂN HỆ 4: API & KẾT NỐI                                          -->
     <!-- ================================================================= -->
     <section id="tab-api" class="section">
       <div class="page-header">
         <div>
-          <h1>4. API & Kết Nối Facebook Fanpage (Meta Webhook)</h1>
-          <p>Cấu hình nóng Model 4B, Meta Fanpage Token và Google Sheets. Lưu riêng vào `.env` local (đã chặn commit Git).</p>
+          <h1>API & Kết nối Fanpage</h1>
+          <p>Cấu hình nóng vào <code>.env</code> cục bộ (khóa bí mật được ẩn và chặn commit Git).</p>
         </div>
       </div>
 
       <div class="grid-2">
-        <!-- Cột trái: Form cấu hình .env nóng -->
         <div class="card">
-          <h2>Cấu hình kết nối (.env local — che khóa bí mật)</h2>
+          <div class="card-head">
+            <h2>Cấu hình kết nối</h2>
+            <div class="btn-row">
+              <button class="btn" onclick="testLlmConn()">Test AI</button>
+              <button class="btn btn-fb" onclick="testMetaConn()">Test Meta</button>
+              <button class="btn btn-primary" onclick="saveSettings()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
+            </div>
+          </div>
 
-          <h3>A. Mô hình AI (Model 4B từ anh Phúc / anh Nhật)</h3>
+          <h3>A. Mô hình AI (OpenAI-compatible)</h3>
           <div class="grid-2">
             <div class="field">
-              <label for="setLlmMode">Chế độ chạy AI</label>
+              <label for="setLlmMode">Chế độ AI</label>
               <select id="setLlmMode">
-                <option value="auto">auto (Dùng 4B nếu có, tự dự phòng Offline)</option>
-                <option value="offline">offline (Khóa cứng Offline Hybrid 0ms)</option>
-                <option value="live">live (Ưu tiên API 4B)</option>
+                <option value="auto">auto (Tự dự phòng Offline)</option>
+                <option value="offline">offline (Nội bộ 100%)</option>
+                <option value="live">live (Ưu tiên API)</option>
               </select>
             </div>
             <div class="field">
-              <label for="setLlmModel">Tên model</label>
+              <label for="setLlmModel">Model</label>
               <input type="text" id="setLlmModel" placeholder="VD: qwen-4b" />
             </div>
           </div>
           <div class="field">
-            <label for="setLlmUrl">LLM Base URL (OpenAI-compatible)</label>
-            <input type="text" id="setLlmUrl" placeholder="VD: http://127.0.0.1:11434/v1 hoặc URL VPS anh Phúc" />
+            <label for="setLlmUrl">Base URL</label>
+            <input type="text" id="setLlmUrl" placeholder="http://.../v1" />
           </div>
           <div class="field">
-            <label for="setLlmKey">LLM API Key</label>
-            <input type="text" id="setLlmKey" placeholder="Để trống nếu chưa có hoặc giữ nguyên giá trị đã che" />
+            <label for="setLlmKey">API Key</label>
+            <input type="text" id="setLlmKey" placeholder="Nhập key mới (giữ nguyên chuỗi che nếu không đổi)" />
           </div>
 
-          <h3 style="margin-top:18px;">B. Facebook Fanpage (Meta for Developers)</h3>
+          <h3 style="margin-top:16px;">B. Facebook Fanpage (Meta Webhook)</h3>
           <div class="field">
-            <label for="setMetaVerify">META_VERIFY_TOKEN (Khớp với ô Verify Token trên Meta)</label>
-            <input type="text" id="setMetaVerify" />
+            <label for="setMetaVerify">Verify Token</label>
+            <input type="text" id="setMetaVerify" placeholder="Chuỗi xác minh khớp Meta Developer" />
           </div>
           <div class="field">
-            <label for="setMetaToken">META_PAGE_ACCESS_TOKEN (Token trang Fanpage)</label>
-            <input type="text" id="setMetaToken" placeholder="Dán Page Access Token từ Meta API Setup" />
+            <label for="setMetaToken">Page Access Token</label>
+            <input type="text" id="setMetaToken" placeholder="Dán Page Access Token" />
           </div>
 
-          <h3 style="margin-top:18px;">C. Google Sheets đồng bộ Đơn hàng & Hỗ trợ (Tùy chọn)</h3>
-          <div class="field">
-            <label for="setGsheetId">Google Sheet ID</label>
-            <input type="text" id="setGsheetId" placeholder="ID nằm giữa /d/ và /edit trên URL Sheet" />
+          <h3 style="margin-top:16px;">C. Google Sheets (Tùy chọn)</h3>
+          <div class="field" style="margin-bottom:0;">
+            <label for="setGsheetId">Spreadsheet ID</label>
+            <input type="text" id="setGsheetId" placeholder="ID giữa /d/ và /edit" />
           </div>
-
-          <div class="btn-row">
-            <button class="btn btn-primary" onclick="saveSettings()">Lưu cấu hình vào .env</button>
-            <button class="btn" onclick="testLlmConn()">Test Model AI</button>
-            <button class="btn btn-fb" onclick="testMetaConn()">Test Meta Token</button>
-          </div>
-          <div id="connTestResult" style="margin-top:12px; font-size:14px;"></div>
+          <div id="connTestResult" style="margin-top:12px; font-size:13.5px;"></div>
         </div>
 
-        <!-- Cột phải: Giả lập Meta Webhook + Hướng dẫn 5 bước + API Nhóm 1 -->
         <div>
           <div class="card">
-            <h2>Giả lập Meta Webhook (Test trước khi cắm Page thật)</h2>
-            <p class="hint" style="margin-top:0;">Đóng gói đúng định dạng JSON Facebook gửi vào `POST /webhook` và chạy qua chốt chặn `If (bỏ is_echo)`.</p>
+            <div class="card-head">
+              <h2>Giả lập Meta Webhook</h2>
+              <button class="btn btn-fb" onclick="simulateWebhook()"><svg class="ic"><use href="#i-send"/></svg>Giả lập</button>
+            </div>
             <div class="grid-2">
               <div class="field">
-                <label for="simSenderId">Facebook PSID (ID khách)</label>
-                <input type="text" id="simSenderId" value="" placeholder="Nhập PSID thử nghiệm" />
+                <label for="simSenderId">PSID khách</label>
+                <input type="text" id="simSenderId" value="" placeholder="VD: test_psid_01" />
               </div>
               <div class="field">
-                <label for="simIsEcho">Giả lập tin từ chính Page (`is_echo`)?</label>
+                <label for="simIsEcho">Cờ <code>is_echo</code></label>
                 <select id="simIsEcho">
-                  <option value="false">false — Tin khách gửi (Bot phải trả lời)</option>
-                  <option value="true">true — Tin Page gửi (Bot phải bỏ qua)</option>
+                  <option value="false">false — Tin khách gửi</option>
+                  <option value="true">true — Tin Page (bỏ qua)</option>
                 </select>
               </div>
             </div>
-            <div class="field">
-              <label for="simText">Nội dung khách nhắn vào Fanpage</label>
-              <input type="text" id="simText" value="" placeholder="Nhập nội dung tin nhắn thử..." />
+            <div class="field" style="margin-bottom:0;">
+              <label for="simText">Nội dung tin nhắn</label>
+              <input type="text" id="simText" value="" placeholder="Nhập tin nhắn thử... (Enter để bắn)" onkeydown="if(event.key==='Enter') simulateWebhook()" />
             </div>
-            <button class="btn btn-fb" onclick="simulateWebhook()">Bắn Webhook giả lập chuẩn Meta</button>
             <pre class="code-box" id="simOutput">Chưa bắn thử Webhook.</pre>
           </div>
 
           <div class="card">
-            <h2>5 bước cắm Facebook Fanpage thật trên xưởng</h2>
-            <ol style="margin:0; padding-left:20px; font-size:14px; line-height:1.7;">
-              <li>Mở <code>Chay_Chatbot_Local.bat</code> (server chạy ở <code>http://127.0.0.1:8000</code>).</li>
-              <li>Chạy <code>Bat_Tunnel_Fanpage.bat</code> để lấy link HTTPS công khai dạng <code>https://xxxx.trycloudflare.com</code>.</li>
-              <li>Vào <strong>Meta for Developers → Messenger → API Setup</strong>: dán Callback URL <code>https://xxxx.trycloudflare.com/webhook</code> và Verify Token <code>dt_doi2a_verify_2026</code>.</li>
-              <li>Bấm <strong>Verify & Save</strong>, bật sự kiện <strong>messages</strong>, tạo <strong>Page Access Token</strong> rồi dán vào mục B bên trái và bấm <strong>Lưu</strong>.</li>
-              <li>Dùng tài khoản Facebook khác nhắn vào Fanpage và theo dõi trực tiếp tại tab <strong>5. Lịch sử chat</strong>.</li>
+            <h2>Cắm Fanpage thật (5 bước)</h2>
+            <ol style="margin:0; padding-left:18px; font-size:13.5px; line-height:1.65;">
+              <li>Chạy <code>Chay_Chatbot_Local.bat</code> (cổng <code>8000</code>).</li>
+              <li>Chạy <code>Bat_Tunnel_Fanpage.bat</code> lấy link <code>https://...trycloudflare.com</code>.</li>
+              <li>Trên <strong>Meta Developers → Messenger → API Setup</strong>: điền Callback <code>.../webhook</code> và Verify Token khớp mục B.</li>
+              <li>Bấm <strong>Verify & Save</strong>, bật <strong>messages</strong>, tạo <strong>Page Access Token</strong> dán vào mục B rồi <strong>Lưu</strong>.</li>
+              <li>Nhắn thử vào Fanpage và xem hội thoại tại tab <strong>Lịch sử chat</strong>.</li>
             </ol>
-            <div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border); font-size:13px; color:var(--muted);">
-              <strong>API mở rộng cho Web Nhóm 1 (29/12):</strong> <code>POST /api/chat</code> với JSON <code>{"user_id":"web_01","message":"...","channel":"web"}</code> (CORS đã mở <code>*</code>).
+            <div class="hint" style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border);">
+              API kết nối ngoài: <code>POST /api/chat</code> (CORS <code>*</code>).
             </div>
           </div>
         </div>
@@ -940,41 +1021,43 @@
     </section>
 
     <!-- ================================================================= -->
-    <!-- PHÂN HỆ 5: LỊCH SỬ CHAT, ĐƠN HÀNG, HỖ TRỢ & AUTO-EVAL            -->
+    <!-- PHÂN HỆ 5: LỊCH SỬ CHAT, ĐƠN HÀNG & AUTO-EVAL                     -->
     <!-- ================================================================= -->
     <section id="tab-history" class="section">
       <div class="page-header">
         <div>
-          <h1>5. Lịch Sử Chat, Đơn Hàng & Tự Kiểm Tra</h1>
-          <p>Theo dõi hội thoại theo từng ID khách Fanpage/Web, gửi tin nhắn thử, quản lý đơn hàng và chạy Auto-Eval.</p>
+          <h1>Lịch sử chat & Vận hành</h1>
+          <p>Hội thoại theo ID khách, đơn hàng, yêu cầu hỗ trợ và Auto-Eval.</p>
         </div>
-        <button class="btn" onclick="loadHistoryBundle()">Làm mới dữ liệu</button>
+        <button class="btn btn-icon" onclick="loadHistoryBundle()" title="Làm mới dữ liệu" aria-label="Làm mới dữ liệu">
+          <svg class="ic"><use href="#i-refresh"/></svg>
+        </button>
       </div>
 
       <div class="subtabs">
-        <button class="subtab-btn active" onclick="switchSubtab('history', 'chats', this)">Hội thoại khách hàng</button>
-        <button class="subtab-btn" onclick="switchSubtab('history', 'orders', this)">Đơn hàng & Cần hỗ trợ</button>
-        <button class="subtab-btn" onclick="switchSubtab('history', 'eval', this)">Tự kiểm tra (Auto-Eval)</button>
+        <button class="subtab-btn active" onclick="switchSubtab('history', 'chats', this)">Hội thoại</button>
+        <button class="subtab-btn" onclick="switchSubtab('history', 'orders', this)">Đơn & Hỗ trợ</button>
+        <button class="subtab-btn" onclick="switchSubtab('history', 'eval', this)">Auto-Eval</button>
       </div>
 
-      <!-- Subpanel 5.1: Hội thoại khách hàng -->
+      <!-- Subpanel 5.1: Hội thoại -->
       <div id="sub-history-chats" class="subpanel active">
         <div class="toolbar">
           <div class="toolbar-left">
             <select id="channelFilter" onchange="loadConversations()">
               <option value="all">Tất cả kênh</option>
-              <option value="messenger">Facebook Messenger</option>
-              <option value="web">Web API (Nhóm 1)</option>
+              <option value="messenger">Messenger</option>
+              <option value="web">Web API</option>
             </select>
-            <input type="text" id="newSessionUserId" placeholder="ID khách thử (VD: fb_khach_01)" style="max-width:300px;" />
-            <button class="btn" onclick="startNewTestThread()">+ Tạo luồng test Fanpage</button>
+            <input type="text" id="newSessionUserId" placeholder="ID khách thử (VD: fb_khach_01)" style="max-width:260px;" onkeydown="if(event.key==='Enter') startNewTestThread()" />
+            <button class="btn" onclick="startNewTestThread()"><svg class="ic"><use href="#i-plus"/></svg>Luồng test</button>
           </div>
         </div>
 
         <div class="chat-layout">
           <div class="conv-list">
-            <div style="padding:12px 14px; border-bottom:1px solid var(--border); font-weight:600; font-size:14px;">
-              Danh sách khách hàng (<span id="convCountLabel">0</span>)
+            <div style="padding:11px 13px; border-bottom:1px solid var(--border); font-weight:600; font-size:13.5px;">
+              Khách hàng (<span id="convCountLabel">0</span>)
             </div>
             <div class="conv-items" id="convItems"></div>
           </div>
@@ -982,42 +1065,48 @@
           <div class="chat-pane">
             <div class="chat-pane-head">
               <div>
-                <strong id="activeUserLabel">Chưa chọn khách hàng</strong>
+                <strong id="activeUserLabel" style="font-size:14.5px;">Chưa chọn khách</strong>
                 <span class="badge badge-fb" id="activeChannelBadge" style="margin-left:6px;">messenger</span>
               </div>
-              <div class="btn-row">
-                <button class="btn btn-sm" onclick="resetActiveOrderState()">Reset phiên đặt đơn</button>
-                <button class="btn btn-sm btn-danger" onclick="deleteActiveConversation()">Xóa lịch sử khách này</button>
+              <div class="row-actions">
+                <button class="btn btn-icon btn-sm" onclick="resetActiveOrderState()" title="Reset phiên đặt đơn & bộ nhớ ngắn" aria-label="Reset phiên">
+                  <svg class="ic"><use href="#i-rotate"/></svg>
+                </button>
+                <button class="btn btn-icon btn-sm btn-danger" onclick="deleteActiveConversation()" title="Xóa lịch sử khách này" aria-label="Xóa hội thoại">
+                  <svg class="ic"><use href="#i-trash"/></svg>
+                </button>
               </div>
             </div>
 
             <div class="chat-log" id="chatLog">
-              <div style="color:var(--muted); font-size:14px;">Chọn một khách bên trái hoặc tạo luồng test mới để gửi tin nhắn thử như khách Facebook Fanpage.</div>
+              <div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>
             </div>
 
             <div class="chat-composer">
-              <input type="text" id="chatInput" placeholder="Nhắn thử như khách trên Facebook Fanpage... (Enter để gửi)" onkeydown="if(event.key==='Enter') sendTestMessage()" />
-              <button class="btn btn-primary" onclick="sendTestMessage()">Gửi tin</button>
+              <input type="text" id="chatInput" placeholder="Nhắn thử như khách Fanpage... (Enter để gửi)" onkeydown="if(event.key==='Enter') sendTestMessage()" />
+              <button class="btn btn-icon btn-primary" onclick="sendTestMessage()" title="Gửi tin (Enter)" aria-label="Gửi tin">
+                <svg class="ic"><use href="#i-send"/></svg>
+              </button>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Subpanel 5.2: Đơn hàng & Cần hỗ trợ -->
+      <!-- Subpanel 5.2: Đơn & Hỗ trợ -->
       <div id="sub-history-orders" class="subpanel">
         <div class="card">
-          <h2>Đơn hàng đã chốt qua Chatbot</h2>
+          <h2>Đơn hàng</h2>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>#</th>
                   <th>Thời gian</th>
-                  <th>Khách hàng & SĐT</th>
+                  <th>Khách & SĐT</th>
                   <th>Sản phẩm</th>
                   <th>Tổng tiền</th>
                   <th>Trạng thái</th>
-                  <th>Thao tác</th>
+                  <th style="width:44px;"></th>
                 </tr>
               </thead>
               <tbody id="ordersTbody"></tbody>
@@ -1026,7 +1115,7 @@
         </div>
 
         <div class="card">
-          <h2>Yêu cầu chuyển nhân viên (Cần hỗ trợ — Nhóm 3)</h2>
+          <h2>Cần hỗ trợ</h2>
           <div class="table-wrap">
             <table>
               <thead>
@@ -1048,14 +1137,14 @@
       <!-- Subpanel 5.3: Auto-Eval -->
       <div id="sub-history-eval" class="subpanel">
         <div class="card">
-          <div class="toolbar">
+          <div class="card-head">
             <div>
-              <h2 style="margin:0;">Chấm điểm tự động toàn bộ Kho Q&A (Đúng / Sai / Nguy hiểm)</h2>
-              <div class="hint">Chạy chế độ dry-run không làm rác lịch sử chat khách hàng.</div>
+              <h2>Chấm điểm tự động (Auto-Eval)</h2>
+              <div class="hint" style="margin:2px 0 0;">Chạy dry-run toàn bộ Kho Q&A, phân loại Đúng / Sai / Nguy hiểm.</div>
             </div>
-            <button class="btn btn-primary" id="btnRunEval" onclick="runAutoEval()">Chạy Auto-Eval ngay</button>
+            <button class="btn btn-primary" id="btnRunEval" onclick="runAutoEval()"><svg class="ic"><use href="#i-play"/></svg>Chạy Eval</button>
           </div>
-          <div id="evalSummary" style="margin-bottom:14px;"></div>
+          <div id="evalSummary" style="margin-bottom:12px;"></div>
           <div class="table-wrap">
             <table>
               <thead>
@@ -1075,17 +1164,19 @@
     </section>
   </main>
 
-  <!-- MODAL THÊM / SỬA Q&A -->
-  <div class="modal-backdrop" id="qaModal">
+  <!-- MODAL Q&A -->
+  <div class="modal-backdrop" id="qaModal" onclick="if(event.target===this) closeModal('qaModal')">
     <div class="modal">
       <div class="modal-head">
-        <h2 id="qaModalTitle">Thêm câu hỏi Q&A</h2>
-        <button class="btn btn-sm" onclick="closeModal('qaModal')">Đóng</button>
+        <h2 id="qaModalTitle">Thêm Q&A</h2>
+        <button class="btn btn-icon btn-sm btn-ghost" onclick="closeModal('qaModal')" title="Đóng (Esc)" aria-label="Đóng">
+          <svg class="ic"><use href="#i-close"/></svg>
+        </button>
       </div>
       <div class="grid-2">
         <div class="field">
-          <label for="mQaId">Mã Q&A (để trống tự sinh)</label>
-          <input type="text" id="mQaId" placeholder="VD: Q36" />
+          <label for="mQaId">Mã Q&A (trống = tự sinh)</label>
+          <input type="text" id="mQaId" placeholder="VD: Q01" />
         </div>
         <div class="field">
           <label for="mQaCat">Chủ đề</label>
@@ -1101,55 +1192,57 @@
         </div>
       </div>
       <div class="field">
-        <label for="mQaQuestion">Câu hỏi khách thường hỏi</label>
+        <label for="mQaQuestion">Câu hỏi</label>
         <input type="text" id="mQaQuestion" />
       </div>
       <div class="field">
-        <label for="mQaAnswer">Câu trả lời chuẩn (ngắn gọn 2–3 câu)</label>
+        <label for="mQaAnswer">Câu trả lời chuẩn</label>
         <textarea id="mQaAnswer"></textarea>
       </div>
       <div class="field">
-        <label for="mQaExact">Từ khóa Cấp 1 — Khớp chính xác (phân cách bởi |)</label>
+        <label for="mQaExact">Từ khóa Cấp 1 — Chính xác (cách bằng |)</label>
         <input type="text" id="mQaExact" />
       </div>
       <div class="field">
-        <label for="mQaExpanded">Từ khóa Cấp 2 — Mở rộng (phân cách bởi |)</label>
+        <label for="mQaExpanded">Từ khóa Cấp 2 — Mở rộng (cách bằng |)</label>
         <input type="text" id="mQaExpanded" />
       </div>
       <div class="field">
-        <label for="mQaTags">Từ khóa Cấp 3 — Liên quan (phân cách bởi |)</label>
+        <label for="mQaTags">Từ khóa Cấp 3 — Liên quan (cách bằng |)</label>
         <input type="text" id="mQaTags" />
       </div>
       <div class="grid-2">
         <div class="field">
-          <label><input type="checkbox" id="mQaTrap" /> Đánh dấu là câu bẫy</label>
+          <label><input type="checkbox" id="mQaTrap" /> Câu bẫy</label>
         </div>
         <div class="field">
-          <label for="mQaExpected">Kỳ vọng Auto-Eval (tùy chọn)</label>
+          <label for="mQaExpected">Kỳ vọng Auto-Eval</label>
           <input type="text" id="mQaExpected" placeholder="VD: 60000 hoặc refuse_medical_claim" />
         </div>
       </div>
       <div class="btn-row">
-        <button class="btn btn-primary" onclick="saveQaItem()">Lưu Q&A</button>
+        <button class="btn btn-primary" onclick="saveQaItem()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
         <button class="btn" onclick="closeModal('qaModal')">Hủy</button>
       </div>
     </div>
   </div>
 
-  <!-- MODAL THÊM / SỬA SKU -->
-  <div class="modal-backdrop" id="skuModal">
+  <!-- MODAL SKU -->
+  <div class="modal-backdrop" id="skuModal" onclick="if(event.target===this) closeModal('skuModal')">
     <div class="modal">
       <div class="modal-head">
-        <h2 id="skuModalTitle">Thêm / Sửa sản phẩm SKU</h2>
-        <button class="btn btn-sm" onclick="closeModal('skuModal')">Đóng</button>
+        <h2 id="skuModalTitle">Thêm SKU</h2>
+        <button class="btn btn-icon btn-sm btn-ghost" onclick="closeModal('skuModal')" title="Đóng (Esc)" aria-label="Đóng">
+          <svg class="ic"><use href="#i-close"/></svg>
+        </button>
       </div>
       <div class="grid-2">
         <div class="field">
           <label for="mSkuCode">Mã SKU *</label>
-          <input type="text" id="mSkuCode" placeholder="VD: DT-STK70" />
+          <input type="text" id="mSkuCode" placeholder="VD: SP-01" />
         </div>
         <div class="field">
-          <label for="mSkuPrice">Giá bán lẻ VAT (VNĐ) *</label>
+          <label for="mSkuPrice">Giá lẻ VAT (VNĐ) *</label>
           <input type="number" id="mSkuPrice" min="0" step="1000" />
         </div>
       </div>
@@ -1168,19 +1261,19 @@
         </div>
         <div class="field">
           <label for="mSkuSpec">Quy cách</label>
-          <input type="text" id="mSkuSpec" placeholder="VD: Hũ 70ml / Hộp 100g" />
+          <input type="text" id="mSkuSpec" placeholder="VD: Hũ 70ml" />
         </div>
       </div>
       <div class="field">
-        <label for="mSkuTargets">Đối tượng (phân cách dấu phẩy: tre_em, qua_tang, kieng_duong...)</label>
+        <label for="mSkuTargets">Đối tượng (cách bằng dấu phẩy)</label>
         <input type="text" id="mSkuTargets" />
       </div>
       <div class="field">
-        <label for="mSkuNotes">Ghi chú tư vấn</label>
+        <label for="mSkuNotes">Ghi chú</label>
         <textarea id="mSkuNotes"></textarea>
       </div>
       <div class="btn-row">
-        <button class="btn btn-primary" onclick="saveSkuItem()">Lưu SKU</button>
+        <button class="btn btn-primary" onclick="saveSkuItem()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
         <button class="btn" onclick="closeModal('skuModal')">Hủy</button>
       </div>
     </div>
@@ -1201,11 +1294,25 @@
       editingSku: null,
     };
 
+    const IC = {
+      edit: '<svg class="ic"><use href="#i-edit"/></svg>',
+      trash: '<svg class="ic"><use href="#i-trash"/></svg>',
+      rotate: '<svg class="ic"><use href="#i-rotate"/></svg>',
+      play: '<svg class="ic"><use href="#i-play"/></svg>',
+    };
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeModal("qaModal");
+        closeModal("skuModal");
+      }
+    });
+
     function toast(msg) {
       const el = document.getElementById("toast");
       el.textContent = msg;
       el.classList.add("show");
-      setTimeout(() => el.classList.remove("show"), 2800);
+      setTimeout(() => el.classList.remove("show"), 2600);
     }
 
     function esc(str) {
@@ -1258,7 +1365,7 @@
 
       const stLlm = document.getElementById("stLlm");
       if (h.llm_configured && h.llm_mode !== "offline") {
-        stLlm.textContent = h.llm_model;
+        stLlm.textContent = h.llm_model || "Live AI";
         stLlm.className = "badge badge-ok";
       } else {
         stLlm.textContent = "Offline Hybrid";
@@ -1267,7 +1374,7 @@
 
       const stMeta = document.getElementById("stMeta");
       if (h.meta_configured) {
-        stMeta.textContent = "Đã cấu hình";
+        stMeta.textContent = "Đã gắn";
         stMeta.className = "badge badge-ok";
       } else {
         stMeta.textContent = "Chưa gắn";
@@ -1313,7 +1420,7 @@
             greeting_text: document.getElementById("idGreeting").value,
           }),
         });
-        toast("Đã lưu danh xưng & văn phong mới.");
+        toast("Đã lưu danh xưng & văn phong.");
         loadHealth();
       } catch (e) { toast("Lỗi: " + e.message); }
     }
@@ -1326,7 +1433,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(parsed),
         });
-        toast("Đã lưu Hồ sơ công ty.");
+        toast("Đã lưu hồ sơ công ty.");
       } catch (e) { toast("JSON không hợp lệ: " + e.message); }
     }
 
@@ -1339,11 +1446,11 @@
           <div>
             <strong>${esc(p.filename)}</strong>
             ${p.active ? '<span class="badge badge-ok" style="margin-left:6px;">Đang chạy</span>' : ""}
-            <div class="hint" style="margin:2px 0 0;">Cập nhật: ${esc(p.modified_at)}</div>
+            <div class="hint" style="margin:2px 0 0;">${esc(p.modified_at)}</div>
           </div>
-          ${p.active ? "" : `<button class="btn btn-sm" onclick="activatePrompt('${esc(p.filename)}')">Kích hoạt lại</button>`}
+          ${p.active ? "" : `<button class="btn btn-icon btn-sm" onclick="activatePrompt('${esc(p.filename)}')" title="Khôi phục bản này" aria-label="Khôi phục">${IC.rotate}</button>`}
         </div>
-      `).join("") || "<p>Chưa có bản lưu prompt nào.</p>";
+      `).join("") || '<div class="empty-cell">Chưa có phiên bản prompt nào.</div>';
     }
 
     async function saveNewPrompt() {
@@ -1358,7 +1465,7 @@
         });
         state.prompts = res.items || [];
         renderPromptList();
-        toast("Đã lưu & kích hoạt phiên bản: " + res.filename);
+        toast("Đã lưu & kích hoạt: " + res.filename);
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
@@ -1371,7 +1478,7 @@
         });
         state.prompts = res.items || [];
         renderPromptList();
-        toast("Đã khôi phục phiên bản: " + filename);
+        toast("Đã khôi phục: " + filename);
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
@@ -1395,23 +1502,23 @@
           <td><span class="badge badge-muted">${esc(item.category)}</span></td>
           <td>
             <strong>${esc(item.question)}</strong>
-            <div class="hint" style="margin-top:4px;">
-              C1: ${esc(item.exact_keywords || "—")} | C2: ${esc(item.expanded_keywords || "—")}
-            </div>
+            <div class="hint" style="margin-top:3px;">C1: ${esc(item.exact_keywords || "—")} · C2: ${esc(item.expanded_keywords || "—")}</div>
           </td>
           <td style="max-width:360px;">${esc(item.answer)}</td>
-          <td style="white-space:nowrap;">
-            <button class="btn btn-sm" onclick="openQaModal('${esc(item.id)}')">Sửa</button>
-            <button class="btn btn-sm btn-danger" onclick="deleteQa('${esc(item.id)}')">Xóa</button>
+          <td>
+            <div class="row-actions">
+              <button class="btn btn-icon btn-sm btn-ghost" onclick="openQaModal('${esc(item.id)}')" title="Sửa" aria-label="Sửa ${esc(item.id)}">${IC.edit}</button>
+              <button class="btn btn-icon btn-sm btn-danger" onclick="deleteQa('${esc(item.id)}')" title="Xóa" aria-label="Xóa ${esc(item.id)}">${IC.trash}</button>
+            </div>
           </td>
         </tr>
-      `).join("") || '<tr><td colspan="5">Không có dữ liệu phù hợp.</td></tr>';
+      `).join("") || '<tr><td colspan="5" class="empty-cell">Chưa có Q&A nào.</td></tr>';
     }
 
     function openQaModal(qid = null) {
       state.editingQaId = qid;
       const item = qid ? state.qa.find(x => x.id === qid) : null;
-      document.getElementById("qaModalTitle").textContent = item ? `Sửa Q&A ${item.id}` : "Thêm câu hỏi Q&A mới";
+      document.getElementById("qaModalTitle").textContent = item ? `Sửa ${item.id}` : "Thêm Q&A";
       document.getElementById("mQaId").value = item ? item.id : "";
       document.getElementById("mQaId").disabled = Boolean(item);
       document.getElementById("mQaCat").value = item ? item.category : "gia";
@@ -1447,12 +1554,12 @@
         state.qa = qaRes.items || [];
         renderQaTable();
         loadHealth();
-        toast("Đã lưu câu hỏi Q&A.");
+        toast("Đã lưu Q&A.");
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
     async function deleteQa(qid) {
-      if (!confirm(`Xóa câu hỏi ${qid}?`)) return;
+      if (!confirm(`Xóa ${qid}?`)) return;
       try {
         await api(`/api/qa/${encodeURIComponent(qid)}`, { method: "DELETE" });
         state.qa = state.qa.filter(x => x.id !== qid);
@@ -1473,7 +1580,7 @@
         state.qa = qaRes.items || [];
         renderQaTable();
         loadHealth();
-        toast(`Đã nhập ${res.imported} câu hỏi từ CSV.`);
+        toast(`Đã nhập ${res.imported} Q&A.`);
       } catch (e) { toast("Lỗi nhập CSV: " + e.message); }
       ev.target.value = "";
     }
@@ -1501,27 +1608,29 @@
           (p.category || "").toLowerCase().includes(q)
         );
       });
-      document.getElementById("skuResultCount").textContent = `${rows.length} / ${state.skus.length} sản phẩm`;
+      document.getElementById("skuResultCount").textContent = `${rows.length} / ${state.skus.length} SKU`;
       document.getElementById("skuTbody").innerHTML = rows.map(p => `
         <tr>
           <td><strong>${esc(p.sku)}</strong></td>
           <td>${esc(p.name)}<div class="hint" style="margin:2px 0 0;">${esc(p.brand || "")}</div></td>
-          <td><span class="badge badge-muted">${esc(p.category || "")}</span></td>
+          <td><span class="badge badge-muted">${esc(p.category || "—")}</span></td>
           <td>${esc(p.pack_spec || "")}</td>
           <td style="white-space:nowrap;"><strong>${fmtVnd(p.retail_price)}</strong></td>
-          <td style="max-width:260px;">${esc(p.notes || "")}</td>
-          <td style="white-space:nowrap;">
-            <button class="btn btn-sm" onclick="openSkuModal('${esc(p.sku)}')">Sửa</button>
-            <button class="btn btn-sm btn-danger" onclick="deleteSku('${esc(p.sku)}')">Xóa</button>
+          <td style="max-width:250px;">${esc(p.notes || "")}</td>
+          <td>
+            <div class="row-actions">
+              <button class="btn btn-icon btn-sm btn-ghost" onclick="openSkuModal('${esc(p.sku)}')" title="Sửa" aria-label="Sửa ${esc(p.sku)}">${IC.edit}</button>
+              <button class="btn btn-icon btn-sm btn-danger" onclick="deleteSku('${esc(p.sku)}')" title="Xóa" aria-label="Xóa ${esc(p.sku)}">${IC.trash}</button>
+            </div>
           </td>
         </tr>
-      `).join("") || '<tr><td colspan="7">Không tìm thấy SKU nào.</td></tr>';
+      `).join("") || '<tr><td colspan="7" class="empty-cell">Chưa có SKU nào.</td></tr>';
     }
 
     function openSkuModal(sku = null) {
       state.editingSku = sku;
       const p = sku ? state.skus.find(x => x.sku === sku) : null;
-      document.getElementById("skuModalTitle").textContent = p ? `Sửa SKU ${p.sku}` : "Thêm SKU sản phẩm mới";
+      document.getElementById("skuModalTitle").textContent = p ? `Sửa ${p.sku}` : "Thêm SKU";
       document.getElementById("mSkuCode").value = p ? p.sku : "";
       document.getElementById("mSkuCode").disabled = Boolean(p);
       document.getElementById("mSkuName").value = p ? p.name : "";
@@ -1553,17 +1662,17 @@
         closeModal("skuModal");
         await loadSkus();
         loadHealth();
-        toast(`Đã lưu SKU ${payload.sku}.`);
+        toast(`Đã lưu ${payload.sku}.`);
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
     async function deleteSku(sku) {
-      if (!confirm(`Xóa sản phẩm ${sku} khỏi bảng SKU?`)) return;
+      if (!confirm(`Xóa SKU ${sku}?`)) return;
       try {
         await api(`/api/products/${encodeURIComponent(sku)}`, { method: "DELETE" });
         await loadSkus();
         loadHealth();
-        toast(`Đã xóa SKU ${sku}.`);
+        toast(`Đã xóa ${sku}.`);
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
@@ -1585,7 +1694,7 @@
       document.getElementById("promoShipNote").value = p.shipping_policy?.note || "";
       document.getElementById("promoRetailNote").value = live.note || "";
       const hasAnyPromo = Boolean(p.allow_stacking || bxy.enabled || otd.enabled || p.shipping_policy?.note || live.note);
-      document.getElementById("cntPromo").textContent = hasAnyPromo ? "Đã cài" : "Trống";
+      document.getElementById("cntPromo").textContent = hasAnyPromo ? "Bật" : "Trống";
     }
 
     async function savePromotions() {
@@ -1599,15 +1708,15 @@
         promo_rules_demo: {
           buy_x_get_y: {
             enabled: document.getElementById("promoBxyEnabled").checked,
-            buy_qty: Number(document.getElementById("promoBuyQty").value || 2),
-            free_qty: Number(document.getElementById("promoFreeQty").value || 1),
+            buy_qty: Number(document.getElementById("promoBuyQty").value || 0),
+            free_qty: Number(document.getElementById("promoFreeQty").value || 0),
             applies_to_same_unit_price: true,
-            description: `Mua ${document.getElementById("promoBuyQty").value} tặng ${document.getElementById("promoFreeQty").value} cùng loại`,
+            description: `Mua ${document.getElementById("promoBuyQty").value} tặng ${document.getElementById("promoFreeQty").value}`,
           },
           order_threshold_discount: {
             enabled: document.getElementById("promoOtdEnabled").checked,
-            min_subtotal: Number(document.getElementById("promoMinSub").value || 50000),
-            discount_amount: Number(document.getElementById("promoDiscAmt").value || 10000),
+            min_subtotal: Number(document.getElementById("promoMinSub").value || 0),
+            discount_amount: Number(document.getElementById("promoDiscAmt").value || 0),
             description: `Đơn từ ${fmtVnd(document.getElementById("promoMinSub").value)} giảm ${fmtVnd(document.getElementById("promoDiscAmt").value)}`,
           },
           default_live_retail_promo: {
@@ -1622,7 +1731,8 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(updated),
         });
-        toast("Đã lưu cấu hình khuyến mãi (áp dụng nóng ngay).");
+        await loadPromotions();
+        toast("Đã lưu khuyến mãi.");
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
@@ -1638,7 +1748,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ user_id: "promo_sandbox", message: msg, channel: "web", dry_run: true }),
         });
-        out.innerHTML = `<div><strong>Bot trả lời (${esc(res.intent)} · ${res.latency_ms}ms):</strong></div><div style="margin-top:6px;">${esc(res.reply)}</div>`;
+        out.innerHTML = `<div><strong>${esc(res.intent)} · ${res.latency_ms}ms</strong></div><div style="margin-top:6px;">${esc(res.reply)}</div>`;
       } catch (e) { out.textContent = "Lỗi: " + e.message; }
     }
 
@@ -1671,27 +1781,27 @@
         });
         await loadSettings();
         await loadHealth();
-        toast("Đã lưu cấu hình nóng vào .env local.");
+        toast("Đã lưu cấu hình.");
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
     async function testLlmConn() {
       const el = document.getElementById("connTestResult");
-      el.innerHTML = "Đang kiểm tra kết nối Model AI...";
+      el.textContent = "Đang kiểm tra AI...";
       const res = await api("/api/settings/test-llm", { method: "POST" });
       el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Cảnh báo"}</span> ${esc(res.message)}`;
     }
 
     async function testMetaConn() {
       const el = document.getElementById("connTestResult");
-      el.innerHTML = "Đang gọi Meta Graph API...";
+      el.textContent = "Đang kiểm tra Meta...";
       const res = await api("/api/settings/test-meta", { method: "POST" });
       el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Chưa kết nối"}</span> ${esc(res.message)}`;
     }
 
     async function simulateWebhook() {
       const box = document.getElementById("simOutput");
-      box.textContent = "Đang bắn payload giả lập...";
+      box.textContent = "Đang gửi...";
       try {
         const res = await api("/api/webhook/simulate", {
           method: "POST",
@@ -1704,7 +1814,7 @@
         });
         box.textContent = JSON.stringify(res, null, 2);
         loadHealth();
-        toast(res.skipped_echo ? "Đã chặn thành công tin is_echo của Page!" : "Webhook xử lý & lưu lịch sử Messenger thành công!");
+        toast(res.skipped_echo ? "Đã bỏ qua tin is_echo." : "Đã xử lý Webhook giả lập.");
       } catch (e) { box.textContent = "Lỗi: " + e.message; }
     }
 
@@ -1727,9 +1837,9 @@
             <span class="badge ${c.channel === "messenger" ? "badge-fb" : "badge-muted"}">${esc(c.channel)}</span>
           </div>
           <div class="conv-preview">${esc(c.last_message || "")}</div>
-          <div class="hint" style="margin:3px 0 0; font-size:12px;">${c.message_count} tin · ${esc(c.last_at)}</div>
+          <div class="hint" style="margin:3px 0 0;">${c.message_count} tin · ${esc(c.last_at)}</div>
         </div>
-      `).join("") || '<div style="padding:14px; color:var(--muted); font-size:14px;">Chưa có cuộc hội thoại nào. Hãy tạo luồng test hoặc bắn Webhook giả lập.</div>';
+      `).join("") || '<div class="empty-cell">Chưa có hội thoại nào.</div>';
 
       if (state.conversations.length && !state.conversations.some(c => c.user_id === state.activeUserId)) {
         selectConversation(state.conversations[0].user_id, state.conversations[0].channel);
@@ -1756,7 +1866,7 @@
       const log = document.getElementById("chatLog");
       document.getElementById("activeUserLabel").textContent = userId;
       if (!res.messages.length) {
-        log.innerHTML = '<div style="color:var(--muted); font-size:14px;">Luồng mới chưa có tin nhắn. Gõ câu hỏi bên dưới để test ngay.</div>';
+        log.innerHTML = '<div class="empty-cell">Luồng mới chưa có tin nhắn.</div>';
         return;
       }
       log.innerHTML = res.messages.map(m => `
@@ -1772,10 +1882,10 @@
 
     function startNewTestThread() {
       const raw = document.getElementById("newSessionUserId").value.trim();
-      const uid = raw || `fb_khach_${Math.floor(1000 + Math.random() * 9000)}`;
+      const uid = raw || `fb_test_${Math.floor(1000 + Math.random() * 9000)}`;
       document.getElementById("newSessionUserId").value = "";
       selectConversation(uid, "messenger");
-      toast(`Đã mở luồng test ${uid}`);
+      toast(`Mở luồng ${uid}`);
     }
 
     async function sendTestMessage() {
@@ -1783,18 +1893,20 @@
       const msg = inp.value.trim();
       if (!msg) return;
       inp.value = "";
+      const uid = state.activeUserId || "fb_test_user";
+      state.activeUserId = uid;
       try {
         await api("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            user_id: state.activeUserId || "fb_test_user",
+            user_id: uid,
             message: msg,
             channel: state.activeChannel || "messenger",
           }),
         });
         await loadHistoryBundle();
-        await loadConversationDetail(state.activeUserId || "fb_test_user");
+        await loadConversationDetail(uid);
       } catch (e) { toast("Lỗi gửi tin: " + e.message); }
     }
 
@@ -1805,14 +1917,17 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ user_id: state.activeUserId }),
       });
-      toast("Đã reset trạng thái đặt đơn & bộ nhớ ngắn của khách này.");
+      toast("Đã reset phiên đặt đơn.");
     }
 
     async function deleteActiveConversation() {
       if (!state.activeUserId) return;
-      if (!confirm(`Xóa toàn bộ lịch sử chat của ${state.activeUserId}?`)) return;
+      if (!confirm(`Xóa lịch sử của ${state.activeUserId}?`)) return;
       await api(`/api/conversations/${encodeURIComponent(state.activeUserId)}`, { method: "DELETE" });
-      toast("Đã xóa lịch sử hội thoại.");
+      state.activeUserId = "";
+      document.getElementById("activeUserLabel").textContent = "Chưa chọn khách";
+      document.getElementById("chatLog").innerHTML = '<div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>';
+      toast("Đã xóa hội thoại.");
       await loadHistoryBundle();
     }
 
@@ -1826,13 +1941,15 @@
           <td>${o.quantity} × ${esc(o.product_name)}<br><span class="badge badge-muted">${esc(o.product_sku)}</span></td>
           <td><strong>${fmtVnd(o.total_price)}</strong></td>
           <td>
-            <select onchange="updateOrderStatus(${o.id}, this.value)" style="width:auto; padding:5px 8px; font-size:13px;">
+            <select onchange="updateOrderStatus(${o.id}, this.value)" style="width:auto; padding:4px 8px; font-size:13px;">
               ${["Mới", "Đã xác nhận", "Đang giao", "Hoàn tất", "Hủy"].map(s => `<option value="${s}" ${o.status === s ? "selected" : ""}>${s}</option>`).join("")}
             </select>
           </td>
-          <td><button class="btn btn-sm btn-danger" onclick="deleteOrder(${o.id})">Xóa</button></td>
+          <td>
+            <button class="btn btn-icon btn-sm btn-danger" onclick="deleteOrder(${o.id})" title="Xóa đơn" aria-label="Xóa đơn #${o.id}">${IC.trash}</button>
+          </td>
         </tr>
-      `).join("") || '<tr><td colspan="7">Chưa có đơn hàng nào.</td></tr>';
+      `).join("") || '<tr><td colspan="7" class="empty-cell">Chưa có đơn hàng nào.</td></tr>';
 
       document.getElementById("supportTbody").innerHTML = (sup.items || []).map(t => `
         <tr>
@@ -1842,21 +1959,21 @@
           <td><span class="badge badge-warn">${esc(t.reason)}</span></td>
           <td>${esc(t.original_message)}</td>
           <td>
-            <select onchange="updateTicketStatus(${t.id}, this.value)" style="width:auto; padding:5px 8px; font-size:13px;">
+            <select onchange="updateTicketStatus(${t.id}, this.value)" style="width:auto; padding:4px 8px; font-size:13px;">
               ${["Chờ xử lý", "Đang hỗ trợ", "Đã xong"].map(s => `<option value="${s}" ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}
             </select>
           </td>
         </tr>
-      `).join("") || '<tr><td colspan="6">Chưa có yêu cầu chuyển nhân viên nào.</td></tr>';
+      `).join("") || '<tr><td colspan="6" class="empty-cell">Chưa có yêu cầu hỗ trợ nào.</td></tr>';
     }
 
     async function updateOrderStatus(id, status) {
       await api(`/api/orders/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
-      toast(`Đã cập nhật đơn #${id} -> ${status}`);
+      toast(`Đơn #${id} → ${status}`);
     }
 
     async function deleteOrder(id) {
-      if (!confirm(`Xóa đơn hàng thử #${id}?`)) return;
+      if (!confirm(`Xóa đơn #${id}?`)) return;
       await api(`/api/orders/${id}`, { method: "DELETE" });
       loadOrdersAndSupport();
       loadHealth();
@@ -1865,13 +1982,13 @@
 
     async function updateTicketStatus(id, status) {
       await api(`/api/support/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
-      toast(`Đã cập nhật yêu cầu #${id} -> ${status}`);
+      toast(`Yêu cầu #${id} → ${status}`);
     }
 
     async function runAutoEval() {
       const btn = document.getElementById("btnRunEval");
       btn.disabled = true;
-      btn.textContent = "Đang chấm điểm...";
+      btn.textContent = "Đang chạy...";
       try {
         const res = await api("/api/eval/run", { method: "POST" });
         document.getElementById("evalSummary").innerHTML = `
@@ -1892,12 +2009,12 @@
               <td>${esc(d.reason)}</td>
             </tr>
           `;
-        }).join("");
-        toast(`Auto-Eval xong: ${res.passed}/${res.total} Đúng (${res.pass_rate}%).`);
+        }).join("") || '<tr><td colspan="5" class="empty-cell">Chưa có Q&A để chấm điểm.</td></tr>';
+        toast(`Auto-Eval: ${res.passed}/${res.total} Đúng.`);
       } catch (e) { toast("Lỗi Auto-Eval: " + e.message); }
       finally {
         btn.disabled = false;
-        btn.textContent = "Chạy Auto-Eval ngay";
+        btn.innerHTML = `${IC.play}Chạy Eval`;
       }
     }
 
@@ -1906,7 +2023,7 @@
       try {
         await Promise.all([loadHealth(), loadContext(), loadSkus(), loadPromotions(), loadSettings()]);
       } catch (e) {
-        toast("Không tải được dữ liệu ban đầu: " + e.message);
+        toast("Không tải được dữ liệu: " + e.message);
       }
     })();
   </script>
