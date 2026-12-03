@@ -140,7 +140,7 @@ def test_03_order_flow_and_promo_math_on_isolated_db(isolated_engine):
     assert calculate_promo_trap([(22000, 2), (42000, 1)], allow_stacking=True)["payable"] == 76000
 
     uid = "u_order"
-    r1 = run_async(eng.chat(uid, "Đặt 2 hộp TEST-01"))
+    r1 = run_async(eng.chat(uid, "Đặt cho mình 2 hộp TEST-01"))
     assert "Bước 1/6" in r1["reply"]
     run_async(eng.chat(uid, "Nguyễn Văn A"))
     r_bad = run_async(eng.chat(uid, "0912345"))
