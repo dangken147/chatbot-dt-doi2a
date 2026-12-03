@@ -1,0 +1,16 @@
+# Bảo mật — CẤM đẩy key và dữ liệu nhạy cảm lên Git
+.env
+credentials.json
+*.key
+*.pem
+
+# Môi trường & CSDL cục bộ
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite3
+.pytest_cache/
+.DS_Store
+Thumbs.db

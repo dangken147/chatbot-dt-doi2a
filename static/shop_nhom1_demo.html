@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo Nhúng Widget Web Bán Hàng Nhóm 1 — Siêu Thị DT</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      margin: 0;
+      font-family: "Be Vietnam Pro", system-ui, sans-serif;
+      background: #f9fafb;
+      color: #16231d;
+      font-size: 15.5px;
+      line-height: 1.6;
+    }
+    .hero {
+      background: linear-gradient(125deg, #0f766e, #134e4a);
+      color: #fff;
+      padding: 44px 24px;
+      text-align: center;
+    }
+    .hero h1 { margin: 0 0 8px; font-size: 28px; }
+    .hero p { margin: 0; opacity: 0.92; }
+    .wrap { max-width: 1080px; margin: 28px auto 80px; padding: 0 20px; }
+    .embed-box {
+      background: #fff;
+      border: 1px solid #d7e3de;
+      border-radius: 12px;
+      padding: 16px 20px;
+      margin-bottom: 24px;
+    }
+    .embed-box pre {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 13.5px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 16px;
+    }
+    .item {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .item .tag {
+      display: inline-block;
+      background: #e6f4f1;
+      color: #0f766e;
+      font-weight: 700;
+      font-size: 12px;
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+    .item h3 { margin: 8px 0 6px; font-size: 16px; }
+    .item .price { color: #b45309; font-weight: 700; font-size: 17px; }
+  </style>
+</head>
+<body>
+  <section class="hero">
+    <h1>Siêu Thị DT — Cửa Hàng Yến Sào &amp; Rong Nho (Mô phỏng Web Nhóm 1)</h1>
+    <p>Bấm bong bóng chat góc dưới bên phải để kiểm tra tích hợp Chatbot AI Đội 2A trực tiếp trên website bán hàng.</p>
+  </section>
+
+  <main class="wrap">
+    <div class="embed-box">
+      <strong>Đoạn mã 1 dòng bàn giao cho Nhóm 1 (dán trước thẻ &lt;/body&gt;):</strong>
+      <pre>&lt;script src="http://localhost:8000/static/widget.js" data-api="http://localhost:8000/api/chat"&gt;&lt;/script&gt;</pre>
+      <a href="/" style="color: #0f766e; font-weight: 600;">← Quay lại Bảng điều khiển Chatbot Đội 2A</a>
+    </div>
+
+    <div class="grid">
+      <div class="item">
+        <span class="tag">DT-YDP70HQ</span>
+        <h3>Hộp quà Yến chưng đường phèn DTNest (6 hũ)</h3>
+        <div class="price">290.000đ</div>
+        <p style="font-size: 13.5px; color: #52635b;">Hộp quà 6 hũ 70ml lịch sự, phù hợp biếu tặng tầm dưới 300k.</p>
+      </div>
+      <div class="item">
+        <span class="tag">DT-STK70C4</span>
+        <h3>Khay 4 hũ Sữa yến trẻ em DTNest</h3>
+        <div class="price">230.000đ</div>
+        <p style="font-size: 13.5px; color: #52635b;">Vị sữa béo thơm bé dễ uống, tiết kiệm 10.000đ so với mua lẻ.</p>
+      </div>
+      <div class="item">
+        <span class="tag">DT-RH240</span>
+        <h3>Rong nho tách nước Okinawa 240g (12 gói)</h3>
+        <div class="price">190.000đ</div>
+        <p style="font-size: 13.5px; color: #52635b;">Ngâm nước sạch 3–5 phút là nở giòn, vùng nuôi 80 ha Ninh Hòa.</p>
+      </div>
+      <div class="item">
+        <span class="tag">DT-YDT70HQ</span>
+        <h3>Hộp quà Yến đông trùng hạ thảo (6 hũ)</h3>
+        <div class="price">380.000đ</div>
+        <p style="font-size: 13.5px; color: #52635b;">Dòng quà tặng cao cấp bồi bổ sức khỏe cho người lớn tuổi &amp; đối tác.</p>
+      </div>
+    </div>
+  </main>
+
+  <!-- Nhúng đúng 1 dòng Widget Đội 2A -->
+  <script src="/static/widget.js" data-api="/api/chat"></script>
+</body>
+</html>

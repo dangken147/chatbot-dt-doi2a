@@ -1,0 +1,27 @@
+{
+  "currency": "VNĐ",
+  "allow_stacking": false,
+  "shipping_policy": {
+    "status": "pending_mentor_confirmation",
+    "note": "Phí giao hàng được tính theo khu vực và sẽ báo rõ khi nhân viên xác nhận đơn. Nội thành Nha Trang giao nhanh, tỉnh khác 2-4 ngày."
+  },
+  "promo_rules_demo": {
+    "buy_x_get_y": {
+      "enabled": true,
+      "buy_qty": 2,
+      "free_qty": 1,
+      "applies_to_same_unit_price": true,
+      "description": "Mua 2 tặng 1 cùng loại"
+    },
+    "order_threshold_discount": {
+      "enabled": true,
+      "min_subtotal": 50000,
+      "discount_amount": 10000,
+      "description": "Đơn từ 50.000đ giảm 10.000đ"
+    },
+    "default_live_retail_promo": {
+      "enabled": false,
+      "note": "Hiện chương trình khuyến mãi lẻ đang chờ cập nhật chính thức; giá áp dụng 100% theo Bảng giá niêm yết tháng 10/2026."
+    }
+  }
+}
