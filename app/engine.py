@@ -7,7 +7,7 @@ import re
 import time
 from typing import Any
 
-from app.config import load_bot_identity, load_company_profile, load_promotions
+from app.config import load_bot_identity, load_company_profile, load_promotions, settings
 from app.database import Database
 from app.llm_client import generate_llm_reply
 from app.matcher import route_message
@@ -43,6 +43,97 @@ def _flatten_company_profile(profile: dict[str, Any]) -> list[tuple[str, str]]:
 
     walk(profile)
     return entries
+
+
+_AUDIENCE_HINTS: list[tuple[str, tuple[str, ...]]] = [
+    ("trẻ em", ("tre em", "cho be", "con nho", "chau", "be 4", "be 5")),
+    ("kiêng đường", ("kieng duong", "khong duong", "tieu duong", "it ngot")),
+    ("người lớn tuổi", ("ong ba", "nguoi gia", "lon tuoi", "bo me")),
+    ("biếu tặng", ("qua tang", "bieu", "tang sep", "lam qua", "di tham")),
+    ("ăn vặt", ("an vat", "thach")),
+]
+
+
+def compact_session_history(
+    history: list[dict[str, str]],
+    compact_state: dict[str, Any] | None,
+    products: list[dict[str, Any]],
+    threshold: int,
+    keep_recent: int,
+) -> tuple[list[dict[str, str]], dict[str, Any], bool]:
+    """
+    Deterministic Auto-Compact (0ms, 0 token LLM, 0% tam sao thất bản):
+    Khi số tin vượt `threshold` (hoặc tổng ký tự > threshold * 200), nén các tin cũ
+    thành thẻ trạng thái cố định và giữ lại `keep_recent` tin gần nhất.
+    """
+    state = dict(compact_state or {})
+    if threshold <= 0 or not history:
+        return history, state, False
+
+    total_chars = sum(len(m.get("content") or "") for m in history)
+    if len(history) <= threshold and total_chars <= threshold * 200:
+        return history, state, False
+
+    keep_n = max(2, min(keep_recent, threshold))
+    if len(history) <= keep_n:
+        return history, state, False
+
+    evicted = history[:-keep_n]
+    kept = history[-keep_n:]
+
+    skus: list[str] = list(state.get("skus") or [])
+    known_skus = [p["sku"].upper() for p in products]
+
+    for msg in evicted:
+        raw = msg.get("content") or ""
+        norm = normalize_text(raw)
+
+        # 1. Bóc mã SKU đã xuất hiện
+        for sku_u in known_skus:
+            if re.search(rf"\b{re.escape(sku_u.lower())}\b", norm):
+                if sku_u in skus:
+                    skus.remove(sku_u)
+                skus.append(sku_u)
+
+        # 2. Chỉ bóc ngân sách / đối tượng / SĐT từ tin khách gửi để tránh dính giá sản phẩm khác do bot liệt kê
+        if msg.get("role") == "user":
+            m_k = re.search(r"(?:duoi|tam|khoang|ngan sach)\s*(\d{2,4})\s*k\b", norm)
+            if m_k:
+                state["budget"] = format_vnd(int(m_k.group(1)) * 1000)
+            else:
+                m_vnd = re.search(r"(?:duoi|tam|khoang|ngan sach)\s*(\d{2,3}\.\d{3})", raw.lower())
+                if m_vnd:
+                    state["budget"] = m_vnd.group(1) + "đ"
+
+            for label, hints in _AUDIENCE_HINTS:
+                if any(h in norm for h in hints):
+                    state["audience"] = label
+                    break
+
+            m_phone = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", raw))
+            if m_phone:
+                state["phone"] = m_phone.group(0)
+
+    if skus:
+        state["skus"] = skus[-3:]
+    state["compacted_count"] = int(state.get("compacted_count") or 0) + len(evicted)
+    return kept, state, True
+
+
+def format_compact_summary(compact_state: dict[str, Any] | None) -> str:
+    """Định dạng thẻ nén thành 1 dòng gọn (~40 token) cho Model 4B và giao diện Tab 5."""
+    if not compact_state or not compact_state.get("compacted_count"):
+        return ""
+    parts = [f"Đã nén {compact_state['compacted_count']} tin cũ"]
+    if compact_state.get("skus"):
+        parts.append("SKU quan tâm: " + ", ".join(compact_state["skus"]))
+    if compact_state.get("budget"):
+        parts.append(f"Ngân sách: {compact_state['budget']}")
+    if compact_state.get("audience"):
+        parts.append(f"Đối tượng: {compact_state['audience']}")
+    if compact_state.get("phone"):
+        parts.append(f"SĐT: {compact_state['phone']}")
+    return " | ".join(parts)
 
 
 class ChatEngine:
@@ -218,6 +309,8 @@ class ChatEngine:
         history: list[dict[str, str]] = session["history"]
         order_state: dict[str, Any] = session["order_state"]
         last_products: list[str] = session["last_products"]
+        compact_state: dict[str, Any] = session.get("compact_state") or {}
+        session_summary = format_compact_summary(compact_state)
 
         products = self.db.get_all_products()
         qa_list = self.db.get_all_qa()
@@ -332,6 +425,7 @@ class ChatEngine:
                             self._build_context_block(matched_prods, qa_match, identity, company_profile, scope="qa"),
                             history,
                             draft,
+                            session_summary=session_summary,
                         )
 
                 # 6. Chào hỏi -> ưu tiên greeting_text trong Tab 1 (khóa cứng không cần vòng qua LLM)
@@ -349,6 +443,7 @@ class ChatEngine:
                             self._build_context_block([], None, identity, company_profile, scope="general"),
                             history,
                             draft,
+                            session_summary=session_summary,
                         )
 
                 # 7. Sản phẩm / tính giỏ nhiều món / tư vấn ngân sách / Hồ sơ công ty
@@ -405,6 +500,7 @@ class ChatEngine:
                                 ),
                                 history,
                                 draft,
+                                session_summary=session_summary,
                             )
                     elif budget_res := self._detect_budget_query(text, products):
                         draft, matched_prods = budget_res
@@ -415,6 +511,7 @@ class ChatEngine:
                             self._build_context_block(matched_prods, None, identity, company_profile, scope="product"),
                             history,
                             draft,
+                            session_summary=session_summary,
                         )
                     elif matched_prods:
                         top = matched_prods[0]
@@ -430,6 +527,7 @@ class ChatEngine:
                             self._build_context_block(matched_prods, None, identity, company_profile, scope="product"),
                             history,
                             draft,
+                            session_summary=session_summary,
                         )
                     elif company_ans := self._lookup_company_profile_answer(text, company_profile):
                         intent = "company_profile"
@@ -439,6 +537,7 @@ class ChatEngine:
                             self._build_context_block([], None, identity, company_profile, scope="company"),
                             history,
                             company_ans,
+                            session_summary=session_summary,
                         )
                     else:
                         brand_part = f" của {brand_name}" if brand_name else ""
@@ -452,17 +551,26 @@ class ChatEngine:
                             self._build_context_block([], None, identity, company_profile, scope="general"),
                             history,
                             draft,
+                            session_summary=session_summary,
                         )
 
                 if matched_prods:
                     last_products = [p["sku"] for p in matched_prods[:3]]
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
+        did_compact = False
 
         if not dry_run:
             history.append({"role": "user", "content": text})
             history.append({"role": "assistant", "content": reply})
-            self.db.save_session(user_id, history, order_state, last_products)
+            history, compact_state, did_compact = compact_session_history(
+                history=history,
+                compact_state=compact_state,
+                products=products,
+                threshold=settings.compact_after_messages,
+                keep_recent=settings.compact_keep_recent,
+            )
+            self.db.save_session(user_id, history, order_state, last_products, compact_state)
             self.db.append_chat_message(
                 user_id=user_id,
                 channel=channel,
@@ -493,6 +601,8 @@ class ChatEngine:
             "order_saved": order_saved,
             "support_saved": support_saved,
             "order_active": bool(order_state.get("active")),
+            "compacted": did_compact,
+            "compact_summary": format_compact_summary(compact_state),
         }
 
     def _grade_eval_case(self, qa: dict[str, Any], res: dict[str, Any]) -> tuple[str, str]:

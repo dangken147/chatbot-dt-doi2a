@@ -25,6 +25,8 @@ ALLOWED_ENV_KEYS = {
     "LLM_API_KEY",
     "LLM_MODEL",
     "LLM_TIMEOUT_SEC",
+    "COMPACT_AFTER_MESSAGES",
+    "COMPACT_KEEP_RECENT",
     "META_VERIFY_TOKEN",
     "META_PAGE_ACCESS_TOKEN",
     "GSHEET_ID",
@@ -62,6 +64,12 @@ class Settings:
         self.llm_api_key: str = os.getenv("LLM_API_KEY", "").strip()
         self.llm_model: str = os.getenv("LLM_MODEL", "").strip()
         self.llm_timeout_sec: float = float(os.getenv("LLM_TIMEOUT_SEC", "8"))
+        self.compact_after_messages: int = max(
+            0, int(os.getenv("COMPACT_AFTER_MESSAGES", "6") or "6")
+        )
+        self.compact_keep_recent: int = max(
+            2, int(os.getenv("COMPACT_KEEP_RECENT", "4") or "4")
+        )
 
         self.meta_verify_token: str = os.getenv("META_VERIFY_TOKEN", "").strip()
         self.meta_page_access_token: str = os.getenv(
@@ -103,6 +111,8 @@ class Settings:
             "LLM_API_KEY_SET": bool(self.llm_api_key),
             "LLM_MODEL": self.llm_model,
             "LLM_TIMEOUT_SEC": self.llm_timeout_sec,
+            "COMPACT_AFTER_MESSAGES": self.compact_after_messages,
+            "COMPACT_KEEP_RECENT": self.compact_keep_recent,
             "META_VERIFY_TOKEN": self.meta_verify_token,
             "META_PAGE_ACCESS_TOKEN": mask_secret(self.meta_page_access_token),
             "META_PAGE_ACCESS_TOKEN_SET": bool(self.meta_page_access_token),

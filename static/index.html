@@ -958,6 +958,18 @@
             <label for="setLlmKey">API Key</label>
             <input type="text" id="setLlmKey" placeholder="Nhập key mới (giữ nguyên chuỗi che nếu không đổi)" />
           </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="setCompactAfter">Tự nén sau (tin · 0 = tắt)</label>
+              <input type="number" id="setCompactAfter" min="0" step="2" value="6" />
+              <div class="hint">4B: 6 · 7–14B: 10–12 · Lớn: 20+</div>
+            </div>
+            <div class="field">
+              <label for="setCompactKeep">Giữ gần nhất (tin)</label>
+              <input type="number" id="setCompactKeep" min="2" step="2" value="4" />
+              <div class="hint">Mặc định 4 tin (2 lượt)</div>
+            </div>
+          </div>
 
           <h3 style="margin-top:16px;">B. Facebook Fanpage (Meta Webhook)</h3>
           <div class="field">
@@ -1077,6 +1089,7 @@
                 </button>
               </div>
             </div>
+            <div id="compactSummaryBar" style="display:none; padding:7px 14px; background:var(--accent-soft); border-bottom:1px solid #bfe3dc; color:var(--accent); font-size:12.5px; font-weight:600;"></div>
 
             <div class="chat-log" id="chatLog">
               <div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>
@@ -1759,6 +1772,8 @@
       document.getElementById("setLlmModel").value = s.LLM_MODEL || "";
       document.getElementById("setLlmUrl").value = s.LLM_BASE_URL || "";
       document.getElementById("setLlmKey").value = s.LLM_API_KEY || "";
+      document.getElementById("setCompactAfter").value = s.COMPACT_AFTER_MESSAGES ?? 6;
+      document.getElementById("setCompactKeep").value = s.COMPACT_KEEP_RECENT ?? 4;
       document.getElementById("setMetaVerify").value = s.META_VERIFY_TOKEN || "";
       document.getElementById("setMetaToken").value = s.META_PAGE_ACCESS_TOKEN || "";
       document.getElementById("setGsheetId").value = s.GSHEET_ID || "";
@@ -1774,6 +1789,8 @@
             LLM_MODEL: document.getElementById("setLlmModel").value,
             LLM_BASE_URL: document.getElementById("setLlmUrl").value,
             LLM_API_KEY: document.getElementById("setLlmKey").value,
+            COMPACT_AFTER_MESSAGES: Number(document.getElementById("setCompactAfter").value || 0),
+            COMPACT_KEEP_RECENT: Number(document.getElementById("setCompactKeep").value || 4),
             META_VERIFY_TOKEN: document.getElementById("setMetaVerify").value,
             META_PAGE_ACCESS_TOKEN: document.getElementById("setMetaToken").value,
             GSHEET_ID: document.getElementById("setGsheetId").value,
@@ -1864,7 +1881,14 @@
     async function loadConversationDetail(userId) {
       const res = await api(`/api/conversations/${encodeURIComponent(userId)}`);
       const log = document.getElementById("chatLog");
+      const bar = document.getElementById("compactSummaryBar");
       document.getElementById("activeUserLabel").textContent = userId;
+      if (res.compact_summary) {
+        bar.textContent = "Auto-Compact: " + res.compact_summary;
+        bar.style.display = "block";
+      } else {
+        bar.style.display = "none";
+      }
       if (!res.messages.length) {
         log.innerHTML = '<div class="empty-cell">Luồng mới chưa có tin nhắn.</div>';
         return;

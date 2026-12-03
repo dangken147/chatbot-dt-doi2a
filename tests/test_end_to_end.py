@@ -480,3 +480,125 @@ def test_11_intent_scoped_context_separates_product_and_company(isolated_env, mo
     sys_comp = cap_comp[0]["json"]["messages"][0]["content"]
     assert "99 Trần Phú" in sys_comp
     assert "SP-100" not in sys_comp
+
+
+# =========================================================================
+# SUITE DETERMINISTIC AUTO-COMPACT & MIGRATION DB CŨ
+# =========================================================================
+def test_12_auto_compact_triggers_and_preserves_early_slots_and_raw_log(isolated_env, monkeypatch):
+    client, db, _ = isolated_env
+    monkeypatch.setattr(cfg.settings, "compact_after_messages", 4)
+    monkeypatch.setattr(cfg.settings, "compact_keep_recent", 2)
+    db.upsert_product({"sku": "SP-01", "name": "Sữa Hạt Cho Bé", "retail_price": 120000})
+
+    uid = "fb_long_chat"
+    # Lượt 1: khách nêu ngân sách 300k, đối tượng trẻ em và SP-01
+    client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "Mình có ngân sách 300k muốn mua SP-01 cho bé 5 tuổi", "channel": "messenger"},
+    )
+    # Lượt 2: hỏi tiếp
+    client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "Có dễ uống không shop?", "channel": "messenger"},
+    )
+    # Lượt 3 (tổng 6 tin > ngưỡng 4) -> kích hoạt Auto-Compact
+    r3 = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "Giao hàng mất mấy ngày ạ?", "channel": "messenger"},
+    ).json()
+
+    assert r3["compacted"] is True
+    assert "300.000đ" in r3["compact_summary"]
+    assert "trẻ em" in r3["compact_summary"]
+    assert "SP-01" in r3["compact_summary"]
+
+    sess = db.get_session(uid)
+    assert len(sess["history"]) == 2
+    assert sess["compact_state"]["compacted_count"] >= 4
+    assert sess["compact_state"]["budget"] == "300.000đ"
+    assert sess["compact_state"]["audience"] == "trẻ em"
+    assert "SP-01" in sess["compact_state"]["skus"]
+
+    # Bảng chat_messages (Tab 5) vẫn phải giữ nguyên đủ 6 tin gốc không mất tin nào
+    detail = client.get(f"/api/conversations/{uid}").json()
+    assert detail["total"] == 6
+    assert "300.000đ" in detail["compact_summary"]
+
+
+def test_13_compacted_summary_injected_into_4b_and_accepted_by_verifier(isolated_env, monkeypatch):
+    client, db, _ = isolated_env
+    monkeypatch.setattr(cfg.settings, "compact_after_messages", 4)
+    monkeypatch.setattr(cfg.settings, "compact_keep_recent", 2)
+    db.upsert_product({"sku": "SP-02", "name": "Hộp Trà Quà Tặng", "retail_price": 280000})
+
+    uid = "fb_compact_4b"
+    client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "Ngân sách 300k mua SP-02 đi biếu sếp", "channel": "messenger"},
+    )
+    client.post("/api/chat", json={"user_id": uid, "message": "Hộp nhìn sang không shop?", "channel": "messenger"})
+    client.post("/api/chat", json={"user_id": uid, "message": "Bảo quản sao ạ?", "channel": "messenger"})
+
+    # Lượt 4: bật mock Model 4B nhắc lại ngân sách 300.000đ từ thẻ nén lượt 1
+    captured: list[dict] = []
+    _patch_mock_4b(
+        monkeypatch,
+        "Dạ với ngân sách 300.000đ anh/chị đã nêu, SP-02 giá 280.000đ rất hợp đi biếu ạ!",
+        captured,
+    )
+    r4 = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "Tư vấn lại giúp mình SP-02 nhé", "channel": "messenger"},
+    ).json()
+
+    assert r4["mode_used"] == "live_llm"
+    assert "300.000đ" in r4["reply"]
+    sys_prompt_sent = captured[0]["json"]["messages"][0]["content"]
+    assert "[TÓM TẮT NGỮ CẢNH ĐÃ NÉN]" in sys_prompt_sent
+    assert "300.000đ" in sys_prompt_sent
+
+
+def test_14_disable_auto_compact_when_threshold_is_zero(isolated_env, monkeypatch):
+    client, db, _ = isolated_env
+    monkeypatch.setattr(cfg.settings, "compact_after_messages", 0)
+    monkeypatch.setattr(cfg.settings, "compact_keep_recent", 2)
+
+    uid = "fb_no_compact"
+    for i in range(4):
+        res = client.post(
+            "/api/chat",
+            json={"user_id": uid, "message": f"Câu hỏi số {i + 1}", "channel": "messenger"},
+        ).json()
+        assert res["compacted"] is False
+
+    sess = db.get_session(uid)
+    assert len(sess["history"]) == 8
+    assert sess["compact_state"] == {}
+
+
+def test_15_sqlite_legacy_sessions_auto_migration(tmp_path: Path):
+    import sqlite3
+
+    legacy_db = tmp_path / "legacy.db"
+    with sqlite3.connect(str(legacy_db)) as conn:
+        conn.execute(
+            """
+            CREATE TABLE sessions (
+                user_id TEXT PRIMARY KEY,
+                history_json TEXT DEFAULT '[]',
+                order_state_json TEXT DEFAULT '{}',
+                last_products_json TEXT DEFAULT '[]',
+                updated_at TEXT
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO sessions (user_id, history_json) VALUES (?, ?)",
+            ("old_user", '[{"role":"user","content":"hello"}]'),
+        )
+
+    db = Database(db_path=legacy_db)
+    sess = db.get_session("old_user")
+    assert len(sess["history"]) == 1
+    assert sess["compact_state"] == {}

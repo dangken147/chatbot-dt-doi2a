@@ -67,6 +67,7 @@ class Database:
                     history_json TEXT DEFAULT '[]',
                     order_state_json TEXT DEFAULT '{}',
                     last_products_json TEXT DEFAULT '[]',
+                    compact_state_json TEXT DEFAULT '{}',
                     updated_at TEXT
                 );
 
@@ -125,6 +126,14 @@ class Database:
                 );
                 """
             )
+            # Tự động migrate an toàn nếu DB cũ chưa có cột compact_state_json
+            cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()
+            }
+            if "compact_state_json" not in cols:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN compact_state_json TEXT DEFAULT '{}'"
+                )
 
     # =========================================================================
     # PRODUCTS (SKU CRUD)
@@ -335,12 +344,19 @@ class Database:
                 "SELECT * FROM sessions WHERE user_id = ?", (user_id,)
             ).fetchone()
         if not row:
-            return {"user_id": user_id, "history": [], "order_state": {}, "last_products": []}
+            return {
+                "user_id": user_id,
+                "history": [],
+                "order_state": {},
+                "last_products": [],
+                "compact_state": {},
+            }
         return {
             "user_id": user_id,
             "history": json.loads(row["history_json"] or "[]"),
             "order_state": json.loads(row["order_state_json"] or "{}"),
             "last_products": json.loads(row["last_products_json"] or "[]"),
+            "compact_state": json.loads(row["compact_state_json"] or "{}"),
         }
 
     def save_session(
@@ -349,20 +365,24 @@ class Database:
         history: list[dict[str, str]],
         order_state: dict[str, Any],
         last_products: list[str] | None = None,
+        compact_state: dict[str, Any] | None = None,
     ) -> None:
-        trimmed = history[-10:]  # Giữ tối đa 5 lượt (10 tin user/assistant) cho bộ nhớ model 4B
+        # Khi người dùng tắt Auto-Compact (threshold=0) vẫn chặn trần cứng 20 tin tránh phình vô hạn
+        trimmed = history[-20:]
         with self._connect() as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO sessions (
-                    user_id, history_json, order_state_json, last_products_json, updated_at
-                ) VALUES (?, ?, ?, ?, ?)
+                    user_id, history_json, order_state_json, last_products_json,
+                    compact_state_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
                     json.dumps(trimmed, ensure_ascii=False),
                     json.dumps(order_state, ensure_ascii=False),
                     json.dumps(last_products or [], ensure_ascii=False),
+                    json.dumps(compact_state or {}, ensure_ascii=False),
                     now_iso(),
                 ),
             )

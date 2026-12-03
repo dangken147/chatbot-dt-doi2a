@@ -27,7 +27,7 @@ from app.config import (
     settings,
 )
 from app.database import Database
-from app.engine import ChatEngine
+from app.engine import ChatEngine, format_compact_summary
 
 # Đảm bảo console Windows xuất tiếng Việt UTF-8 không lỗi
 if hasattr(sys.stdout, "reconfigure"):
@@ -126,6 +126,8 @@ class SettingsUpdate(BaseModel):
     LLM_API_KEY: str | None = None
     LLM_MODEL: str | None = None
     LLM_TIMEOUT_SEC: str | float | None = None
+    COMPACT_AFTER_MESSAGES: str | int | None = None
+    COMPACT_KEEP_RECENT: str | int | None = None
     META_VERIFY_TOKEN: str | None = None
     META_PAGE_ACCESS_TOKEN: str | None = None
     GSHEET_ID: str | None = None
@@ -462,10 +464,13 @@ async def api_conversations(channel: str = "all") -> dict[str, Any]:
 async def api_conversation_detail(user_id: str) -> dict[str, Any]:
     messages = db.get_conversation_messages(user_id)
     session = db.get_session(user_id)
+    compact_state = session.get("compact_state") or {}
     return {
         "user_id": user_id,
         "total": len(messages),
         "order_active": bool(session.get("order_state", {}).get("active")),
+        "compact_state": compact_state,
+        "compact_summary": format_compact_summary(compact_state),
         "messages": messages,
     }
 

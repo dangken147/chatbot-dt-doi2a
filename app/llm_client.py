@@ -117,6 +117,7 @@ async def generate_llm_reply(
     context_block: str,
     history: list[dict[str, str]],
     draft_answer: str,
+    session_summary: str = "",
 ) -> tuple[str, str]:
     """
     Trả về (reply_text, mode_used).
@@ -148,14 +149,18 @@ async def generate_llm_reply(
     if ident_block:
         sys_parts.append(f"[DANH XƯNG & VĂN PHONG]\n{ident_block}")
 
+    if session_summary:
+        sys_parts.append(f"[TÓM TẮT NGỮ CẢNH ĐÃ NÉN]\n{session_summary}")
+
     if context_block:
         sys_parts.append(f"[DỮ LIỆU ĐÚNG NHÁNH — CHỈ ĐƯỢC DÙNG]\n{context_block}")
 
     sys_parts.append(f"[CÂU TRẢ LỜI GỢI Ý ĐÃ KIỂM CHỨNG]\n{draft_answer}")
 
     messages: list[dict[str, str]] = [{"role": "system", "content": "\n\n".join(sys_parts)}]
-    # Chỉ giữ tối đa 2 lượt gần nhất (4 tin) để chống dính giá cũ ở model 4B
-    for msg in history[-4:]:
+    # Chỉ giữ số tin gần nhất theo cấu hình compact_keep_recent để chống dính giá cũ ở model nhỏ
+    keep_n = max(2, int(settings.compact_keep_recent or 4))
+    for msg in history[-keep_n:]:
         messages.append({"role": msg["role"], "content": msg["content"]})
 
     # Ghim <reminder> ở đáy prompt để chống quên luật ở model nhỏ (Lost-in-the-Middle)
@@ -192,7 +197,8 @@ async def generate_llm_reply(
                 .strip()
             )
             if text:
-                ok, _ = verify_llm_output(text, f"{context_block}\n{draft_answer}")
+                allowed = f"{context_block}\n{draft_answer}\n{session_summary}"
+                ok, _ = verify_llm_output(text, allowed)
                 if ok:
                     return text, "live_llm"
                 return draft_answer, "verified_fallback"
