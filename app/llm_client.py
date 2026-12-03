@@ -1,12 +1,115 @@
-"""Client gọi API Model 4B chuẩn OpenAI qua httpx, tự fallback Offline Hybrid nếu timeout/lỗi."""
+"""Client gọi API Model 4B chuẩn OpenAI + Bộ Hậu Kiểm Chống Bịa (Output Verifier) & <reminder> đáy prompt."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
 
 from app.config import load_bot_identity, load_system_prompt, settings
+from app.pricing import normalize_text
+
+MAX_LLM_REPLY_CHARS = 450
+
+UNSAFE_MEDICAL_PHRASES = (
+    "chua khoi",
+    "tri dut diem",
+    "khoi benh",
+    "dac tri",
+    "thay the thuoc",
+)
+
+PROMO_CLAIM_PHRASES = (
+    "freeship",
+    "mien phi ship",
+    "mien phi giao",
+    "tang kem",
+    "mua 1 tang 1",
+    "mua 2 tang 1",
+)
+
+_NUM_UNIT_RE = re.compile(
+    r"\b(\d+(?:[.,]\d+)*)\s*(k|d|dong|vnd|%|ha|ml|g|gr|kg)?\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_canonical_numbers(text: str) -> set[str]:
+    """Trích các con số định lượng chuẩn hóa (60.000 -> 60000, 60k -> 60000, 9,81 -> 9.81)."""
+    norm = normalize_text(text)
+    nums: set[str] = set()
+    for m in _NUM_UNIT_RE.finditer(norm):
+        raw_num = m.group(1)
+        unit = (m.group(2) or "").lower()
+
+        # Xử lý dạng nghìn đồng kiểu 60k -> 60000
+        if unit == "k" and raw_num.isdigit():
+            nums.add(str(int(raw_num) * 1000))
+            nums.add(raw_num)
+            continue
+
+        # Dạng ngăn cách hàng nghìn: 60.000 hoặc 1.200.000
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw_num):
+            nums.add(raw_num.replace(".", ""))
+            continue
+
+        # Dạng thập phân: 9,81 hoặc 9.81
+        canonical = raw_num.replace(",", ".")
+        try:
+            val = float(canonical)
+        except ValueError:
+            continue
+
+        # Bỏ qua số đếm nhỏ 1-9 không đi kèm đơn vị (VD: "2 lựa chọn", "3 câu")
+        if not unit and val.is_integer() and 0 <= int(val) <= 9:
+            continue
+
+        nums.add(str(int(val)) if val.is_integer() else canonical)
+    return nums
+
+
+def verify_llm_output(candidate: str, allowed_source: str) -> tuple[bool, str]:
+    """
+    Hậu kiểm câu trả lời của Model 4B trước khi gửi cho khách:
+    1. Không rỗng và không dài lan man (> 450 ký tự).
+    2. Không chứa cam kết y tế nguy hiểm ở dạng khẳng định.
+    3. Không tự bịa ưu đãi/freeship không có trong nguồn.
+    4. 100% con số định lượng trong câu trả lời phải tồn tại trong nguồn cho phép.
+    """
+    text = (candidate or "").strip()
+    if not text:
+        return False, "empty_output"
+    if len(text) > MAX_LLM_REPLY_CHARS:
+        return False, "too_long"
+
+    norm_cand = normalize_text(text)
+    norm_src = normalize_text(allowed_source)
+
+    for phrase in UNSAFE_MEDICAL_PHRASES:
+        idx = norm_cand.find(phrase)
+        if idx != -1:
+            prefix = norm_cand[max(0, idx - 24) : idx]
+            if "khong" not in prefix and "chua" not in prefix:
+                return False, f"unsafe_medical:{phrase}"
+
+    for promo in PROMO_CLAIM_PHRASES:
+        if promo in norm_cand and promo not in norm_src:
+            idx = norm_cand.find(promo)
+            prefix = norm_cand[max(0, idx - 20) : idx]
+            if "khong" not in prefix and "chua" not in prefix:
+                return False, f"hallucinated_promo:{promo}"
+
+    cand_nums = _extract_canonical_numbers(text)
+    if cand_nums:
+        src_nums = _extract_canonical_numbers(allowed_source)
+        # Bổ sung cả dạng bỏ dấu chấm/phẩy thô để không chặn nhầm số điện thoại/mã số
+        src_digits = re.sub(r"[.,\s]", "", norm_src)
+        for num in cand_nums:
+            if num not in src_nums and num not in src_digits:
+                return False, f"unverified_number:{num}"
+
+    return True, "ok"
 
 
 async def generate_llm_reply(
@@ -17,7 +120,9 @@ async def generate_llm_reply(
 ) -> tuple[str, str]:
     """
     Trả về (reply_text, mode_used).
-    mode_used = 'live_llm' nếu gọi thành công API 4B; ngược lại 'offline_hybrid'.
+    - 'live_llm'          : Model 4B trả lời và vượt qua Output Verifier.
+    - 'verified_fallback' : Model 4B trả lời nhưng bịa số/từ cấm/dài dòng -> dùng draft_answer an toàn.
+    - 'offline_hybrid'    : Chưa cấu hình API 4B hoặc API lỗi/timeout.
     """
     if settings.llm_mode == "offline" or not settings.has_live_llm_config:
         return draft_answer, "offline_hybrid"
@@ -31,7 +136,7 @@ async def generate_llm_reply(
     else:
         brand = identity.get("brand_name") or "cửa hàng"
         sys_parts.append(
-            f"Bạn là Trợ lý AI tư vấn khách hàng của {brand}. Chỉ trả lời dựa trên kho dữ liệu bên dưới, không tự bịa."
+            f"Bạn là Trợ lý AI tư vấn khách hàng của {brand}. Chỉ trả lời dựa trên kho dữ liệu cung cấp, không tự bịa."
         )
 
     ident_lines = [
@@ -41,21 +146,27 @@ async def generate_llm_reply(
     ]
     ident_block = "\n".join(line for line in ident_lines if line)
     if ident_block:
-        sys_parts.append(f"[DANH XƯNG & VĂN PHONG ĐANG CẤU HÌNH]\n{ident_block}")
+        sys_parts.append(f"[DANH XƯNG & VĂN PHONG]\n{ident_block}")
 
     if context_block:
-        sys_parts.append(f"[KHO KIẾN THỨC CHỈ ĐƯỢC DÙNG — KHÔNG TỰ BỊA THÊM]\n{context_block}")
+        sys_parts.append(f"[DỮ LIỆU ĐÚNG NHÁNH — CHỈ ĐƯỢC DÙNG]\n{context_block}")
 
-    sys_parts.append(
-        f"[GỢI Ý CÂU TRẢ LỜI CHUẨN ĐÃ TÍNH SẴN]\n{draft_answer}\n\n"
-        "Hãy diễn đạt lại thật tự nhiên, ngắn gọn đúng 2-3 câu, giữ NGUYÊN 100% mọi con số giá, mã SKU và lưu ý an toàn."
-    )
+    sys_parts.append(f"[CÂU TRẢ LỜI GỢI Ý ĐÃ KIỂM CHỨNG]\n{draft_answer}")
 
     messages: list[dict[str, str]] = [{"role": "system", "content": "\n\n".join(sys_parts)}]
-    # Chỉ đưa tối đa 3 lượt hội thoại gần nhất để không tràn context model 4B
-    for msg in history[-6:]:
+    # Chỉ giữ tối đa 2 lượt gần nhất (4 tin) để chống dính giá cũ ở model 4B
+    for msg in history[-4:]:
         messages.append({"role": msg["role"], "content": msg["content"]})
-    messages.append({"role": "user", "content": user_message})
+
+    # Ghim <reminder> ở đáy prompt để chống quên luật ở model nhỏ (Lost-in-the-Middle)
+    reminder = (
+        "\n\n<reminder>\n"
+        "1. Giữ nguyên 100% mọi con số giá, mã SKU và lưu ý an toàn từ dữ liệu cung cấp.\n"
+        "2. Tuyệt đối không bịa thêm freeship, khuyến mãi hay công dụng chữa bệnh.\n"
+        "3. Trả lời tối đa 3 câu ngắn gọn, tự nhiên.\n"
+        "</reminder>"
+    )
+    messages.append({"role": "user", "content": f"{user_message}{reminder}"})
 
     endpoint = f"{settings.llm_base_url}/chat/completions"
     headers = {
@@ -65,8 +176,8 @@ async def generate_llm_reply(
     payload: dict[str, Any] = {
         "model": settings.llm_model,
         "messages": messages,
-        "temperature": 0.3,
-        "max_tokens": 260,
+        "temperature": 0.1,
+        "max_tokens": 220,
     }
 
     try:
@@ -81,7 +192,10 @@ async def generate_llm_reply(
                 .strip()
             )
             if text:
-                return text, "live_llm"
+                ok, _ = verify_llm_output(text, f"{context_block}\n{draft_answer}")
+                if ok:
+                    return text, "live_llm"
+                return draft_answer, "verified_fallback"
     except Exception:
         # Không bao giờ im ngang: tự động rơi êm về Offline Hybrid
         pass

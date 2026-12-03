@@ -340,3 +340,143 @@ def test_06_webhook_is_echo_and_order_flow_6_steps(isolated_env):
     db.mark_order_synced(saved["id"])
     assert db.list_orders()[0]["sheet_synced"] == 1
     assert calculate_promo_trap([(22000, 2), (42000, 1)], allow_stacking=False)["payable"] == 86000
+
+
+# =========================================================================
+# SUITE CHỐNG LOẠN CONTEXT & CHỐNG BỊA CHO MODEL 4B ("NGU")
+# =========================================================================
+def _patch_mock_4b(monkeypatch: pytest.MonkeyPatch, reply_text: str, captured: list[dict] | None = None):
+    """Giả lập server OpenAI-compatible của Model 4B và ghi lại payload gửi lên."""
+    import httpx
+
+    monkeypatch.setattr(cfg.settings, "llm_mode", "live")
+    monkeypatch.setattr(cfg.settings, "llm_base_url", "http://mock-4b.local/v1")
+    monkeypatch.setattr(cfg.settings, "llm_api_key", "mock-key")
+    monkeypatch.setattr(cfg.settings, "llm_model", "mock-4b")
+
+    class FakeResp:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": reply_text}}]}
+
+    async def fake_post(self, url, headers=None, json=None):
+        if captured is not None:
+            captured.append({"url": url, "json": json})
+        return FakeResp()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+
+def test_07_output_verifier_blocks_hallucinated_price(isolated_env, monkeypatch):
+    client, db, _ = isolated_env
+    db.upsert_product({"sku": "SP-60", "name": "Sản phẩm mẫu 60k", "retail_price": 60000})
+    captured: list[dict] = []
+    # Giả lập Model 4B "ngu" tự bịa sai giá thành 40.000đ
+    _patch_mock_4b(monkeypatch, "Dạ sản phẩm này giá chỉ 40.000đ thôi ạ!", captured)
+
+    res = client.post(
+        "/api/chat",
+        json={"user_id": "u_v1", "message": "SP-60 giá bao nhiêu?", "channel": "messenger"},
+    ).json()
+    assert res["mode_used"] == "verified_fallback"
+    assert "60.000đ" in res["reply"]
+    assert "40.000đ" not in res["reply"]
+    # Xác nhận đã gửi temperature=0.1 và <reminder> ở đáy prompt
+    assert captured[0]["json"]["temperature"] == 0.1
+    assert "<reminder>" in captured[0]["json"]["messages"][-1]["content"]
+
+
+def test_08_output_verifier_blocks_unsafe_medical_and_freeship(isolated_env, monkeypatch):
+    client, db, _ = isolated_env
+    db.upsert_product({"sku": "SP-80", "name": "Trà thảo mộc 80k", "retail_price": 80000})
+
+    # Ca 1: Model 4B bịa "freeship" không có trong dữ liệu
+    _patch_mock_4b(monkeypatch, "Dạ SP-80 giá 80.000đ và freeship toàn quốc ạ!")
+    r1 = client.post(
+        "/api/chat",
+        json={"user_id": "u_v2", "message": "SP-80 giá sao?", "channel": "messenger"},
+    ).json()
+    assert r1["mode_used"] == "verified_fallback"
+    assert "freeship" not in r1["reply"].lower()
+
+    # Ca 2: Model 4B bịa công dụng chữa khỏi bệnh
+    _patch_mock_4b(monkeypatch, "Dạ SP-80 giá 80.000đ uống vào chữa khỏi bệnh tiểu đường ngay ạ!")
+    r2 = client.post(
+        "/api/chat",
+        json={"user_id": "u_v3", "message": "SP-80 giá sao?", "channel": "messenger"},
+    ).json()
+    assert r2["mode_used"] == "verified_fallback"
+    assert "chữa khỏi" not in r2["reply"].lower()
+
+
+def test_09_output_verifier_blocks_rambling_over_450_chars(isolated_env, monkeypatch):
+    client, db, _ = isolated_env
+    db.upsert_product({"sku": "SP-90", "name": "Hộp mẫu 90k", "retail_price": 90000})
+    _patch_mock_4b(monkeypatch, "Dạ SP-90 giá 90.000đ ạ. " + ("Nội dung lan man dài dòng. " * 25))
+
+    res = client.post(
+        "/api/chat",
+        json={"user_id": "u_v4", "message": "SP-90 giá bao nhiêu?", "channel": "messenger"},
+    ).json()
+    assert res["mode_used"] == "verified_fallback"
+    assert len(res["reply"]) <= 450
+
+
+def test_10_bypass_llm_on_exact_and_trap_qa(isolated_env, monkeypatch):
+    client, db, _ = isolated_env
+    db.upsert_qa(
+        {
+            "id": "Q10",
+            "category": "gia",
+            "question": "Giá SP-10 bao nhiêu?",
+            "exact_keywords": "gia sp-10",
+            "answer": "Dạ SP-10 giá chuẩn 150.000đ ạ.",
+        }
+    )
+    called: list[dict] = []
+    _patch_mock_4b(monkeypatch, "Model 4B không được phép chạy ở đây", called)
+
+    res = client.post(
+        "/api/chat",
+        json={"user_id": "u_v5", "message": "giá sp-10", "channel": "messenger"},
+    ).json()
+    assert res["mode_used"] == "deterministic_exact_qa"
+    assert "150.000đ" in res["reply"]
+    assert len(called) == 0
+
+
+def test_11_intent_scoped_context_separates_product_and_company(isolated_env, monkeypatch):
+    client, db, _ = isolated_env
+    db.upsert_product({"sku": "SP-100", "name": "Hộp Trà Xanh 100k", "retail_price": 100000})
+    client.put(
+        "/api/context/company",
+        json={"ten_cong_ty": "Công ty Alpha", "dia_chi": "99 Trần Phú, Nha Trang"},
+    )
+
+    # Nhánh 1: Hỏi giá sản phẩm -> context KHÔNG chứa hồ sơ công ty
+    cap_prod: list[dict] = []
+    _patch_mock_4b(monkeypatch, "Dạ Hộp Trà Xanh SP-100 có giá 100.000đ ạ.", cap_prod)
+    r_prod = client.post(
+        "/api/chat",
+        json={"user_id": "u_sc1", "message": "SP-100 bao nhiêu tiền?", "channel": "messenger"},
+    ).json()
+    assert r_prod["mode_used"] == "live_llm"
+    sys_prod = cap_prod[0]["json"]["messages"][0]["content"]
+    assert "SP-100" in sys_prod
+    assert "99 Trần Phú" not in sys_prod
+
+    # Nhánh 2: Hỏi địa chỉ công ty -> context chứa hồ sơ công ty, KHÔNG chứa bảng SKU
+    cap_comp: list[dict] = []
+    _patch_mock_4b(monkeypatch, "Dạ công ty ở 99 Trần Phú, Nha Trang ạ.", cap_comp)
+    r_comp = client.post(
+        "/api/chat",
+        json={"user_id": "u_sc2", "message": "Địa chỉ công ty ở đâu ạ?", "channel": "messenger"},
+    ).json()
+    assert r_comp["mode_used"] == "live_llm"
+    sys_comp = cap_comp[0]["json"]["messages"][0]["content"]
+    assert "99 Trần Phú" in sys_comp
+    assert "SP-100" not in sys_comp

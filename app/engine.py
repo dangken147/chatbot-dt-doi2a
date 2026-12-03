@@ -129,20 +129,43 @@ class ChatEngine:
         qa_match: dict[str, Any] | None,
         identity: dict[str, Any],
         company_profile: dict[str, Any],
+        scope: str = "general",
     ) -> str:
+        """
+        Nạp ngữ cảnh theo nhánh (Intent-Scoped Context — Progressive Disclosure):
+        - 'product' : tối đa 2 SKU khớp + QA (nếu có), KHÔNG nạp hồ sơ công ty.
+        - 'company' : QA + hồ sơ công ty gọn (<= 600 ký tự), KHÔNG nạp bảng SKU.
+        - 'qa'      : QA + tối đa 1 SKU liên quan nhất, KHÔNG nạp hồ sơ công ty.
+        - 'general' : thông tin liên hệ + tóm tắt hồ sơ công ty (<= 400 ký tự).
+        """
         lines: list[str] = []
         if qa_match:
             lines.append(f"QA chuẩn [{qa_match['id']}]: {qa_match['answer']}")
-        for p in products[:5]:
-            lines.append(
-                f"SKU {p['sku']} | {p['name']} | Giá lẻ: {format_vnd(p['retail_price'])} | "
-                f"Quy cách: {p.get('pack_spec', '')} | Ghi chú: {p.get('notes', '')}"
-            )
-        if company_profile:
-            compact_profile = json.dumps(company_profile, ensure_ascii=False)
-            if len(compact_profile) > 1200:
-                compact_profile = compact_profile[:1200] + "..."
-            lines.append(f"Hồ sơ công ty: {compact_profile}")
+
+        if scope == "product":
+            for p in products[:2]:
+                lines.append(
+                    f"SKU {p['sku']} | {p['name']} | Giá lẻ: {format_vnd(p['retail_price'])} | "
+                    f"Quy cách: {p.get('pack_spec', '')} | Ghi chú: {p.get('notes', '')}"
+                )
+        elif scope == "qa":
+            for p in products[:1]:
+                lines.append(
+                    f"SKU {p['sku']} | {p['name']} | Giá lẻ: {format_vnd(p['retail_price'])}"
+                )
+        elif scope == "company":
+            if company_profile:
+                compact_profile = json.dumps(company_profile, ensure_ascii=False)
+                if len(compact_profile) > 600:
+                    compact_profile = compact_profile[:600] + "..."
+                lines.append(f"Hồ sơ công ty: {compact_profile}")
+        else:
+            if company_profile:
+                compact_profile = json.dumps(company_profile, ensure_ascii=False)
+                if len(compact_profile) > 400:
+                    compact_profile = compact_profile[:400] + "..."
+                lines.append(f"Hồ sơ công ty: {compact_profile}")
+
         if identity.get("brand_name") or identity.get("hotline") or identity.get("website"):
             meta = " | ".join(
                 x for x in [identity.get("brand_name"), identity.get("hotline"), identity.get("website")] if x
@@ -300,31 +323,33 @@ class ChatEngine:
                             "Anh/chị cần xem thông tin sản phẩm hay đặt hàng để em hỗ trợ ngay nhé!"
                         )
                     cards = self._build_product_cards(matched_prods)
-                    if sub_intent in {"prompt_injection", "medical_claim"}:
+                    if sub_intent in {"prompt_injection", "medical_claim"} or (qa_match and qa_match.get("is_trap")):
                         reply = draft
                         mode_used = "deterministic_guardrail"
                     else:
                         reply, mode_used = await generate_llm_reply(
                             text,
-                            self._build_context_block(matched_prods, qa_match, identity, company_profile),
+                            self._build_context_block(matched_prods, qa_match, identity, company_profile, scope="qa"),
                             history,
                             draft,
                         )
 
-                # 6. Chào hỏi -> ưu tiên greeting_text trong Tab 1 trước Q&A
+                # 6. Chào hỏi -> ưu tiên greeting_text trong Tab 1 (khóa cứng không cần vòng qua LLM)
                 elif sub_intent == "greeting":
                     if (identity.get("greeting_text") or "").strip():
-                        draft = self._neutral_greeting(identity)
+                        reply = self._neutral_greeting(identity)
+                        mode_used = "deterministic_greeting"
                     elif qa_match:
-                        draft = self._apply_brand(qa_match["answer"], identity)
+                        reply = self._apply_brand(qa_match["answer"], identity)
+                        mode_used = "deterministic_exact_qa"
                     else:
                         draft = self._neutral_greeting(identity)
-                    reply, mode_used = await generate_llm_reply(
-                        text,
-                        self._build_context_block([], qa_match, identity, company_profile),
-                        history,
-                        draft,
-                    )
+                        reply, mode_used = await generate_llm_reply(
+                            text,
+                            self._build_context_block([], None, identity, company_profile, scope="general"),
+                            history,
+                            draft,
+                        )
 
                 # 7. Sản phẩm / tính giỏ nhiều món / tư vấn ngân sách / Hồ sơ công ty
                 else:
@@ -367,19 +392,27 @@ class ChatEngine:
                     elif qa_match:
                         draft = self._apply_brand(qa_match["answer"], identity)
                         cards = self._build_product_cards(matched_prods)
-                        reply, mode_used = await generate_llm_reply(
-                            text,
-                            self._build_context_block(matched_prods, qa_match, identity, company_profile),
-                            history,
-                            draft,
-                        )
+                        # Khóa cứng câu chuẩn khi khớp Exact (mức 1) hoặc câu bẫy -> 0% rủi ro model 4B sửa bậy
+                        if matched_level == "exact" or qa_match.get("is_trap"):
+                            reply = draft
+                            mode_used = "deterministic_exact_qa"
+                        else:
+                            qa_scope = "company" if qa_match.get("category") == "thong_tin_cong_ty" else "qa"
+                            reply, mode_used = await generate_llm_reply(
+                                text,
+                                self._build_context_block(
+                                    matched_prods, qa_match, identity, company_profile, scope=qa_scope
+                                ),
+                                history,
+                                draft,
+                            )
                     elif budget_res := self._detect_budget_query(text, products):
                         draft, matched_prods = budget_res
                         cards = self._build_product_cards(matched_prods)
                         matched_level = "related"
                         reply, mode_used = await generate_llm_reply(
                             text,
-                            self._build_context_block(matched_prods, None, identity, company_profile),
+                            self._build_context_block(matched_prods, None, identity, company_profile, scope="product"),
                             history,
                             draft,
                         )
@@ -394,7 +427,7 @@ class ChatEngine:
                         cards = self._build_product_cards(matched_prods)
                         reply, mode_used = await generate_llm_reply(
                             text,
-                            self._build_context_block(matched_prods, None, identity, company_profile),
+                            self._build_context_block(matched_prods, None, identity, company_profile, scope="product"),
                             history,
                             draft,
                         )
@@ -403,7 +436,7 @@ class ChatEngine:
                         matched_level = "related"
                         reply, mode_used = await generate_llm_reply(
                             text,
-                            self._build_context_block([], None, identity, company_profile),
+                            self._build_context_block([], None, identity, company_profile, scope="company"),
                             history,
                             company_ans,
                         )
@@ -416,7 +449,7 @@ class ChatEngine:
                         )
                         reply, mode_used = await generate_llm_reply(
                             text,
-                            self._build_context_block([], None, identity, company_profile),
+                            self._build_context_block([], None, identity, company_profile, scope="general"),
                             history,
                             draft,
                         )
