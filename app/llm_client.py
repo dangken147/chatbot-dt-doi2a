@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from app.config import load_system_prompt, settings
+from app.config import load_bot_identity, load_system_prompt, settings
 
 
 async def generate_llm_reply(
@@ -22,12 +22,17 @@ async def generate_llm_reply(
     if settings.llm_mode == "offline" or not settings.has_live_llm_config:
         return draft_answer, "offline_hybrid"
 
+    identity = load_bot_identity()
     system_prompt = load_system_prompt()
     messages: list[dict[str, str]] = [
         {
             "role": "system",
             "content": (
                 f"{system_prompt}\n\n"
+                f"[DANH XƯNG & VĂN PHONG ĐANG CẤU HÌNH]\n"
+                f"- Tên thương hiệu: {identity['brand_name']}\n"
+                f"- Giọng điệu: {identity['tone_style']}\n"
+                f"- Điều chỉnh theo đối tượng: {identity['persona_rules']}\n\n"
                 f"[KHO KIẾN THỨC CHỈ ĐƯỢC DÙNG — KHÔNG TỰ BỊA THÊM]\n"
                 f"{context_block}\n\n"
                 f"[GỢI Ý CÂU TRẢ LỜI CHUẨN ĐÃ TÍNH SẴN]\n"

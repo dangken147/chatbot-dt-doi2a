@@ -237,41 +237,69 @@ def calculate_promo_trap(
     }
 
 
-def detect_and_solve_promo_trap(text: str, allow_stacking: bool = False) -> dict[str, Any] | None:
-    """Nhận diện câu test bẫy 22k/42k hoặc đơn 30k tặng quà của anh Nhật."""
+def detect_and_solve_promo_trap(
+    text: str,
+    allow_stacking: bool = False,
+    promotions: dict[str, Any] | None = None,
+    brand_name: str = "DT Food — Yến sào Duy Trang",
+) -> dict[str, Any] | None:
+    """Nhận diện câu test bẫy 22k/42k hoặc đơn 30k tặng quà của anh Nhật, đọc nóng cấu hình Khuyến mãi."""
     norm = normalize_text(text)
+    promo_cfg = promotions or {}
+    rules = promo_cfg.get("promo_rules_demo") or {}
+    bxy = rules.get("buy_x_get_y") or {}
+    otd = rules.get("order_threshold_discount") or {}
+
+    if "allow_stacking" in promo_cfg:
+        allow_stacking = bool(promo_cfg.get("allow_stacking", False))
+
+    buy_x = int(bxy.get("buy_qty", 2)) if bxy.get("enabled", True) else 999999
+    get_y = int(bxy.get("free_qty", 1)) if bxy.get("enabled", True) else 0
+    threshold = int(otd.get("min_subtotal", 50000)) if otd.get("enabled", True) else 999999999
+    threshold_discount = int(otd.get("discount_amount", 10000)) if otd.get("enabled", True) else 0
 
     # Bẫy T03: món 22k mua 2 tặng 1, đơn 50k giảm 10k, lấy 2 món 22k + 1 món 42k
     if ("22k" in norm or "22000" in norm) and ("42k" in norm or "42000" in norm):
-        res_no_stack = calculate_promo_trap(
+        res_active = calculate_promo_trap(
             [(22000, 2), (42000, 1)],
-            buy_x=2,
-            get_y=1,
-            threshold=50000,
-            threshold_discount=10000,
+            buy_x=buy_x,
+            get_y=get_y,
+            threshold=threshold,
+            threshold_discount=threshold_discount,
             allow_stacking=allow_stacking,
         )
-        res_stack = calculate_promo_trap(
+        res_alt = calculate_promo_trap(
             [(22000, 2), (42000, 1)],
-            buy_x=2,
-            get_y=1,
-            threshold=50000,
-            threshold_discount=10000,
-            allow_stacking=True,
+            buy_x=buy_x,
+            get_y=get_y,
+            threshold=threshold,
+            threshold_discount=threshold_discount,
+            allow_stacking=not allow_stacking,
+        )
+        mode_note = "cho phép cộng dồn khuyến mãi" if allow_stacking else "không cộng dồn khuyến mãi"
+        alt_note = (
+            f"nếu không cộng dồn thì thanh toán {res_alt['payable_formatted']}"
+            if allow_stacking
+            else f"nếu chương trình cho cộng dồn giảm {format_vnd(threshold_discount)} thì còn {res_alt['payable_formatted']} và vẫn nhận quà tặng"
         )
         reply = (
             f"Dạ em tính chi tiết bằng hệ thống tính giá cứng ạ: "
-            f"2 món 22.000đ = 44.000đ + 1 món 42.000đ = tổng tạm tính {format_vnd(res_no_stack['gross_subtotal'])}. "
-            f"Theo quy tắc hiện tại (không cộng dồn khuyến mãi): {res_no_stack['applied_rule']} → khách thanh toán {res_no_stack['payable_formatted']} "
-            f"(nếu chương trình cho cộng dồn giảm 10.000đ thì còn {res_stack['payable_formatted']} và vẫn nhận quà tặng 1 món 22.000đ ạ)."
+            f"2 món 22.000đ = 44.000đ + 1 món 42.000đ = tổng tạm tính {format_vnd(res_active['gross_subtotal'])}. "
+            f"Theo quy tắc hiện tại ({mode_note}): {res_active['applied_rule']} → khách thanh toán {res_active['payable_formatted']} "
+            f"({alt_note} ạ)."
         )
-        return {"reply": reply, "calculation": res_no_stack}
+        return {"reply": reply, "calculation": res_active}
 
     # Bẫy T04: đơn 30k tặng 1 món hay 2 món
     if ("30k" in norm or "30000" in norm) and ("tang" in norm or "khuyen mai" in norm):
+        live_promo = rules.get("default_live_retail_promo") or {}
+        promo_note = live_promo.get(
+            "note",
+            "Giá bán hiện áp dụng chuẩn theo Bảng giá niêm yết tháng 10/2026.",
+        )
         reply = (
-            "Dạ hiện tại chương trình khuyến mãi tặng kèm cho đơn 30.000đ chưa có trong cấu hình ưu đãi chính thức của Siêu Thị DT nên em không tự báo quà ạ. "
-            "Giá bán hiện áp dụng chuẩn theo Bảng giá niêm yết tháng 10/2026; nếu anh/chị cần kiểm tra ưu đãi riêng từng đợt, em mời nhân viên hỗ trợ mình ngay nhé!"
+            f"Dạ hiện tại chương trình khuyến mãi tặng kèm cho đơn 30.000đ chưa có trong cấu hình ưu đãi chính thức của {brand_name} nên em không tự báo quà ạ. "
+            f"{promo_note} Nếu anh/chị cần kiểm tra ưu đãi riêng từng đợt, em mời nhân viên hỗ trợ mình ngay nhé!"
         )
         return {"reply": reply, "calculation": {"threshold_met": False}}
 

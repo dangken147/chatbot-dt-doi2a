@@ -6,7 +6,7 @@ import re
 import time
 from typing import Any
 
-from app.config import load_company_profile, load_promotions
+from app.config import load_bot_identity, load_company_profile, load_promotions
 from app.database import Database
 from app.llm_client import generate_llm_reply
 from app.matcher import route_message
@@ -89,8 +89,12 @@ class ChatEngine:
         return reply
 
     def _build_context_block(
-        self, products: list[dict[str, Any]], qa_match: dict[str, Any] | None
+        self,
+        products: list[dict[str, Any]],
+        qa_match: dict[str, Any] | None,
+        identity: dict[str, Any] | None = None,
     ) -> str:
+        ident = identity or load_bot_identity()
         lines = []
         if qa_match:
             lines.append(f"QA chuẩn [{qa_match['id']}]: {qa_match['answer']}")
@@ -98,24 +102,36 @@ class ChatEngine:
             lines.append(
                 f"SKU {p['sku']} | {p['name']} | Giá lẻ: {format_vnd(p['retail_price'])} | Quy cách: {p['pack_spec']} | Ghi chú: {p['notes']}"
             )
-        return "\n".join(lines) or "Thông tin Siêu Thị DT — Hotline 0833 83 11 83 — sieuthidt.com"
+        return "\n".join(lines) or f"Thông tin {ident['brand_name']} — Hotline {ident['hotline']} — {ident['website']}"
+
+    def _apply_brand(self, text: str, identity: dict[str, Any]) -> str:
+        """Thay đồng nhất tên thương hiệu theo cấu hình nóng ở tab Context tài liệu."""
+        brand = identity.get("brand_name") or "DT Food — Yến sào Duy Trang"
+        return text.replace("Siêu Thị DT", brand).replace("{brand_name}", brand)
 
     async def chat(
         self,
         user_id: str,
         message: str,
-        channel: str = "web",
+        channel: str = "messenger",
         dry_run: bool = False,
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
+        identity = load_bot_identity()
+        promotions = load_promotions()
+        brand_name = identity.get("brand_name") or "DT Food — Yến sào Duy Trang"
+        hotline = identity.get("hotline") or "0833 83 11 83"
+
         text = (message or "").strip()
         if not text:
             return {
-                "reply": "Dạ anh/chị cần em tư vấn sản phẩm Yến sào hay Rong nho nào của Siêu Thị DT ạ?",
+                "reply": self._apply_brand(identity.get("greeting_text", ""), identity)
+                or f"Dạ em là Trợ lý AI của {brand_name}. Anh/chị cần tư vấn Yến sào hay Rong nho ạ?",
                 "intent": "empty",
                 "matched_level": "none",
                 "mode_used": "offline_hybrid",
                 "latency_ms": 0,
+                "channel": channel,
                 "cards": [],
             }
 
@@ -144,9 +160,14 @@ class ChatEngine:
             matched_level = "exact"
             mode_used = "deterministic_state_machine"
         else:
-            # 2. Kiểm tra bẫy tính khuyến mãi (22k/42k hoặc đơn 30k)
-            allow_stack = bool(self.promotions.get("allow_stacking", False))
-            promo_hit = detect_and_solve_promo_trap(text, allow_stacking=allow_stack)
+            # 2. Kiểm tra bẫy tính khuyến mãi (22k/42k hoặc đơn 30k) đọc nóng từ promotions.json
+            allow_stack = bool(promotions.get("allow_stacking", False))
+            promo_hit = detect_and_solve_promo_trap(
+                text,
+                allow_stacking=allow_stack,
+                promotions=promotions,
+                brand_name=brand_name,
+            )
             if promo_hit:
                 reply = promo_hit["reply"]
                 intent = "hard_pricing_promo_trap"
@@ -168,11 +189,11 @@ class ChatEngine:
                 # 4. Nhánh Handoff -> ghi bảng Cần hỗ trợ (+ Google Sheet nếu có)
                 elif intent == "handoff":
                     draft = (
-                        qa_match["answer"]
+                        self._apply_brand(qa_match["answer"], identity)
                         if qa_match
                         else (
-                            "Dạ em đã ghi nhận yêu cầu chuyển nhân viên Siêu Thị DT hỗ trợ trực tiếp cho anh/chị ạ. "
-                            "Anh/chị để lại SĐT hoặc gọi nhanh Phòng Kinh Doanh 0833.41.6868 / Hotline 0833 83 11 83 nhé!"
+                            f"Dạ em đã ghi nhận yêu cầu chuyển nhân viên {brand_name} hỗ trợ trực tiếp cho anh/chị ạ. "
+                            f"Anh/chị để lại SĐT hoặc gọi nhanh Phòng Kinh Doanh 0833.41.6868 / Hotline {hotline} nhé!"
                         )
                     )
                     if not dry_run:
@@ -194,7 +215,7 @@ class ChatEngine:
                 # 5. Nhánh bẫy y tế / đối thủ / ngoài ngành / prompt injection -> giữ nguyên câu an toàn
                 elif intent in {"trap_medical_competitor", "trap_off_topic"}:
                     if qa_match:
-                        draft = qa_match["answer"]
+                        draft = self._apply_brand(qa_match["answer"], identity)
                     elif route.get("sub_intent") == "medical_claim":
                         draft = (
                             "Dạ Yến sào và Rong nho là thực phẩm bổ sung dinh dưỡng, không phải thuốc và không có tác dụng chữa bệnh ạ. "
@@ -202,17 +223,19 @@ class ChatEngine:
                         )
                     else:
                         draft = (
-                            "Dạ em là Trợ lý AI chuyên tư vấn Yến sào và Rong nho của Siêu Thị DT nên chưa hỗ trợ nội dung này ạ. "
+                            f"Dạ em là Trợ lý AI chuyên tư vấn Yến sào và Rong nho của {brand_name} nên chưa hỗ trợ nội dung này ạ. "
                             "Anh/chị cần xem bảng giá 43 sản phẩm hay gợi ý quà biếu để em hỗ trợ ngay nhé!"
                         )
                     cards = self._build_product_cards(matched_prods)
-                    # Không đưa bẫy prompt injection qua LLM để đảm bảo an toàn 100%
                     if route.get("sub_intent") in {"prompt_injection", "medical_claim"}:
                         reply = draft
                         mode_used = "deterministic_guardrail"
                     else:
                         reply, mode_used = await generate_llm_reply(
-                            text, self._build_context_block(matched_prods, qa_match), history, draft
+                            text,
+                            self._build_context_block(matched_prods, qa_match, identity),
+                            history,
+                            draft,
                         )
 
                 # 6. Nhánh sản phẩm / tính giỏ nhiều món / tư vấn ngân sách
@@ -249,22 +272,26 @@ class ChatEngine:
                         intent = "hard_pricing_cart"
                         matched_level = "exact"
                         cards = self._build_product_cards(matched_prods)
-                        # Giữ nguyên phép tính cứng 0% sai số
                         reply = draft
                         mode_used = "deterministic_pricing"
                     elif qa_match:
-                        draft = qa_match["answer"]
+                        draft = self._apply_brand(qa_match["answer"], identity)
                         cards = self._build_product_cards(matched_prods)
-                        # Câu có con số nhạy cảm (80 ha / 9,81 ha, 600k vs 480k) ưu tiên chuẩn xác
                         reply, mode_used = await generate_llm_reply(
-                            text, self._build_context_block(matched_prods, qa_match), history, draft
+                            text,
+                            self._build_context_block(matched_prods, qa_match, identity),
+                            history,
+                            draft,
                         )
                     elif budget_res := self._detect_budget_query(text, products):
                         draft, matched_prods = budget_res
                         cards = self._build_product_cards(matched_prods)
                         matched_level = "related"
                         reply, mode_used = await generate_llm_reply(
-                            text, self._build_context_block(matched_prods, None), history, draft
+                            text,
+                            self._build_context_block(matched_prods, None, identity),
+                            history,
+                            draft,
                         )
                     elif matched_prods:
                         top = matched_prods[0]
@@ -274,28 +301,53 @@ class ChatEngine:
                         )
                         cards = self._build_product_cards(matched_prods)
                         reply, mode_used = await generate_llm_reply(
-                            text, self._build_context_block(matched_prods, None), history, draft
+                            text,
+                            self._build_context_block(matched_prods, None, identity),
+                            history,
+                            draft,
                         )
                     else:
                         draft = (
-                            "Dạ em là Trợ lý AI của Siêu Thị DT. Em chưa rõ sản phẩm anh/chị đang tìm, "
+                            f"Dạ em là Trợ lý AI của {brand_name}. Em chưa rõ sản phẩm anh/chị đang tìm, "
                             "anh/chị có thể nhắn tên sản phẩm (yến chưng, sữa yến trẻ em, rong nho, chè yến, Baby Joy) "
-                            "hoặc gọi Hotline 0833 83 11 83 để em hỗ trợ ngay nhé!"
+                            f"hoặc gọi Hotline {hotline} để em hỗ trợ ngay nhé!"
                         )
                         reply, mode_used = await generate_llm_reply(
-                            text, self._build_context_block([], None), history, draft
+                            text,
+                            self._build_context_block([], None, identity),
+                            history,
+                            draft,
                         )
 
                 if matched_prods:
                     last_products = [p["sku"] for p in matched_prods[:3]]
 
-        # Lưu lịch sử hội thoại theo user_id (giữ tối đa 5 lượt)
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+
+        # Lưu bộ nhớ ngắn (5 lượt) + Lịch sử chat bền vững cho phân hệ Lịch sử chat
         if not dry_run:
             history.append({"role": "user", "content": text})
             history.append({"role": "assistant", "content": reply})
             self.db.save_session(user_id, history, order_state, last_products)
+            self.db.append_chat_message(
+                user_id=user_id,
+                channel=channel,
+                role="user",
+                message=text,
+                intent=intent,
+                matched_level=matched_level,
+            )
+            self.db.append_chat_message(
+                user_id=user_id,
+                channel=channel,
+                role="assistant",
+                message=reply,
+                intent=intent,
+                matched_level=matched_level,
+                mode_used=mode_used,
+                latency_ms=latency_ms,
+            )
 
-        latency_ms = int((time.perf_counter() - t0) * 1000)
         return {
             "reply": reply,
             "intent": intent,

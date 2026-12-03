@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.config import load_bot_identity
 from app.database import Database
 from app.pricing import format_vnd, normalize_text, parse_cart_items
 from app.sheets_sync import sync_order_to_sheet
@@ -179,11 +180,12 @@ def handle_order_step(
             saved = db.create_order(order_payload)
             sheet_res = sync_order_to_sheet(saved)
             extra = " và đã đồng bộ Google Sheet" if sheet_res.get("synced") else ""
+            brand = load_bot_identity().get("brand_name", "DT Food — Yến sào Duy Trang")
             return (
                 {},
                 (
                     f"Dạ em đã lưu đơn hàng #{saved['id']} thành công (trạng thái: Mới{extra}) ạ! "
-                    f"Tổng tiền hàng {format_vnd(saved['total_price'])}, nhân viên Siêu Thị DT sẽ sớm liên hệ SĐT {saved['phone']} để báo phí ship và giao hàng cho anh/chị ạ."
+                    f"Tổng tiền hàng {format_vnd(saved['total_price'])}, nhân viên {brand} sẽ sớm liên hệ SĐT {saved['phone']} để báo phí ship và giao hàng cho anh/chị ạ."
                 ),
                 saved,
             )

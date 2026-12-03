@@ -1,4 +1,4 @@
-"""Tầng SQLite nội bộ cho 43 SKU, Kho QA, Bộ nhớ hội thoại, Đơn hàng & Cần hỗ trợ."""
+"""Tầng SQLite nội bộ cho 43 SKU, Kho QA, Lịch sử chat, Bộ nhớ hội thoại, Đơn hàng & Cần hỗ trợ."""
 
 from __future__ import annotations
 
@@ -71,6 +71,22 @@ class Database:
                     updated_at TEXT
                 );
 
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    channel TEXT NOT NULL DEFAULT 'messenger',
+                    role TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    intent TEXT DEFAULT '',
+                    matched_level TEXT DEFAULT '',
+                    mode_used TEXT DEFAULT '',
+                    latency_ms INTEGER DEFAULT 0
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_chat_messages_user
+                ON chat_messages (user_id, id);
+
                 CREATE TABLE IF NOT EXISTS orders (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     created_at TEXT NOT NULL,
@@ -127,6 +143,9 @@ class Database:
             if qa_file.exists():
                 self.import_qa_csv(qa_file.read_text(encoding="utf-8-sig"), replace=True)
 
+    # =========================================================================
+    # PRODUCTS (43 SKU CRUD)
+    # =========================================================================
     def upsert_products(self, items: list[dict[str, Any]]) -> int:
         with self._connect() as conn:
             for p in items:
@@ -139,27 +158,47 @@ class Database:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        p["sku"],
+                        str(p["sku"]).strip().upper(),
                         int(p.get("stt", 0)),
-                        p.get("barcode", ""),
-                        p["name"],
-                        p.get("brand", ""),
-                        p.get("category", ""),
-                        p.get("pack_spec", ""),
-                        int(p.get("case_price", 0)),
+                        str(p.get("barcode", "")).strip(),
+                        str(p["name"]).strip(),
+                        str(p.get("brand", "")).strip(),
+                        str(p.get("category", "")).strip(),
+                        str(p.get("pack_spec", "")).strip(),
+                        int(p.get("case_price", 0) or 0),
                         int(p["retail_price"]),
-                        int(p.get("retail_price_no_vat", 0)),
+                        int(p.get("retail_price_no_vat", 0) or 0),
                         json.dumps(p.get("target_users", []), ensure_ascii=False),
                         json.dumps(p.get("synonyms", []), ensure_ascii=False),
-                        p.get("buy_url", "https://sieuthidt.com"),
-                        p.get("notes", ""),
+                        str(p.get("buy_url", "https://sieuthidt.com")).strip(),
+                        str(p.get("notes", "")).strip(),
                     ),
                 )
         return len(items)
 
+    def upsert_product(self, item: dict[str, Any]) -> dict[str, Any]:
+        sku = str(item["sku"]).strip().upper()
+        if not item.get("stt"):
+            with self._connect() as conn:
+                existing = conn.execute(
+                    "SELECT stt FROM products WHERE sku = ?", (sku,)
+                ).fetchone()
+                if existing:
+                    item["stt"] = existing["stt"]
+                else:
+                    max_stt = conn.execute("SELECT COALESCE(MAX(stt), 0) FROM products").fetchone()[0]
+                    item["stt"] = int(max_stt) + 1
+        self.upsert_products([{**item, "sku": sku}])
+        return self.get_product_by_sku(sku) or item
+
+    def delete_product(self, sku: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM products WHERE UPPER(sku) = UPPER(?)", (sku.strip(),))
+            return cur.rowcount > 0
+
     def get_all_products(self) -> list[dict[str, Any]]:
         with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM products ORDER BY stt ASC").fetchall()
+            rows = conn.execute("SELECT * FROM products ORDER BY stt ASC, sku ASC").fetchall()
         result: list[dict[str, Any]] = []
         for r in rows:
             item = dict(r)
@@ -179,6 +218,47 @@ class Database:
         item["target_users"] = json.loads(item.pop("target_users_json") or "[]")
         item["synonyms"] = json.loads(item.pop("synonyms_json") or "[]")
         return item
+
+    # =========================================================================
+    # KNOWLEDGE QA (CRUD + CSV IMPORT/EXPORT)
+    # =========================================================================
+    def upsert_qa(self, item: dict[str, Any]) -> dict[str, Any]:
+        qid = str(item.get("id") or "").strip().upper()
+        if not qid:
+            with self._connect() as conn:
+                count = conn.execute("SELECT COUNT(*) FROM knowledge_qa").fetchone()[0]
+            qid = f"Q{count + 1:02d}"
+        is_trap_raw = item.get("is_trap", False)
+        is_trap = 1 if str(is_trap_raw).strip().lower() in {"1", "true", "yes", "co", "có"} else 0
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO knowledge_qa (
+                    id, category, question, exact_keywords, expanded_keywords,
+                    related_tags, answer, is_trap, expected_behavior
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    qid,
+                    str(item.get("category") or "khac").strip(),
+                    str(item["question"]).strip(),
+                    str(item.get("exact_keywords") or "").strip(),
+                    str(item.get("expanded_keywords") or "").strip(),
+                    str(item.get("related_tags") or "").strip(),
+                    str(item["answer"]).strip(),
+                    is_trap,
+                    str(item.get("expected_behavior") or "").strip(),
+                ),
+            )
+            row = conn.execute("SELECT * FROM knowledge_qa WHERE id = ?", (qid,)).fetchone()
+        out = dict(row)
+        out["is_trap"] = bool(out["is_trap"])
+        return out
+
+    def delete_qa(self, qid: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM knowledge_qa WHERE UPPER(id) = UPPER(?)", (qid.strip(),))
+            return cur.rowcount > 0
 
     def import_qa_csv(self, csv_text: str, replace: bool = True) -> dict[str, Any]:
         """Nhập bộ câu hỏi từ CSV Google Sheet (Diệu/Lâm/Huy thao tác 1 click)."""
@@ -263,6 +343,9 @@ class Database:
             writer.writerow(row)
         return buf.getvalue()
 
+    # =========================================================================
+    # SESSIONS & PERSISTENT CHAT HISTORY (FACEBOOK FANPAGE / WEB API)
+    # =========================================================================
     def get_session(self, user_id: str) -> dict[str, Any]:
         with self._connect() as conn:
             row = conn.execute(
@@ -284,7 +367,7 @@ class Database:
         order_state: dict[str, Any],
         last_products: list[str] | None = None,
     ) -> None:
-        trimmed = history[-10:]  # Giữ tối đa 5 lượt (10 tin user/assistant)
+        trimmed = history[-10:]  # Giữ tối đa 5 lượt (10 tin user/assistant) cho bộ nhớ model 4B
         with self._connect() as conn:
             conn.execute(
                 """
@@ -305,6 +388,95 @@ class Database:
         with self._connect() as conn:
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
 
+    def append_chat_message(
+        self,
+        user_id: str,
+        channel: str,
+        role: str,
+        message: str,
+        intent: str = "",
+        matched_level: str = "",
+        mode_used: str = "",
+        latency_ms: int = 0,
+    ) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO chat_messages (
+                    created_at, user_id, channel, role, message,
+                    intent, matched_level, mode_used, latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    now_iso(),
+                    user_id,
+                    channel or "messenger",
+                    role,
+                    message,
+                    intent,
+                    matched_level,
+                    mode_used,
+                    int(latency_ms or 0),
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_conversations(self, channel: str = "", limit: int = 100) -> list[dict[str, Any]]:
+        """Liệt kê các khách hàng đã nhắn tin (mới nhất lên đầu)."""
+        where = ""
+        params: list[Any] = []
+        if channel and channel != "all":
+            where = "WHERE channel = ?"
+            params.append(channel)
+        params.append(limit)
+        sql = f"""
+            SELECT
+                g.user_id,
+                m.channel,
+                g.message_count,
+                g.last_msg_id,
+                m.created_at AS last_at,
+                m.message AS last_message,
+                m.intent AS last_intent
+            FROM (
+                SELECT
+                    user_id,
+                    COUNT(*) AS message_count,
+                    MAX(id) AS last_msg_id
+                FROM chat_messages
+                {where}
+                GROUP BY user_id
+            ) g
+            JOIN chat_messages m ON m.id = g.last_msg_id
+            ORDER BY g.last_msg_id DESC
+            LIMIT ?
+        """
+        with self._connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_conversation_messages(self, user_id: str, limit: int = 200) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM chat_messages
+                WHERE user_id = ?
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_conversation(self, user_id: str) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM chat_messages WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            return cur.rowcount
+
+    # =========================================================================
+    # ORDERS & SUPPORT TICKETS & EVAL RUNS
+    # =========================================================================
     def create_order(self, order: dict[str, Any]) -> dict[str, Any]:
         created_at = now_iso()
         with self._connect() as conn:
@@ -341,6 +513,18 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def update_order_status(self, order_id: int, status: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE orders SET status = ? WHERE id = ?", (status.strip(), order_id)
+            )
+            return cur.rowcount > 0
+
+    def delete_order(self, order_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM orders WHERE id = ?", (order_id,))
+            return cur.rowcount > 0
+
     def create_support_ticket(self, ticket: dict[str, Any]) -> dict[str, Any]:
         created_at = now_iso()
         with self._connect() as conn:
@@ -370,6 +554,13 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def update_ticket_status(self, ticket_id: int, status: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE support_tickets SET status = ? WHERE id = ?", (status.strip(), ticket_id)
+            )
+            return cur.rowcount > 0
+
     def save_eval_run(self, summary: dict[str, Any]) -> int:
         with self._connect() as conn:
             cur = conn.execute(
@@ -389,3 +580,11 @@ class Database:
                 ),
             )
             return int(cur.lastrowid)
+
+    def list_eval_runs(self, limit: int = 10) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, created_at, total, passed, failed, dangerous, pass_rate FROM eval_runs ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
