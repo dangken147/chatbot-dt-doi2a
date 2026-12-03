@@ -60,12 +60,10 @@ class Settings:
         self.llm_mode: str = os.getenv("LLM_MODE", "auto").strip().lower()
         self.llm_base_url: str = os.getenv("LLM_BASE_URL", "").strip().rstrip("/")
         self.llm_api_key: str = os.getenv("LLM_API_KEY", "").strip()
-        self.llm_model: str = os.getenv("LLM_MODEL", "qwen-4b").strip()
+        self.llm_model: str = os.getenv("LLM_MODEL", "").strip()
         self.llm_timeout_sec: float = float(os.getenv("LLM_TIMEOUT_SEC", "8"))
 
-        self.meta_verify_token: str = os.getenv(
-            "META_VERIFY_TOKEN", "dt_doi2a_verify_2026"
-        ).strip()
+        self.meta_verify_token: str = os.getenv("META_VERIFY_TOKEN", "").strip()
         self.meta_page_access_token: str = os.getenv(
             "META_PAGE_ACCESS_TOKEN", ""
         ).strip()
@@ -81,9 +79,8 @@ class Settings:
         self.db_path: Path = (
             Path(db_path_env) if Path(db_path_env).is_absolute() else BASE_DIR / db_path_env
         )
-        self.prompt_version_file: Path = BASE_DIR / os.getenv(
-            "PROMPT_VERSION_FILE", "data/prompts/system_prompt_v1_2026-12-04.txt"
-        ).strip()
+        prompt_env = os.getenv("PROMPT_VERSION_FILE", "").strip()
+        self.prompt_version_file: Path | None = (BASE_DIR / prompt_env) if prompt_env else None
 
     @property
     def has_live_llm_config(self) -> bool:
@@ -114,9 +111,11 @@ class Settings:
             if str(self.gsheet_creds_path).startswith(str(BASE_DIR))
             else str(self.gsheet_creds_path),
             "GSHEET_CONFIGURED": self.has_gsheet_config,
-            "PROMPT_VERSION_FILE": str(self.prompt_version_file.relative_to(BASE_DIR)).replace("\\", "/")
-            if str(self.prompt_version_file).startswith(str(BASE_DIR))
-            else str(self.prompt_version_file),
+            "PROMPT_VERSION_FILE": (
+                str(self.prompt_version_file.relative_to(BASE_DIR)).replace("\\", "/")
+                if self.prompt_version_file and str(self.prompt_version_file).startswith(str(BASE_DIR))
+                else (str(self.prompt_version_file) if self.prompt_version_file else "")
+            ),
             "APP_PORT": self.app_port,
         }
 
@@ -170,16 +169,16 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_bot_identity() -> dict[str, Any]:
-    """Đọc danh xưng thương hiệu và văn phong cấu hình nóng từ tab Context."""
+    """Đọc danh xưng thương hiệu và văn phong cấu hình nóng từ tab Context (mặc định trống)."""
     path = DATA_DIR / "bot_identity.json"
     default_data = {
-        "brand_name": "DT Food — Yến sào Duy Trang",
-        "short_name": "DT Food",
-        "hotline": "0833 83 11 83",
-        "website": "https://sieuthidt.com",
-        "tone_style": "Thân thiện, tự nhiên như nhân viên tư vấn thật trên Messenger, ngắn gọn 2-3 câu.",
-        "persona_rules": "Mẹ 33-45t hỏi nhanh giá/cho bé -> đi thẳng giá & ưu đãi. Ông bà 55-75t/biếu tặng -> lễ phép, ấm áp.",
-        "greeting_text": "Dạ em là Trợ lý AI của {brand_name} ạ. Anh/chị đang tìm Yến sào, Sữa yến cho bé hay Rong nho tách nước để em tư vấn nhanh ạ?",
+        "brand_name": "",
+        "short_name": "",
+        "hotline": "",
+        "website": "",
+        "tone_style": "",
+        "persona_rules": "",
+        "greeting_text": "",
     }
     if not path.exists():
         return default_data
@@ -210,22 +209,20 @@ def save_bot_identity(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def load_system_prompt() -> str:
-    """Đọc nội dung System Prompt theo phiên bản đang kích hoạt, thay {brand_name} động."""
+    """Đọc nội dung System Prompt theo phiên bản đang kích hoạt (trống nếu chưa tạo)."""
     identity = load_bot_identity()
-    if settings.prompt_version_file.exists():
+    if settings.prompt_version_file and settings.prompt_version_file.exists():
         raw = settings.prompt_version_file.read_text(encoding="utf-8").strip()
-    else:
-        raw = (
-            f"Bạn là Trợ lý AI của {identity['brand_name']}. "
-            "Trả lời ngắn gọn 2-3 câu, đúng 100% kho dữ liệu."
-        )
-    return raw.replace("Siêu Thị DT", identity["brand_name"])
+        if identity["brand_name"]:
+            raw = raw.replace("{brand_name}", identity["brand_name"])
+        return raw
+    return ""
 
 
 def list_prompt_versions() -> list[dict[str, Any]]:
     """Liệt kê toàn bộ các phiên bản System Prompt lưu theo ngày để rollback 1 chạm."""
     PROMPTS_DIR.mkdir(parents=True, exist_ok=True)
-    active_name = settings.prompt_version_file.name
+    active_name = settings.prompt_version_file.name if settings.prompt_version_file else ""
     files = sorted(PROMPTS_DIR.glob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
     items: list[dict[str, Any]] = []
     for p in files:

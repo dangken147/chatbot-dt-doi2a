@@ -524,22 +524,22 @@
   <!-- SIDEBAR: ĐÚNG 5 PHÂN HỆ QUẢN TRỊ DỮ LIỆU CHATBOT -->
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-title" id="sidebarBrand">DT Food Chatbot</div>
-      <div class="brand-sub">Quản trị dữ liệu & Fanpage — Đội 2A</div>
+      <div class="brand-title" id="sidebarBrand">Quản Trị Chatbot</div>
+      <div class="brand-sub">Fanpage Webhook & Dữ liệu — Đội 2A</div>
     </div>
 
     <nav class="nav" aria-label="5 phân hệ quản trị">
       <button class="nav-btn active" data-tab="context" onclick="switchTab('context')">
         <span>1. Context tài liệu</span>
-        <span class="nav-count" id="cntQa">35</span>
+        <span class="nav-count" id="cntQa">0</span>
       </button>
       <button class="nav-btn" data-tab="sku" onclick="switchTab('sku')">
         <span>2. SKU sản phẩm</span>
-        <span class="nav-count" id="cntSku">43</span>
+        <span class="nav-count" id="cntSku">0</span>
       </button>
       <button class="nav-btn" data-tab="promo" onclick="switchTab('promo')">
         <span>3. Khuyến mãi</span>
-        <span class="nav-count" id="cntPromo">Động</span>
+        <span class="nav-count" id="cntPromo">Trống</span>
       </button>
       <button class="nav-btn" data-tab="api" onclick="switchTab('api')">
         <span>4. API & Kết nối</span>
@@ -621,12 +621,12 @@
           </div>
 
           <div class="card">
-            <h2>Hồ sơ công ty chuẩn (09/2025 + 5 GCN 2027–2028)</h2>
+            <h2>Hồ sơ công ty & Tài liệu ngữ cảnh</h2>
             <p class="hint" style="margin-top:0;margin-bottom:10px;">
-              Giữ tách bạch <strong>80 ha Ninh Hòa</strong> và <strong>9,81 ha hữu cơ QUACERT</strong>; chỉ nêu <strong>5 chứng nhận còn hạn</strong> (ATTP, ISO 9001:2015, ISO 22000:2018, HACCP CODEX Rev 2022, QUACERT).
+              Nhập thông tin doanh nghiệp dạng JSON chuẩn để bot đối chiếu khi trả lời khách.
             </p>
             <div class="field">
-              <label for="companyJson">Dữ liệu Hồ sơ công ty (JSON chuẩn)</label>
+              <label for="companyJson">Dữ liệu Hồ sơ công ty (JSON)</label>
               <textarea id="companyJson" style="min-height: 360px; font-family: Consolas, monospace; font-size: 13px;"></textarea>
             </div>
             <button class="btn btn-primary" onclick="saveCompany()">Lưu hồ sơ công ty</button>
@@ -685,7 +685,7 @@
             <h2>Soạn & Lưu phiên bản System Prompt mới</h2>
             <div class="field">
               <label for="promptLabel">Nhãn phiên bản (tự gắn ngày giờ)</label>
-              <input type="text" id="promptLabel" value="v2_fanpage" placeholder="VD: v2_sau_review_anh_nhat" />
+              <input type="text" id="promptLabel" value="" placeholder="VD: v1_khoi_tao" />
             </div>
             <div class="field">
               <label for="promptContent">Nội dung System Prompt đang chạy</label>
@@ -704,13 +704,13 @@
     </section>
 
     <!-- ================================================================= -->
-    <!-- PHÂN HỆ 2: QUẢN LÝ 43 SKU                                         -->
+    <!-- PHÂN HỆ 2: QUẢN LÝ SKU                                            -->
     <!-- ================================================================= -->
     <section id="tab-sku" class="section">
       <div class="page-header">
         <div>
-          <h1>2. Kho Sản Phẩm — 43 SKU DT Food</h1>
-          <p>Dữ liệu SQLite nội bộ khóa theo Bảng giá bán lẻ tháng 10/2026. Mọi thay đổi áp dụng ngay vào bộ tính giá.</p>
+          <h1>2. Kho Sản Phẩm (SKU)</h1>
+          <p>Dữ liệu SQLite nội bộ. Tự thêm, sửa, xóa SKU của dự án tại đây.</p>
         </div>
         <button class="btn btn-primary" onclick="openSkuModal()">+ Thêm SKU mới</button>
       </div>
@@ -723,7 +723,7 @@
               <option value="all">Tất cả nhóm hàng</option>
             </select>
           </div>
-          <span class="badge badge-muted" id="skuResultCount">43 sản phẩm</span>
+          <span class="badge badge-muted" id="skuResultCount">0 sản phẩm</span>
         </div>
 
         <div class="table-wrap">
@@ -816,17 +816,12 @@
         </div>
 
         <div class="card">
-          <h2>Kiểm thử nhanh phép tính bẫy sau khi sửa</h2>
-          <p class="hint" style="margin-top:0;">Bấm thử để kiểm tra bot tính tiền theo đúng quy tắc bạn vừa bật/tắt (không làm bẩn lịch sử chat khách thật).</p>
-          <div class="btn-row" style="margin-bottom: 12px;">
-            <button class="btn" onclick="testPromoQuery('Món 22k mua 2 tặng 1, đơn 50k giảm 10k, lấy 2 món 22k + 1 món 42k tổng bao nhiêu?')">Test bẫy 22k + 42k</button>
-            <button class="btn" onclick="testPromoQuery('Đơn 30k có được tặng 1 món hay 2 món không shop?')">Test bẫy đơn 30k</button>
-            <button class="btn" onclick="testPromoQuery('Tính giúp mình 2 hũ sữa yến trẻ em + 1 hộp quà đông trùng + 1 gói rong nho 100g')">Test giỏ nhiều SKU</button>
-          </div>
+          <h2>Kiểm thử nhanh phép tính sau khi cấu hình</h2>
+          <p class="hint" style="margin-top:0;">Gõ câu hỏi tính tiền bất kỳ để kiểm tra bot tính theo đúng quy tắc khuyến mãi bạn đã cài.</p>
           <div class="field">
-            <label for="promoTestInput">Hoặc gõ câu hỏi tính tiền bất kỳ</label>
+            <label for="promoTestInput">Câu hỏi kiểm thử tính giá</label>
             <div style="display:flex; gap:8px;">
-              <input type="text" id="promoTestInput" placeholder="VD: 3 hũ DT-YDP70 + 1 hộp CYH4 tổng bao nhiêu?" />
+              <input type="text" id="promoTestInput" placeholder="Nhập câu hỏi cần tính giá..." />
               <button class="btn btn-primary" onclick="testPromoQuery()">Chạy thử</button>
             </div>
           </div>
@@ -909,7 +904,7 @@
             <div class="grid-2">
               <div class="field">
                 <label for="simSenderId">Facebook PSID (ID khách)</label>
-                <input type="text" id="simSenderId" value="248910293847102" />
+                <input type="text" id="simSenderId" value="" placeholder="Nhập PSID thử nghiệm" />
               </div>
               <div class="field">
                 <label for="simIsEcho">Giả lập tin từ chính Page (`is_echo`)?</label>
@@ -921,7 +916,7 @@
             </div>
             <div class="field">
               <label for="simText">Nội dung khách nhắn vào Fanpage</label>
-              <input type="text" id="simText" value="Giá sữa yến trẻ em bao nhiêu vậy shop?" />
+              <input type="text" id="simText" value="" placeholder="Nhập nội dung tin nhắn thử..." />
             </div>
             <button class="btn btn-fb" onclick="simulateWebhook()">Bắn Webhook giả lập chuẩn Meta</button>
             <pre class="code-box" id="simOutput">Chưa bắn thử Webhook.</pre>
@@ -1165,15 +1160,15 @@
       <div class="grid-3">
         <div class="field">
           <label for="mSkuBrand">Thương hiệu</label>
-          <input type="text" id="mSkuBrand" value="DTNest" />
+          <input type="text" id="mSkuBrand" value="" />
         </div>
         <div class="field">
           <label for="mSkuCategory">Nhóm hàng</label>
-          <input type="text" id="mSkuCategory" value="Yến chưng" />
+          <input type="text" id="mSkuCategory" value="" />
         </div>
         <div class="field">
           <label for="mSkuSpec">Quy cách</label>
-          <input type="text" id="mSkuSpec" placeholder="VD: Hũ 70ml" />
+          <input type="text" id="mSkuSpec" placeholder="VD: Hũ 70ml / Hộp 100g" />
         </div>
       </div>
       <div class="field">
@@ -1200,7 +1195,7 @@
       prompts: [],
       promotions: {},
       conversations: [],
-      activeUserId: "fb_248910293847102",
+      activeUserId: "",
       activeChannel: "messenger",
       editingQaId: null,
       editingSku: null,
@@ -1255,7 +1250,7 @@
     /* ==================== HEALTH ==================== */
     async function loadHealth() {
       const h = await api("/api/health");
-      document.getElementById("sidebarBrand").textContent = h.brand_name || "DT Food Chatbot";
+      document.getElementById("sidebarBrand").textContent = h.brand_name || "Quản Trị Chatbot";
       document.getElementById("cntQa").textContent = h.qa_count;
       document.getElementById("cntSku").textContent = h.products_count;
       document.getElementById("cntConv").textContent = h.conversations_count;
@@ -1337,9 +1332,7 @@
 
     function renderPromptList() {
       const active = state.prompts.find(p => p.active) || state.prompts[0];
-      if (active) {
-        document.getElementById("promptContent").value = active.content || "";
-      }
+      document.getElementById("promptContent").value = active ? (active.content || "") : "";
       const box = document.getElementById("promptList");
       box.innerHTML = state.prompts.map(p => `
         <div class="toggle-row" style="background:${p.active ? "var(--accent-soft)" : "var(--surface)"};">
@@ -1533,8 +1526,8 @@
       document.getElementById("mSkuCode").disabled = Boolean(p);
       document.getElementById("mSkuName").value = p ? p.name : "";
       document.getElementById("mSkuPrice").value = p ? p.retail_price : 0;
-      document.getElementById("mSkuBrand").value = p ? p.brand : "DTNest";
-      document.getElementById("mSkuCategory").value = p ? p.category : "Yến chưng";
+      document.getElementById("mSkuBrand").value = p ? (p.brand || "") : "";
+      document.getElementById("mSkuCategory").value = p ? (p.category || "") : "";
       document.getElementById("mSkuSpec").value = p ? p.pack_spec : "";
       document.getElementById("mSkuTargets").value = p ? (p.target_users || []).join(", ") : "";
       document.getElementById("mSkuNotes").value = p ? p.notes : "";
@@ -1583,14 +1576,16 @@
       const live = p.promo_rules_demo?.default_live_retail_promo || {};
 
       document.getElementById("promoStack").checked = Boolean(p.allow_stacking);
-      document.getElementById("promoBxyEnabled").checked = bxy.enabled !== false;
-      document.getElementById("promoBuyQty").value = bxy.buy_qty ?? 2;
-      document.getElementById("promoFreeQty").value = bxy.free_qty ?? 1;
-      document.getElementById("promoOtdEnabled").checked = otd.enabled !== false;
-      document.getElementById("promoMinSub").value = otd.min_subtotal ?? 50000;
-      document.getElementById("promoDiscAmt").value = otd.discount_amount ?? 10000;
+      document.getElementById("promoBxyEnabled").checked = Boolean(bxy.enabled);
+      document.getElementById("promoBuyQty").value = bxy.buy_qty ?? 0;
+      document.getElementById("promoFreeQty").value = bxy.free_qty ?? 0;
+      document.getElementById("promoOtdEnabled").checked = Boolean(otd.enabled);
+      document.getElementById("promoMinSub").value = otd.min_subtotal ?? 0;
+      document.getElementById("promoDiscAmt").value = otd.discount_amount ?? 0;
       document.getElementById("promoShipNote").value = p.shipping_policy?.note || "";
       document.getElementById("promoRetailNote").value = live.note || "";
+      const hasAnyPromo = Boolean(p.allow_stacking || bxy.enabled || otd.enabled || p.shipping_policy?.note || live.note);
+      document.getElementById("cntPromo").textContent = hasAnyPromo ? "Đã cài" : "Trống";
     }
 
     async function savePromotions() {

@@ -107,15 +107,15 @@ class ProductUpsert(BaseModel):
     stt: int = 0
     barcode: str = ""
     name: str
-    brand: str = "DTNest"
-    category: str = "Yến chưng"
+    brand: str = ""
+    category: str = ""
     pack_spec: str = ""
     case_price: int = 0
     retail_price: int = Field(..., ge=0)
     retail_price_no_vat: int = 0
     target_users: list[str] = Field(default_factory=list)
     synonyms: list[str] = Field(default_factory=list)
-    buy_url: str = "https://sieuthidt.com"
+    buy_url: str = ""
     notes: str = ""
 
 
@@ -132,8 +132,8 @@ class SettingsUpdate(BaseModel):
 
 
 class WebhookSimulateRequest(BaseModel):
-    sender_id: str = "248910293847102"
-    text: str = "Giá sữa yến trẻ em bao nhiêu shop?"
+    sender_id: str = ""
+    text: str = ""
     is_echo: bool = False
 
 
@@ -529,9 +529,13 @@ async def meta_webhook_verify(
     hub_challenge: str | None = Query(None, alias="hub.challenge"),
 ):
     """Xác minh kết nối Meta Webhook (Respond to Webhook — GET)."""
-    if hub_mode == "subscribe" and hub_verify_token == settings.meta_verify_token:
+    if (
+        hub_mode == "subscribe"
+        and settings.meta_verify_token
+        and hub_verify_token == settings.meta_verify_token
+    ):
         return PlainTextResponse(content=hub_challenge or "", status_code=200)
-    raise HTTPException(status_code=403, detail="Sai hub.verify_token")
+    raise HTTPException(status_code=403, detail="Sai hoặc chưa cấu hình META_VERIFY_TOKEN")
 
 
 async def _send_meta_message(recipient_id: str, reply_text: str) -> bool:

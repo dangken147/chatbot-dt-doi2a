@@ -18,12 +18,11 @@ def now_iso() -> str:
 
 
 class Database:
-    """Quản lý SQLite nội bộ, tự động seed dữ liệu 43 SKU & 35 QA."""
+    """Quản lý SQLite nội bộ — khởi tạo vỏ rỗng để đội tự nạp dữ liệu."""
 
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = db_path or settings.db_path
         self.init_schema()
-        self.seed_defaults_if_empty()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path))
