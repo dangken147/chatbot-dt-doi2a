@@ -37,8 +37,8 @@ if hasattr(sys.stdout, "reconfigure"):
         pass
 
 app = FastAPI(
-    title="Chatbot AI DT Food — Đội 2A (Upbase)",
-    version="2.0.0",
+    title="Chatbot Fanpage Admin — Đội 2A",
+    version="2.1.0",
     description="Hệ thống Chatbot Facebook Fanpage (Meta Webhook) + Trang Quản Trị Dữ Liệu 5 Phân Hệ + API POST /api/chat.",
 )
 
@@ -65,6 +65,7 @@ class ChatRequest(BaseModel):
     user_id: str = "fb_test_user"
     message: str
     channel: str = "messenger"
+    dry_run: bool = False
 
 
 class ResetRequest(BaseModel):
@@ -176,7 +177,9 @@ async def health_check() -> dict[str, Any]:
 # =========================================================================
 @app.post("/api/chat")
 async def api_chat(req: ChatRequest) -> dict[str, Any]:
-    return await engine.chat(user_id=req.user_id, message=req.message, channel=req.channel)
+    return await engine.chat(
+        user_id=req.user_id, message=req.message, channel=req.channel, dry_run=req.dry_run
+    )
 
 
 @app.post("/api/reset")
@@ -514,13 +517,8 @@ async def api_eval_run() -> dict[str, Any]:
     return await engine.run_auto_eval()
 
 
-@app.get("/api/eval/history")
-async def api_eval_history() -> dict[str, Any]:
-    return {"items": db.list_eval_runs()}
-
-
 # =========================================================================
-# META MESSENGER WEBHOOK (Đúng sơ đồ n8n anh Nhật gửi: GET Verify + POST + If bỏ is_echo)
+# META MESSENGER WEBHOOK (GET Verify + POST + If bỏ is_echo)
 # =========================================================================
 @app.get("/webhook")
 async def meta_webhook_verify(
@@ -597,6 +595,7 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
 @app.post("/webhook")
 async def meta_webhook_receive(request: Request) -> dict[str, Any]:
     """Nhận sự kiện Messenger thực tế từ Facebook Fanpage (POST)."""
+    # shortcut: bỏ qua xác thực chữ ký X-Hub-Signature-256 khi chạy test local; bổ sung khi deploy public có META_APP_SECRET.
     body = await request.json()
     return await _process_meta_webhook_body(body, send_live=True)
 
@@ -608,11 +607,11 @@ async def api_webhook_simulate(req: WebhookSimulateRequest) -> dict[str, Any]:
         "object": "page",
         "entry": [
             {
-                "id": "PAGE_DT_FOOD_TEST",
+                "id": "PAGE_TEST",
                 "messaging": [
                     {
-                        "sender": {"id": req.sender_id.strip() or "248910293847102"},
-                        "recipient": {"id": "PAGE_DT_FOOD_TEST"},
+                        "sender": {"id": req.sender_id.strip() or "test_psid_01"},
+                        "recipient": {"id": "PAGE_TEST"},
                         "message": {
                             "mid": "m_simulated_local",
                             "text": req.text,

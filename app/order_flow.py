@@ -39,6 +39,13 @@ def _format_confirm_message(state: dict[str, Any]) -> str:
     )
 
 
+def _sample_sku_hint(products: list[dict[str, Any]]) -> str:
+    if not products:
+        return ""
+    examples = ", ".join(f"{p['sku']} ({p['name']})" for p in products[:2])
+    return f" (ví dụ: {examples})"
+
+
 def start_order_flow(
     text: str,
     products: list[dict[str, Any]],
@@ -85,7 +92,7 @@ def handle_order_step(
     norm = normalize_text(text)
 
     if norm in CANCEL_WORDS or any(w in norm for w in ["huy don", "khong dat nua"]):
-        return {}, "Dạ em đã hủy thao tác đặt đơn ạ. Anh/chị cần tư vấn thêm sản phẩm nào cứ nhắn em nhé!", None
+        return {}, "Dạ em đã hủy thao tác đặt đơn ạ. Anh/chị cần hỗ trợ thêm cứ nhắn em nhé!", None
 
     step = state.get("step", "name")
 
@@ -114,7 +121,6 @@ def handle_order_step(
         if len(addr) < 5:
             return state, "Dạ địa chỉ hơi ngắn, anh/chị ghi rõ hơn giúp bên giao hàng dễ tìm nhé!", None
         state["address"] = addr
-        # Nếu đã có sẵn sản phẩm và số lượng -> nhảy thẳng Bước 6 xác nhận
         if state.get("product_sku") and state.get("quantity"):
             state["step"] = "confirm"
             return state, _format_confirm_message(state), None
@@ -126,21 +132,22 @@ def handle_order_step(
                 None,
             )
         state["step"] = "product"
-        return state, "Bước 4/6: Anh/chị muốn đặt sản phẩm hoặc mã SKU nào ạ (ví dụ: DT-YDP70, DT-RH240, DT-YDT70HQ)?", None
+        hint = _sample_sku_hint(products)
+        return state, f"Bước 4/6: Anh/chị muốn đặt sản phẩm hoặc mã SKU nào ạ{hint}?", None
 
     if step == "product":
         cart = parse_cart_items(text, products)
         if not cart:
+            hint = _sample_sku_hint(products)
             return (
                 state,
-                "Dạ em chưa nhận ra mã sản phẩm trong bảng giá 43 SKU. Anh/chị ghi tên sản phẩm rõ hơn (ví dụ: Yến đông trùng hộp quà, Rong nho 240g, Sữa yến trẻ em) nhé!",
+                f"Dạ em chưa tìm thấy sản phẩm khớp trong danh sách SKU hiện có{hint}. Anh/chị nhập lại tên hoặc mã SKU giúp em nhé!",
                 None,
             )
         p = cart[0]["product"]
         state["product_sku"] = p["sku"]
         state["product_name"] = p["name"]
         state["unit_price"] = int(p["retail_price"])
-        # Nếu khách kèm luôn số lượng trong tin này
         if re.search(r"\b\d+\b", norm) and cart[0]["qty"] >= 1:
             state["quantity"] = int(cart[0]["qty"])
             state["step"] = "confirm"
@@ -179,13 +186,16 @@ def handle_order_step(
 
             saved = db.create_order(order_payload)
             sheet_res = sync_order_to_sheet(saved)
+            if sheet_res.get("synced"):
+                db.mark_order_synced(saved["id"])
+                saved["sheet_synced"] = 1
             extra = " và đã đồng bộ Google Sheet" if sheet_res.get("synced") else ""
-            brand = load_bot_identity().get("brand_name", "DT Food — Yến sào Duy Trang")
+            brand = load_bot_identity().get("brand_name") or "cửa hàng"
             return (
                 {},
                 (
                     f"Dạ em đã lưu đơn hàng #{saved['id']} thành công (trạng thái: Mới{extra}) ạ! "
-                    f"Tổng tiền hàng {format_vnd(saved['total_price'])}, nhân viên {brand} sẽ sớm liên hệ SĐT {saved['phone']} để báo phí ship và giao hàng cho anh/chị ạ."
+                    f"Tổng tiền hàng {format_vnd(saved['total_price'])}, nhân viên {brand} sẽ sớm liên hệ SĐT {saved['phone']} để xác nhận giao hàng cho anh/chị ạ."
                 ),
                 saved,
             )

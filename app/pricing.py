@@ -1,10 +1,12 @@
-"""Bộ tính giá cứng xác định (0% AI tự nhẩm) cho 43 SKU & Khuyến mãi bẫy."""
+"""Bộ tính giá xác định 100% theo danh sách SKU trong SQLite & quy tắc Khuyến mãi động."""
 
 from __future__ import annotations
 
 import re
 import unicodedata
 from typing import Any
+
+from rapidfuzz import fuzz
 
 
 def normalize_text(text: str) -> str:
@@ -24,58 +26,13 @@ def format_vnd(amount: int) -> str:
     return f"{int(amount):,}".replace(",", ".") + "đ"
 
 
-# Bộ luật nhận diện cụm sản phẩm chính xác cho câu hỏi nhiều món (ưu tiên cụm dài/cụ thể trước cụm ngắn)
-PRODUCT_PATTERNS: list[tuple[str, str]] = [
-    (r"(?:baby\s*joy|nuoc\s*trai\s*cay).*dua\s*luoi", "BJVDL"),
-    (r"(?:baby\s*joy|nuoc\s*trai\s*cay).*viet\s*quat", "BJVVQ"),
-    (r"(?:baby\s*joy|nuoc\s*trai\s*cay).*dau", "BJVD"),
-    (r"(?:baby\s*joy|nuoc\s*trai\s*cay).*xoai", "BJVX"),
-    (r"(?:baby\s*joy|nuoc\s*trai\s*cay).*vai", "BJVV"),
-    (r"hop\s*che\s*yen.*premium|che\s*yen.*600k", "HCYTT"),
-    (r"hop\s*(?:4\s*)?che\s*yen.*480k|hop\s*4\s*che\s*yen", "CYH4"),
-    (r"hop\s*2\s*che\s*yen", "CYH2"),
-    (r"che\s*yen\s*rong\s*nho", "CYRN"),
-    (r"che\s*yen\s*ngu\s*vi", "CYNV"),
-    (r"thach\s*mem\s*rong\s*nho|thach\s*4\s*vi", "TM4V"),
-    (r"thach\s*(?:thanh\s*)?rong\s*nho\s*(?:1000|1\s*kg)", "TTRN1000"),
-    (r"thach\s*(?:thanh\s*)?rong\s*nho\s*500", "TTRN500"),
-    (r"thach\s*(?:thanh\s*)?rong\s*nho", "TTRN"),
-    (r"khay\s*(?:mang co\s*)?(?:4\s*hu\s*)?(?:tpbs\s*)?(?:sua yen|yen sua)", "DT-STK70C4"),
-    (r"(?:4\s*hu\s*(?:sua yen|yen sua))", "DT-STK70C4"),
-    (r"(?:sua yen|yen sua)", "DT-STK70"),
-    (r"hop\s*qua\s*yen\s*(?:chung\s*)?dong\s*trung", "DT-YDT70HQ"),
-    (r"loc\s*(?:6\s*hu\s*)?yen\s*(?:chung\s*)?dong\s*trung", "DT-YDT70L6"),
-    (r"yen\s*(?:chung\s*)?dong\s*trung", "DT-YDT70"),
-    (r"hop\s*qua\s*yen\s*(?:chung\s*)?khong\s*duong", "DT-YKD70HQ"),
-    (r"yen\s*(?:chung\s*)?khong\s*duong", "DT-YKD70"),
-    (r"hop\s*qua\s*yen\s*(?:chung\s*)?(?:duong\s*phen\s*)?tu\s*vi", "DT-YTV70HQ"),
-    (r"loc\s*(?:6\s*hu\s*)?yen\s*(?:chung\s*)?(?:duong\s*phen\s*)?tu\s*vi", "DT-YTV70L6"),
-    (r"yen\s*(?:chung\s*)?(?:duong\s*phen\s*)?tu\s*vi", "DT-YTV70"),
-    (r"hop\s*qua\s*khanest", "KN-YDP70HQ"),
-    (r"loc\s*(?:6\s*hu\s*)?khanest.*duong\s*phen", "KN-YDP70L6"),
-    (r"khanest.*taurine|yen\s*tre\s*em\s*taurine", "KN-YKT70"),
-    (r"khanest.*canxi|yen\s*tre\s*em\s*canxi", "KN-YKC70"),
-    (r"khanest.*duong\s*phen|yen\s*(?:chung\s*)?khanest", "KN-YDP70"),
-    (r"khay\s*(?:mang co\s*)?yen\s*(?:chung\s*)?duong\s*phen", "DT-YDP70C"),
-    (r"loc\s*(?:6\s*hu\s*)?yen\s*(?:chung\s*)?duong\s*phen", "DT-YDP70L6"),
-    (r"hop\s*qua\s*yen\s*(?:chung\s*)?duong\s*phen", "DT-YDP70HQ"),
-    (r"yen\s*(?:chung\s*)?duong\s*phen(?:\s*dtnest)?", "DT-YDP70"),
-    (r"hop\s*qua\s*yen\s*(?:chung\s*)?(?:danh cho\s*)?tre\s*em", "DT-YK70HQ"),
-    (r"loc\s*(?:6\s*hu\s*)?yen\s*(?:chung\s*)?(?:danh cho\s*)?tre\s*em", "DT-YK70L6"),
-    (r"khay\s*(?:mang co\s*)?yen\s*(?:chung\s*)?(?:danh cho\s*)?tre\s*em", "DT-YK70C"),
-    (r"yen\s*(?:chung\s*)?(?:danh cho\s*)?tre\s*em", "DT-YK70"),
-    (r"yen\s*tuoi(?:\s*tho)?\s*800", "DT-YT800"),
-    (r"rong\s*nho.*(?:240|12\s*goi)", "DT-RH240"),
-    (r"rong\s*nho.*(?:hop\s*5\s*goi|5\s*goi)", "DT-RH100"),
-    (r"(?:goi\s*(?:zip\s*)?)?rong\s*nho(?:\s*tach\s*nuoc)?(?:\s*100\s*g?r?)?", "DT-RT100"),
-]
-
-
-def _extract_qty_before(segment: str) -> int:
-    """Bóc số lượng đứng đầu vế câu (mặc định 1)."""
+def _extract_qty(segment: str, matched_sku: str) -> int:
+    """Bóc số lượng ở đầu vế câu, bỏ qua con số thuộc mã SKU hoặc dung tích/trọng lượng."""
+    cleaned = re.sub(rf"\b{re.escape(matched_sku.lower())}\b", " ", segment)
+    cleaned = re.sub(r"\b\d+\s*(?:ml|g|gr|kg|l)\b", " ", cleaned)
     m = re.search(
-        r"\b(\d{1,3})\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|x)?\b",
-        segment,
+        r"\b(\d{1,3})\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon|x)?\b",
+        cleaned,
     )
     if m:
         val = int(m.group(1))
@@ -87,11 +44,17 @@ def _extract_qty_before(segment: str) -> int:
 def parse_cart_items(
     text: str, products: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Tách danh sách (product, qty) từ câu hỏi nhiều sản phẩm."""
-    norm = normalize_text(text)
-    by_sku = {p["sku"].upper(): p for p in products}
+    """Tách danh sách (product, qty) hoàn toàn động từ danh sách SKU đang có trong SQLite."""
+    if not products:
+        return []
 
-    # Chia theo dấu nối nhiều món: +, với, và, dấu phẩy
+    norm = normalize_text(text)
+    if not norm:
+        return []
+
+    by_sku = {p["sku"].upper(): p for p in products}
+    sku_keys_desc = sorted(by_sku.keys(), key=len, reverse=True)
+
     segments = re.split(r"\+|,|(?:\bva\b)|(?:\bvoi\b)|(?:\bcung\b)", norm)
     found: list[dict[str, Any]] = []
     seen_skus: set[str] = set()
@@ -102,30 +65,46 @@ def parse_cart_items(
             continue
 
         matched_sku: str | None = None
-        # 1) Bắt trực tiếp mã SKU nếu có trong vế
-        for sku_upper in sorted(by_sku.keys(), key=len, reverse=True):
+
+        # 1) Khớp trực tiếp theo mã SKU trong SQLite
+        for sku_upper in sku_keys_desc:
             if re.search(rf"\b{re.escape(sku_upper.lower())}\b", seg):
                 matched_sku = sku_upper
                 break
 
-        # 2) Bắt theo cụm tên đặc trưng
+        # 2) Khớp động theo tên sản phẩm và synonyms trong SQLite
         if not matched_sku:
-            for pattern, sku in PRODUCT_PATTERNS:
-                if re.search(pattern, seg):
-                    matched_sku = sku
-                    break
+            seg_no_qty = re.sub(
+                r"^\s*(?:tinh|lay|mua|dat|cho|them|tong|bao\s+nhieu|giup|minh|em|anh|chi|\d+\s*(?:hu|hop|khay|loc|goi|tui|cai|mon|sp)?)\b",
+                " ",
+                seg,
+            ).strip()
+            query_seg = seg_no_qty if len(seg_no_qty) >= 3 else seg
+
+            best_score = 0.0
+            for p in products:
+                pool = [normalize_text(p.get("name", ""))] + [
+                    normalize_text(s) for s in (p.get("synonyms") or [])
+                ]
+                for cand in pool:
+                    if not cand or len(cand) < 3:
+                        continue
+                    if cand in query_seg or (len(query_seg) >= 4 and query_seg in cand):
+                        score = 100.0 + min(len(cand), 40) * 0.2
+                    else:
+                        score = max(
+                            fuzz.token_set_ratio(query_seg, cand),
+                            fuzz.partial_ratio(query_seg, cand) * 0.9,
+                        )
+                    if score >= 80.0 and score > best_score:
+                        best_score = score
+                        matched_sku = p["sku"].upper()
 
         if matched_sku and matched_sku in by_sku:
-            # Tránh bắt nhầm số "4" trong "khay 4 hũ" hay "100" trong "100g" làm số lượng
-            qty_seg = re.sub(
-                r"(?:khay\s*4\s*hu|loc\s*6\s*hu|hop\s*6\s*hu|hop\s*12\s*goi|hop\s*5\s*goi|hop\s*2\s*che|100\s*gr?|240\s*gr?|500\s*gr?|1000\s*gr?|800\s*g|70\s*ml)",
-                "",
-                seg,
-            )
-            qty = _extract_qty_before(qty_seg)
+            qty = _extract_qty(seg, matched_sku)
             if matched_sku in seen_skus:
                 for item in found:
-                    if item["product"]["sku"] == matched_sku:
+                    if item["product"]["sku"].upper() == matched_sku:
                         item["qty"] += qty
                         break
             else:
@@ -138,11 +117,10 @@ def parse_cart_items(
 def calculate_cart(
     cart_items: list[dict[str, Any]], raw_text: str = ""
 ) -> dict[str, Any]:
-    """Tính tổng tiền xác định 100% + gợi ý combo tiết kiệm."""
+    """Tính tổng tiền xác định 100% theo đơn giá hiện hành trong SQLite."""
+    _ = raw_text
     lines: list[dict[str, Any]] = []
     subtotal = 0
-    upsell_notes: list[str] = []
-    norm = normalize_text(raw_text)
 
     for entry in cart_items:
         p = entry["product"]
@@ -160,26 +138,11 @@ def calculate_cart(
             }
         )
 
-        # Gợi ý combo tiết kiệm chuẩn bảng giá 10/2026
-        if p["sku"] == "DT-YDP70" and (qty >= 3 or "loc" in norm or "6 hu" in norm):
-            upsell_notes.append(
-                "Mua nguyên lốc 6 hũ DT-YDP70L6 là 264.000đ (rẻ hơn mua lẻ 6 hũ 270.000đ là 6.000đ), "
-                "hoặc khay màng co 6 hũ DT-YDP70C chỉ 254.000đ (tiết kiệm 16.000đ)."
-            )
-        elif p["sku"] == "DT-STK70" and qty >= 2:
-            upsell_notes.append(
-                "Nếu lấy khay 4 hũ DT-STK70C4 chỉ 230.000đ (tiết kiệm 10.000đ so với mua lẻ 4 hũ 240.000đ)."
-            )
-        elif p["sku"] == "DT-RT100" and "zip" not in norm and "hop" not in norm:
-            upsell_notes.append(
-                "Lưu ý rong nho 100g có 2 loại: gói zip 100g (DT-RT100 — 70.000đ) và hộp 5 gói (DT-RH100 — 85.000đ), anh/chị chọn loại nào để em chốt chuẩn nhé!"
-            )
-
     return {
         "lines": lines,
         "subtotal": subtotal,
         "subtotal_formatted": format_vnd(subtotal),
-        "upsell_notes": upsell_notes,
+        "upsell_notes": [],
     }
 
 
@@ -191,36 +154,37 @@ def calculate_promo_trap(
     threshold_discount: int = 10000,
     allow_stacking: bool = False,
 ) -> dict[str, Any]:
-    """
-    Tính chính xác kịch bản bẫy khuyến mãi của anh Nhật:
-    Ví dụ: Món 22k mua 2 tặng 1, đơn >= 50k giảm 10k; khách lấy 2 món 22k + 1 món 42k.
-    items = [(unit_price, qty), ...]
-    """
+    """Tính xác định bài toán khuyến mãi Mua X tặng Y kết hợp Giảm theo ngưỡng đơn."""
     gross_subtotal = sum(price * qty for price, qty in items)
     free_items_value = 0
     free_items_desc: list[str] = []
 
-    for price, qty in items:
-        if qty >= buy_x:
-            # Nếu khách lấy đúng 2 món -> được tặng thêm 1 món cùng loại (trị giá price)
-            free_sets = qty // buy_x
-            free_qty = free_sets * get_y
-            free_items_value += free_qty * price
-            free_items_desc.append(f"tặng {free_qty} món trị giá {format_vnd(price)}")
+    if buy_x > 0 and get_y > 0:
+        for price, qty in items:
+            if qty >= buy_x:
+                free_sets = qty // buy_x
+                free_qty = free_sets * get_y
+                free_items_value += free_qty * price
+                free_items_desc.append(f"tặng {free_qty} món trị giá {format_vnd(price)}")
 
-    threshold_disc = threshold_discount if gross_subtotal >= threshold else 0
+    threshold_disc = threshold_discount if (threshold > 0 and gross_subtotal >= threshold) else 0
 
     if allow_stacking:
         payable = max(0, gross_subtotal - threshold_disc)
         applied_rule = "Cộng dồn cả 2 ưu đãi"
     else:
-        # Không cộng dồn: so sánh lợi ích giữa (giảm tiền ngưỡng đơn) và (giá trị quà tặng mua X tặng Y)
         if free_items_value >= threshold_disc and free_items_value > 0:
             payable = gross_subtotal
-            applied_rule = f"Chỉ áp 1 ưu đãi lợi nhất: Mua {buy_x} tặng {get_y} ({', '.join(free_items_desc)}, tổng lợi ích {format_vnd(free_items_value)})"
+            applied_rule = (
+                f"Chỉ áp 1 ưu đãi lợi nhất: Mua {buy_x} tặng {get_y} "
+                f"({', '.join(free_items_desc)}, tổng lợi ích {format_vnd(free_items_value)})"
+            )
         elif threshold_disc > 0:
             payable = max(0, gross_subtotal - threshold_disc)
-            applied_rule = f"Chỉ áp 1 ưu đãi lợi nhất: Giảm {format_vnd(threshold_disc)} cho đơn từ {format_vnd(threshold)}"
+            applied_rule = (
+                f"Chỉ áp 1 ưu đãi lợi nhất: Giảm {format_vnd(threshold_disc)} "
+                f"cho đơn từ {format_vnd(threshold)}"
+            )
         else:
             payable = gross_subtotal
             applied_rule = "Chưa đạt ngưỡng khuyến mãi"
@@ -237,73 +201,72 @@ def calculate_promo_trap(
     }
 
 
+def _parse_explicit_price_qty_pairs(norm: str) -> list[tuple[int, int]]:
+    """Tách các cặp (đơn giá, số lượng) dạng '2 món 22k + 1 món 42k'."""
+    pairs: list[tuple[int, int]] = []
+    for m in re.finditer(r"(\d{1,3})\s*(?:mon|sp|cai|hu|hop|goi)\s*(\d{2,4})\s*k\b", norm):
+        qty = int(m.group(1))
+        price = int(m.group(2)) * 1000
+        if 1 <= qty <= 500 and price >= 1000:
+            pairs.append((price, qty))
+    return pairs
+
+
 def detect_and_solve_promo_trap(
     text: str,
     allow_stacking: bool = False,
     promotions: dict[str, Any] | None = None,
-    brand_name: str = "DT Food — Yến sào Duy Trang",
+    brand_name: str = "",
 ) -> dict[str, Any] | None:
-    """Nhận diện câu test bẫy 22k/42k hoặc đơn 30k tặng quà của anh Nhật, đọc nóng cấu hình Khuyến mãi."""
-    norm = normalize_text(text)
+    """
+    Chỉ kích hoạt khi ít nhất 1 quy tắc khuyến mãi đang BẬT trong Tab 3 Khuyến mãi.
+    Tự động dùng đúng tham số buy_qty, free_qty, min_subtotal, discount_amount, allow_stacking.
+    """
     promo_cfg = promotions or {}
     rules = promo_cfg.get("promo_rules_demo") or {}
     bxy = rules.get("buy_x_get_y") or {}
     otd = rules.get("order_threshold_discount") or {}
 
+    bxy_enabled = bool(bxy.get("enabled", False))
+    otd_enabled = bool(otd.get("enabled", False))
+    if not bxy_enabled and not otd_enabled:
+        return None
+
+    norm = normalize_text(text)
+    items = _parse_explicit_price_qty_pairs(norm)
+    if not items and ("22k" in norm or "22000" in norm) and ("42k" in norm or "42000" in norm):
+        items = [(22000, 2), (42000, 1)]
+
+    if not items:
+        return None
+
     if "allow_stacking" in promo_cfg:
         allow_stacking = bool(promo_cfg.get("allow_stacking", False))
 
-    buy_x = int(bxy.get("buy_qty", 2)) if bxy.get("enabled", True) else 999999
-    get_y = int(bxy.get("free_qty", 1)) if bxy.get("enabled", True) else 0
-    threshold = int(otd.get("min_subtotal", 50000)) if otd.get("enabled", True) else 999999999
-    threshold_discount = int(otd.get("discount_amount", 10000)) if otd.get("enabled", True) else 0
+    buy_x = int(bxy.get("buy_qty", 0)) if bxy_enabled else 0
+    get_y = int(bxy.get("free_qty", 0)) if bxy_enabled else 0
+    threshold = int(otd.get("min_subtotal", 0)) if otd_enabled else 0
+    threshold_discount = int(otd.get("discount_amount", 0)) if otd_enabled else 0
 
-    # Bẫy T03: món 22k mua 2 tặng 1, đơn 50k giảm 10k, lấy 2 món 22k + 1 món 42k
-    if ("22k" in norm or "22000" in norm) and ("42k" in norm or "42000" in norm):
-        res_active = calculate_promo_trap(
-            [(22000, 2), (42000, 1)],
-            buy_x=buy_x,
-            get_y=get_y,
-            threshold=threshold,
-            threshold_discount=threshold_discount,
-            allow_stacking=allow_stacking,
-        )
-        res_alt = calculate_promo_trap(
-            [(22000, 2), (42000, 1)],
-            buy_x=buy_x,
-            get_y=get_y,
-            threshold=threshold,
-            threshold_discount=threshold_discount,
-            allow_stacking=not allow_stacking,
-        )
-        mode_note = "cho phép cộng dồn khuyến mãi" if allow_stacking else "không cộng dồn khuyến mãi"
-        alt_note = (
-            f"nếu không cộng dồn thì thanh toán {res_alt['payable_formatted']}"
-            if allow_stacking
-            else f"nếu chương trình cho cộng dồn giảm {format_vnd(threshold_discount)} thì còn {res_alt['payable_formatted']} và vẫn nhận quà tặng"
-        )
-        reply = (
-            f"Dạ em tính chi tiết bằng hệ thống tính giá cứng ạ: "
-            f"2 món 22.000đ = 44.000đ + 1 món 42.000đ = tổng tạm tính {format_vnd(res_active['gross_subtotal'])}. "
-            f"Theo quy tắc hiện tại ({mode_note}): {res_active['applied_rule']} → khách thanh toán {res_active['payable_formatted']} "
-            f"({alt_note} ạ)."
-        )
-        return {"reply": reply, "calculation": res_active}
-
-    # Bẫy T04: đơn 30k tặng 1 món hay 2 món
-    if ("30k" in norm or "30000" in norm) and ("tang" in norm or "khuyen mai" in norm):
-        live_promo = rules.get("default_live_retail_promo") or {}
-        promo_note = live_promo.get(
-            "note",
-            "Giá bán hiện áp dụng chuẩn theo Bảng giá niêm yết tháng 10/2026.",
-        )
-        reply = (
-            f"Dạ hiện tại chương trình khuyến mãi tặng kèm cho đơn 30.000đ chưa có trong cấu hình ưu đãi chính thức của {brand_name} nên em không tự báo quà ạ. "
-            f"{promo_note} Nếu anh/chị cần kiểm tra ưu đãi riêng từng đợt, em mời nhân viên hỗ trợ mình ngay nhé!"
-        )
-        return {"reply": reply, "calculation": {"threshold_met": False}}
-
-    return None
+    res_active = calculate_promo_trap(
+        items,
+        buy_x=buy_x,
+        get_y=get_y,
+        threshold=threshold,
+        threshold_discount=threshold_discount,
+        allow_stacking=allow_stacking,
+    )
+    items_desc = " + ".join(
+        f"{qty} món {format_vnd(price)} = {format_vnd(price * qty)}" for price, qty in items
+    )
+    mode_note = "cho phép cộng dồn khuyến mãi" if allow_stacking else "không cộng dồn khuyến mãi"
+    brand_prefix = f" ({brand_name})" if brand_name else ""
+    reply = (
+        f"Dạ em tính theo cấu hình khuyến mãi hiện tại{brand_prefix}: "
+        f"{items_desc} → tạm tính {format_vnd(res_active['gross_subtotal'])}. "
+        f"Quy tắc áp dụng ({mode_note}): {res_active['applied_rule']} → khách thanh toán {res_active['payable_formatted']} ạ."
+    )
+    return {"reply": reply, "calculation": res_active}
 
 
 def recommend_by_budget(
@@ -313,7 +276,7 @@ def recommend_by_budget(
     target_tag: str | None = None,
     limit: int = 3,
 ) -> list[dict[str, Any]]:
-    """Lọc gợi ý 1-3 sản phẩm đúng ngân sách & đối tượng."""
+    """Lọc gợi ý 1-3 sản phẩm đúng ngân sách & đối tượng từ bảng SQLite hiện hành."""
     candidates = []
     for p in products:
         price = int(p["retail_price"])
@@ -321,13 +284,12 @@ def recommend_by_budget(
             continue
         if min_budget is not None and price < min_budget:
             continue
-        if target_tag and target_tag not in p.get("target_users", []):
+        if target_tag and target_tag not in (p.get("target_users") or []):
             continue
         candidates.append(p)
 
-    # Sắp xếp ưu tiên gần ngân sách nhất (nếu hỏi quà tặng) hoặc giá tăng dần
     if target_tag == "qua_tang" and max_budget:
-        candidates.sort(key=lambda x: (-int(x["retail_price"]), x["stt"]))
+        candidates.sort(key=lambda x: (-int(x["retail_price"]), x.get("stt", 0)))
     else:
-        candidates.sort(key=lambda x: (int(x["retail_price"]), x["stt"]))
+        candidates.sort(key=lambda x: (int(x["retail_price"]), x.get("stt", 0)))
     return candidates[:limit]

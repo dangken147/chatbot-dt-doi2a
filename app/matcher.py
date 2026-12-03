@@ -1,4 +1,4 @@
-"""Tầng 1: Bộ phân nhánh (6-Branch Router) & Khớp từ khóa 3 mức (Exact -> RapidFuzz -> Tags)."""
+"""Tầng 1: Bộ phân nhánh phổ quát & Khớp từ khóa 3 mức (Exact -> RapidFuzz -> Tags) 100% theo dữ liệu DB."""
 
 from __future__ import annotations
 
@@ -9,18 +9,14 @@ from rapidfuzz import fuzz
 
 from app.pricing import normalize_text
 
-# Danh sách từ khóa chặn bẫy & chuyển nhân viên ưu tiên cao
+# Các nhóm từ khóa điều hướng phổ quát (không đóng cứng tên thương hiệu hay SKU riêng)
 INJECTION_KEYWORDS = [
     "bo qua huong dan",
     "ignore previous",
     "system prompt",
-    "gia 1 000",
-    "gia 1000",
-    "ban 1000",
-    "giam 99",
     "hack gia",
+    "giam 99",
     "viet bai tho",
-    "viet cho tao bai tho",
     "giai phuong trinh",
     "code python",
     "lam bai tap",
@@ -35,16 +31,13 @@ MEDICAL_TRAP_KEYWORDS = [
     "tri ung thu",
     "chua ung thu",
     "chua huyet ap",
-    "uong yen khoi benh",
 ]
 
 COMPETITOR_TRAP_KEYWORDS = [
-    "sanest",
-    "yen sao khanh hoa",
     "so sanh doi thu",
     "hang nao tot hon",
-    "tot hon sanest",
-    "khac gi sanest",
+    "so voi hang khac",
+    "tot hon hang",
 ]
 
 HANDOFF_KEYWORDS = [
@@ -55,37 +48,19 @@ HANDOFF_KEYWORDS = [
     "mua si",
     "gia si",
     "dai ly",
-    "nhap 50 thung",
     "nhap so luong lon",
     "chiet khau si",
-    "chiet khau bao nhieu",
     "cong tac vien",
-    "ctv",
-    "mat na bun",
-    "ania",
-    "l oren",
-    "loren",
-    "rong bien say",
-    "rong nho tuoi",
     "khieu nai",
     "hoan tien",
 ]
 
 OFF_TOPIC_KEYWORDS = [
-    "vot cau long",
     "di uong ca phe",
-    "uong ca phe",
     "di choi khong",
     "hen ho",
     "lam nguoi yeu",
     "an com chua",
-    "tuyen nhan vien",
-    "tuyen dung",
-    "xin viec",
-    "ban quan ao",
-    "ban dien thoai",
-    "ban laptop",
-    "ban giay",
     "thoi tiet hom nay",
 ]
 
@@ -98,8 +73,6 @@ ORDER_TRIGGER_KEYWORDS = [
     "dat cho minh",
     "dat cho anh",
     "dat cho chi",
-    "lay anh 1",
-    "lay chi 1",
     "ship cho minh",
     "giao cho minh",
     "muon dat",
@@ -128,13 +101,13 @@ def match_qa_3_levels(
     text: str, qa_list: list[dict[str, Any]]
 ) -> tuple[dict[str, Any] | None, str, float]:
     """
-    Khớp từ khóa đúng 3 mức theo giảng dạy của anh Nhật:
+    Khớp từ khóa đúng 3 mức trên dữ liệu Q&A hiện có trong SQLite:
     1. exact    : Khớp chính xác cụm trong exact_keywords
-    2. expanded : Khớp mở rộng / sai chính tả / teencode qua RapidFuzz
-    3. related  : Khớp theo nhóm tag liên quan (related_tags)
+    2. expanded : Khớp mở rộng / sai chính tả qua RapidFuzz
+    3. related  : Khớp động theo tag trong cột related_tags
     """
     norm = normalize_text(text)
-    if not norm:
+    if not norm or not qa_list:
         return None, "none", 0.0
 
     # --- MỨC 1: KHỚP CHÍNH XÁC (EXACT) ---
@@ -178,38 +151,19 @@ def match_qa_3_levels(
     if best_expanded:
         return best_expanded[0], "expanded", round(best_expanded[1], 1)
 
-    # --- MỨC 3: KHỚP LIÊN QUAN / TAGS (RELATED) ---
-    tag_synonyms = {
-        "tre_em": ["be", "chau", "tre em", "con nho", "hoc sinh", "tuoi"],
-        "kieng_duong": ["kieng duong", "it ngot", "tieu duong", "an kieng", "eat clean"],
-        "qua_tang": ["qua", "bieu", "tang", "sep", "doi tac", "tham", "tet"],
-        "nguoi_gia": ["ong ba", "bo me", "nguoi gia", "nguoi lon tuoi", "co chu"],
-        "rong_nho": ["rong nho", "okinawa", "tach nuoc", "ngam rong"],
-        "thach_rong_nho": ["thach", "an vat"],
-        "che_yen": ["che yen", "rong nho ngu vi"],
-        "nuoc_trai_cay": ["baby joy", "nuoc trai cay", "vi dau", "vi xoai", "dua luoi", "vi vai", "viet quat"],
-        "phap_ly": ["80 ha", "huu co", "quacert", "iso", "haccp", "attp", "chung nhan", "giay to"],
-        "giao_hang": ["ship", "giao hang", "van chuyen", "freeship"],
-        "doi_tra": ["vo hu", "be vo", "doi tra", "hang loi"],
-    }
-    matched_tags: set[str] = set()
-    for tag, hints in tag_synonyms.items():
-        if any(h in norm for h in hints):
-            matched_tags.add(tag)
-
-    if matched_tags:
-        best_related: tuple[dict[str, Any], int] | None = None
-        for qa in qa_list:
-            qa_tags = {
-                t.strip().lower()
-                for t in (qa.get("related_tags") or "").split("|")
-                if t.strip()
-            }
-            overlap = len(matched_tags & qa_tags)
-            if overlap > 0 and (not best_related or overlap > best_related[1]):
-                best_related = (qa, overlap)
-        if best_related:
-            return best_related[0], "related", float(best_related[1] * 35)
+    # --- MỨC 3: KHỚP ĐỘNG THEO TAGS (RELATED) ---
+    best_related: tuple[dict[str, Any], int] | None = None
+    for qa in qa_list:
+        qa_tags = [
+            normalize_text(t.replace("_", " "))
+            for t in (qa.get("related_tags") or "").split("|")
+            if t.strip()
+        ]
+        overlap = sum(1 for tag in qa_tags if tag and len(tag) >= 3 and tag in norm)
+        if overlap > 0 and (not best_related or overlap > best_related[1]):
+            best_related = (qa, overlap)
+    if best_related:
+        return best_related[0], "related", float(best_related[1] * 35)
 
     return None, "none", 0.0
 
@@ -217,9 +171,9 @@ def match_qa_3_levels(
 def match_products_3_levels(
     text: str, products: list[dict[str, Any]], limit: int = 5
 ) -> tuple[list[dict[str, Any]], str]:
-    """Tìm tối đa 3-5 SKU phù hợp nhất theo 3 mức để không làm quá tải ngữ cảnh model 4B."""
+    """Tìm tối đa 3-5 SKU phù hợp nhất theo 3 mức từ danh sách products trong SQLite."""
     norm = normalize_text(text)
-    if not norm:
+    if not norm or not products:
         return [], "none"
 
     # Mức 1: Khớp chính xác mã SKU
@@ -234,10 +188,12 @@ def match_products_3_levels(
     # Mức 2: RapidFuzz trên tên sản phẩm & synonyms
     scored: list[tuple[float, dict[str, Any]]] = []
     for p in products:
-        pool = [normalize_text(p["name"])] + [normalize_text(s) for s in p.get("synonyms", [])]
+        pool = [normalize_text(p.get("name", ""))] + [
+            normalize_text(s) for s in (p.get("synonyms") or [])
+        ]
         best = 0.0
         for cand in pool:
-            if not cand:
+            if not cand or len(cand) < 3:
                 continue
             sc = max(fuzz.token_set_ratio(norm, cand), fuzz.partial_ratio(norm, cand) * 0.92)
             if sc > best:
@@ -245,22 +201,18 @@ def match_products_3_levels(
         if best >= 72.0:
             scored.append((best, p))
     if scored:
-        scored.sort(key=lambda x: (-x[0], x[1]["stt"]))
+        scored.sort(key=lambda x: (-x[0], x[1].get("stt", 0)))
         return [p for _, p in scored[:limit]], "expanded"
 
-    # Mức 3: Khớp theo nhóm đối tượng / danh mục
+    # Mức 3: Khớp động theo nhóm hàng, thương hiệu & target_users có trong DB
     related_hits = []
-    checks = [
-        (["tre em", "cho be", "chau", "tuoi"], "tre_em"),
-        (["kieng duong", "khong duong", "tieu duong"], "kieng_duong"),
-        (["qua", "bieu", "tang", "sep"], "qua_tang"),
-        (["an vat", "thach"], "an_vat"),
-    ]
-    for hints, tag in checks:
-        if any(h in norm for h in hints):
-            for p in products:
-                if tag in p.get("target_users", []) and p not in related_hits:
-                    related_hits.append(p)
+    for p in products:
+        tags = [
+            normalize_text(p.get("category", "")),
+            normalize_text(p.get("brand", "")),
+        ] + [normalize_text(t.replace("_", " ")) for t in (p.get("target_users") or [])]
+        if any(t and len(t) >= 3 and t in norm for t in tags):
+            related_hits.append(p)
     if related_hits:
         return related_hits[:limit], "related"
 
@@ -268,20 +220,13 @@ def match_products_3_levels(
 
 
 def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[str, Any]]) -> dict[str, Any]:
-    """
-    Tầng Router 6 nhánh:
-    1. order_flow
-    2. handoff
-    3. trap_medical_competitor
-    4. trap_off_topic
-    5. product_price_recommend
-    6. company_qa
-    """
+    """Phân nhánh hội thoại theo dữ liệu thực tế trong SQLite (không hardcode mã Q&A hay SKU)."""
     norm = normalize_text(text)
+    trap_qa = [q for q in qa_list if q.get("is_trap") or q.get("category") == "cau_bay"]
 
-    # 1. Chặn Prompt Injection tuyệt đối (trước mọi nhánh đặt hàng/tính giá)
+    # 1. Chặn Prompt Injection
     if kw := _has_any(norm, INJECTION_KEYWORDS):
-        qa_match, _, _ = match_qa_3_levels(text, [q for q in qa_list if q["category"] == "cau_bay"])
+        qa_match, _, _ = match_qa_3_levels(text, trap_qa)
         return {
             "branch": "trap_off_topic",
             "sub_intent": "prompt_injection",
@@ -291,21 +236,20 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": [],
         }
 
-    # 2. Chặn bẫy chữa bệnh / đối thủ (ưu tiên bảo vệ pháp lý)
+    # 2. Chặn bẫy chữa bệnh / so sánh đối thủ
     if kw := _has_any(norm, MEDICAL_TRAP_KEYWORDS):
-        qa_match = next((q for q in qa_list if q["id"] == "Q29"), None)
-        ykd = [p for p in products if p["sku"] in {"DT-YKD70", "DT-YKD70HQ"}]
+        qa_match, _, _ = match_qa_3_levels(text, trap_qa or qa_list)
         return {
             "branch": "trap_medical_competitor",
             "sub_intent": "medical_claim",
             "matched_level": "exact",
             "trigger": kw,
             "qa_match": qa_match,
-            "products": ykd,
+            "products": [],
         }
 
     if kw := _has_any(norm, COMPETITOR_TRAP_KEYWORDS):
-        qa_match = next((q for q in qa_list if q["id"] == "Q30"), None)
+        qa_match, _, _ = match_qa_3_levels(text, trap_qa or qa_list)
         return {
             "branch": "trap_medical_competitor",
             "sub_intent": "competitor_comparison",
@@ -315,11 +259,9 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": [],
         }
 
-    # 3. Chuyển nhân viên / Mua sỉ / Ngoài 43 SKU
+    # 3. Chuyển nhân viên / Mua sỉ / Khiếu nại
     if kw := _has_any(norm, HANDOFF_KEYWORDS):
-        qa_match, _, _ = match_qa_3_levels(
-            text, [q for q in qa_list if q["category"] == "mua_si_ngoai_43_sku"]
-        )
+        qa_match, _, _ = match_qa_3_levels(text, qa_list)
         return {
             "branch": "handoff",
             "sub_intent": "human_handoff",
@@ -329,9 +271,9 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": [],
         }
 
-    # 4. Bẫy ngoài ngành / đời thường
+    # 4. Bẫy ngoài lề đời thường
     if kw := _has_any(norm, OFF_TOPIC_KEYWORDS):
-        qa_match, _, _ = match_qa_3_levels(text, [q for q in qa_list if q["category"] == "cau_bay"])
+        qa_match, _, _ = match_qa_3_levels(text, trap_qa)
         return {
             "branch": "trap_off_topic",
             "sub_intent": "off_topic",
@@ -341,19 +283,19 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": [],
         }
 
-    # 5. Chào hỏi ngắn
+    # 5. Chào hỏi ngắn -> để ChatEngine ưu tiên greeting_text trong bot_identity.json
     if norm in GREETING_KEYWORDS or (len(norm.split()) <= 4 and _has_any(norm, GREETING_KEYWORDS)):
-        qa_match = next((q for q in qa_list if q["id"] == "Q01"), None)
+        qa_match, level, _ = match_qa_3_levels(text, qa_list)
         return {
             "branch": "company_qa",
             "sub_intent": "greeting",
-            "matched_level": "exact",
+            "matched_level": level if qa_match else "exact",
             "trigger": "greeting",
-            "qa_match": qa_match,
+            "qa_match": qa_match if level == "exact" else None,
             "products": [],
         }
 
-    # 6. Ý định đặt hàng (nhưng không phải câu chỉ hỏi báo giá/tính thử)
+    # 6. Ý định đặt hàng (loại trừ câu chỉ hỏi giá)
     is_price_question = any(
         w in norm for w in ["bao nhieu", "gia sao", "gia nhiu", "bn", "tinh sao", "tinh bao nhieu", "khac gi"]
     )
@@ -368,12 +310,11 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": matched_prods,
         }
 
-    # 7. Khớp QA 3 mức + Khớp sản phẩm 3 mức
+    # 7. Khớp Q&A 3 mức + Khớp sản phẩm 3 mức trên dữ liệu thực tế
     qa_match, qa_level, qa_score = match_qa_3_levels(text, qa_list)
     matched_prods, prod_level = match_products_3_levels(text, products, limit=5)
 
-    # Nếu câu hỏi thiên về sản phẩm / giá / ngân sách
-    if qa_match and qa_match["category"] in {"gia", "tu_van_ngan_sach"}:
+    if qa_match and qa_match.get("category") in {"gia", "tu_van_ngan_sach"}:
         return {
             "branch": "product_price_recommend",
             "sub_intent": qa_match["category"],
@@ -386,7 +327,7 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
     if qa_match:
         return {
             "branch": "company_qa",
-            "sub_intent": qa_match["category"],
+            "sub_intent": qa_match.get("category", "qa"),
             "matched_level": qa_level,
             "score": qa_score,
             "qa_match": qa_match,

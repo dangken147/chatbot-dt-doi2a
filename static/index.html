@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Quản Trị Chatbot Fanpage — Đội 2A (DT Food)</title>
+  <title>Quản Trị Chatbot Fanpage — Đội 2A</title>
   <style>
     :root {
       --bg: #f6f7f9;
@@ -1636,7 +1636,7 @@
         const res = await api("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ user_id: "promo_sandbox", message: msg, channel: "web" }),
+          body: JSON.stringify({ user_id: "promo_sandbox", message: msg, channel: "web", dry_run: true }),
         });
         out.innerHTML = `<div><strong>Bot trả lời (${esc(res.intent)} · ${res.latency_ms}ms):</strong></div><div style="margin-top:6px;">${esc(res.reply)}</div>`;
       } catch (e) { out.textContent = "Lỗi: " + e.message; }

@@ -24,23 +24,34 @@ async def generate_llm_reply(
 
     identity = load_bot_identity()
     system_prompt = load_system_prompt()
-    messages: list[dict[str, str]] = [
-        {
-            "role": "system",
-            "content": (
-                f"{system_prompt}\n\n"
-                f"[DANH XƯNG & VĂN PHONG ĐANG CẤU HÌNH]\n"
-                f"- Tên thương hiệu: {identity['brand_name']}\n"
-                f"- Giọng điệu: {identity['tone_style']}\n"
-                f"- Điều chỉnh theo đối tượng: {identity['persona_rules']}\n\n"
-                f"[KHO KIẾN THỨC CHỈ ĐƯỢC DÙNG — KHÔNG TỰ BỊA THÊM]\n"
-                f"{context_block}\n\n"
-                f"[GỢI Ý CÂU TRẢ LỜI CHUẨN ĐÃ TÍNH SẴN]\n"
-                f"{draft_answer}\n\n"
-                "Hãy diễn đạt lại thật tự nhiên, ngắn gọn đúng 2-3 câu, giữ NGUYÊN 100% mọi con số giá, mã SKU, diện tích và lưu ý an toàn."
-            ),
-        }
+
+    sys_parts: list[str] = []
+    if system_prompt:
+        sys_parts.append(system_prompt)
+    else:
+        brand = identity.get("brand_name") or "cửa hàng"
+        sys_parts.append(
+            f"Bạn là Trợ lý AI tư vấn khách hàng của {brand}. Chỉ trả lời dựa trên kho dữ liệu bên dưới, không tự bịa."
+        )
+
+    ident_lines = [
+        f"- Tên thương hiệu: {identity['brand_name']}" if identity.get("brand_name") else "",
+        f"- Giọng điệu: {identity['tone_style']}" if identity.get("tone_style") else "",
+        f"- Điều chỉnh theo đối tượng: {identity['persona_rules']}" if identity.get("persona_rules") else "",
     ]
+    ident_block = "\n".join(line for line in ident_lines if line)
+    if ident_block:
+        sys_parts.append(f"[DANH XƯNG & VĂN PHONG ĐANG CẤU HÌNH]\n{ident_block}")
+
+    if context_block:
+        sys_parts.append(f"[KHO KIẾN THỨC CHỈ ĐƯỢC DÙNG — KHÔNG TỰ BỊA THÊM]\n{context_block}")
+
+    sys_parts.append(
+        f"[GỢI Ý CÂU TRẢ LỜI CHUẨN ĐÃ TÍNH SẴN]\n{draft_answer}\n\n"
+        "Hãy diễn đạt lại thật tự nhiên, ngắn gọn đúng 2-3 câu, giữ NGUYÊN 100% mọi con số giá, mã SKU và lưu ý an toàn."
+    )
+
+    messages: list[dict[str, str]] = [{"role": "system", "content": "\n\n".join(sys_parts)}]
     # Chỉ đưa tối đa 3 lượt hội thoại gần nhất để không tràn context model 4B
     for msg in history[-6:]:
         messages.append({"role": msg["role"], "content": msg["content"]})
@@ -72,7 +83,7 @@ async def generate_llm_reply(
             if text:
                 return text, "live_llm"
     except Exception:
-        # Không bao giờ im ngang (T18): tự động rơi êm về Offline Hybrid
+        # Không bao giờ im ngang: tự động rơi êm về Offline Hybrid
         pass
 
     return draft_answer, "offline_hybrid"

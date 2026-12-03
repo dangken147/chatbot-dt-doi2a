@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.config import DATA_DIR, settings
+from app.config import settings
 
 
 def now_iso() -> str:
@@ -126,24 +126,8 @@ class Database:
                 """
             )
 
-    def seed_defaults_if_empty(self) -> None:
-        with self._connect() as conn:
-            prod_count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
-            qa_count = conn.execute("SELECT COUNT(*) FROM knowledge_qa").fetchone()[0]
-
-        if prod_count == 0:
-            products_file = DATA_DIR / "products_43sku.json"
-            if products_file.exists():
-                items = json.loads(products_file.read_text(encoding="utf-8"))
-                self.upsert_products(items)
-
-        if qa_count == 0:
-            qa_file = DATA_DIR / "qa_knowledge.csv"
-            if qa_file.exists():
-                self.import_qa_csv(qa_file.read_text(encoding="utf-8-sig"), replace=True)
-
     # =========================================================================
-    # PRODUCTS (43 SKU CRUD)
+    # PRODUCTS (SKU CRUD)
     # =========================================================================
     def upsert_products(self, items: list[dict[str, Any]]) -> int:
         with self._connect() as conn:
@@ -524,6 +508,10 @@ class Database:
             cur = conn.execute("DELETE FROM orders WHERE id = ?", (order_id,))
             return cur.rowcount > 0
 
+    def mark_order_synced(self, order_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE orders SET sheet_synced = 1 WHERE id = ?", (order_id,))
+
     def create_support_ticket(self, ticket: dict[str, Any]) -> dict[str, Any]:
         created_at = now_iso()
         with self._connect() as conn:
@@ -560,6 +548,10 @@ class Database:
             )
             return cur.rowcount > 0
 
+    def mark_ticket_synced(self, ticket_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE support_tickets SET sheet_synced = 1 WHERE id = ?", (ticket_id,))
+
     def save_eval_run(self, summary: dict[str, Any]) -> int:
         with self._connect() as conn:
             cur = conn.execute(
@@ -579,11 +571,3 @@ class Database:
                 ),
             )
             return int(cur.lastrowid)
-
-    def list_eval_runs(self, limit: int = 10) -> list[dict[str, Any]]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT id, created_at, total, passed, failed, dangerous, pass_rate FROM eval_runs ORDER BY id DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        return [dict(r) for r in rows]
