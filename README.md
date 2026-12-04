@@ -1,21 +1,23 @@
-# Chatbot AI DT Food — Đội 2A (Upbase × Duy Trang / DT Group)
+# Chatbot AI Bán Hàng & Chăm Sóc Khách Hàng — Đội 2A
 
-Hệ thống Chatbot AI tư vấn & chốt đơn tự động trên **Facebook Fanpage (Meta Messenger Webhook)**, đi kèm **Trang Quản Trị Dữ Liệu 5 Phân Hệ** (cho cả đội `4` người vận hành không cần sửa code) và endpoint headless `POST /api/chat` sẵn sàng kết nối Website Nhóm 1 khi cần (ngày `29/12`).
+Hệ thống Chatbot AI tư vấn & chốt đơn tự động trên **Facebook Fanpage (Meta Messenger Webhook)**, đi kèm **Trang Quản Trị Dữ Liệu 5 Phân Hệ** (cho cả đội vận hành không cần sửa code), **Live Execution Graph** trực quan hóa từng bước xử lý thời gian thực, và endpoint headless `POST /api/chat` sẵn sàng tích hợp Website.
+
+> **Trạng thái mặc định (Vỏ rỗng sạch):** Repo chỉ chứa mã nguồn, tệp mẫu `.env.example` và cấu trúc JSON rỗng trong `data/`. Không chứa API Key, Token, hay cơ sở dữ liệu thật (`dt_chatbot.db` tự sinh cục bộ khi chạy và bị chặn bởi `.gitignore`). Thành viên sau khi clone có thể nhập trực tiếp hoặc Import CSV dữ liệu sản phẩm/Q&A ngay trên Trang Quản Trị.
 
 ---
 
-## 1. Kiến Trúc Tổng Thể (Khớp 100% Sơ Đồ Luồng Anh Nhật)
+## 1. Kiến Trúc Tổng Thể
 
 ```text
-Khách hàng nhắn Facebook Fanpage
-  └─► GET/POST /webhook (Meta Webhook + Chốt chặn If bỏ tin is_echo của Page)
+Khách hàng nhắn Facebook Fanpage (hoặc Web API)
+  └─► GET/POST /webhook (Meta Webhook + Chốt chặn bỏ tin is_echo của Page)
         └─► ChatEngine (Python FastAPI + SQLite nội bộ)
-              ├── 1. Bộ nhớ hội thoại theo ID khách (giữ 5 lượt gần nhất cho model 4B)
+              ├── 1. Bộ nhớ hội thoại + Auto-Compact tất định theo ID khách
               ├── 2. Máy trạng thái đặt đơn 6 bước (kiểm tra SĐT 10 số + bắt buộc xác nhận)
-              ├── 3. Bộ tính giá cứng 43 SKU + giải bẫy khuyến mãi (đọc nóng từ tab Khuyến mãi)
-              ├── 4. Guardrail chặn bẫy y tế / đối thủ / ngoài ngành / prompt injection
+              ├── 3. Bộ tính giá cứng theo SKU + giải bẫy khuyến mãi (đọc nóng từ tab Khuyến mãi)
+              ├── 4. Guardrail chặn bẫy y tế / đối thủ / ngoài ngành / prompt injection + 4B Verifier
               ├── 5. Phân tầng & khớp từ khóa 3 cấp (Exact -> Expanded -> Related)
-              └── 6. Model 4B (API anh Phúc/anh Nhật) + Tự động dự phòng Offline Hybrid
+              └── 6. LLM OpenAI-compatible (Model 4B / Groq / vLLM) + Tự động dự phòng Offline Hybrid
         ├─► Lưu lịch sử chat bền vững (SQLite chat_messages)
         ├─► Lưu Đơn hàng & Cần hỗ trợ (+ Đồng bộ Google Sheets nếu cấu hình)
         └─► HTTP POST Graph API /me/messages trả lời lại khách trên Messenger
@@ -23,20 +25,43 @@ Khách hàng nhắn Facebook Fanpage
 
 ---
 
-## 2. Chạy Hệ Thống Trong 1 Chạm
+## 2. Cài Đặt Lần Đầu Cho Thành Viên (Clone & Chạy Ngay)
 
-1. **Chạy server local + Trang Quản Trị:**
-   - Nhấn đúp `Chay_Chatbot_Local.bat` hoặc chạy:
-     ```powershell
-     .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-     ```
-   - Mở trình duyệt: **`http://127.0.0.1:8000`**
-2. **Mở 5 phân hệ trong Trang Quản Trị:**
-   - **Context tài liệu:** Đổi tên thương hiệu & văn phong trong `5` giây (mặc định `DT Food — Yến sào Duy Trang`), chỉnh Hồ sơ công ty (`80 ha` Ninh Hòa vs `9,81 ha` QUACERT, `5` GCN), quản lý System Prompt có lưu phiên bản theo ngày + rollback, và thêm/sửa/xóa/Import-Export CSV **Kho Q&A & Từ khóa `3` cấp**.
-   - **SKU (`43` mã):** Tìm kiếm, lọc nhóm và thêm/sửa/xóa trực tiếp vào SQLite nội bộ.
-   - **Khuyến mãi:** Bật/tắt cộng dồn (`allow_stacking`), chỉnh `Mua X tặng Y`, `Đơn từ N giảm M`, `Phí ship` và bấm test bẫy ngay tại chỗ.
-   - **API & Kết nối:** Điền & lưu nóng cấu hình Model `4B`, Meta Fanpage Webhook, Google Sheet vào `.env` local (đã ẩn key và chặn commit Git), bấm **Test kết nối** hoặc **Giả lập Meta Webhook JSON**.
-   - **Lịch sử chat:** Xem toàn bộ hội thoại khách hàng theo kênh (`Messenger` / `Web API`), nhắn thử trực tiếp như khách Fanpage, quản lý **Đơn hàng / Cần hỗ trợ** và chạy **Auto-Eval `35+` câu**.
+**Yêu cầu:** Máy đã cài **Python 3.10+** (khi cài trên Windows nhớ tích chọn `Add python.exe to PATH`).
+
+### Cách 1: Windows (1 chạm — Khuyên dùng)
+
+```powershell
+git clone https://github.com/dangken147/chatbot-dt-doi2a.git
+cd chatbot-dt-doi2a
+```
+
+Sau đó **nhấn đúp `Chay_Chatbot_Local.bat`**. Ở lần chạy đầu tiên, file này sẽ tự động:
+1. Tạo tệp `.env` từ `.env.example` (nếu chưa có).
+2. Tạo môi trường ảo `.venv` và cài toàn bộ thư viện trong `requirements.txt`.
+3. Khởi động server ở cổng `8000` và tự mở trình duyệt.
+
+### Cách 2: macOS / Linux / Chạy thủ công bằng dòng lệnh
+
+```bash
+git clone https://github.com/dangken147/chatbot-dt-doi2a.git
+cd chatbot-dt-doi2a
+python3 -m venv .venv
+source .venv/bin/activate          # Windows PowerShell: .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+cp .env.example .env               # Windows PowerShell: Copy-Item .env.example .env
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+### Đường dẫn truy cập sau khi chạy
+
+- **Trang Quản Trị 5 Phân Hệ:** `http://127.0.0.1:8000`
+  - **Context tài liệu:** Cấu hình danh tính thương hiệu, Hồ sơ công ty, quản lý System Prompt có lưu phiên bản + rollback, và thêm/sửa/xóa/Import-Export CSV **Kho Q&A & Từ khóa 3 cấp**.
+  - **SKU:** Tìm kiếm, lọc nhóm và thêm/sửa/xóa/Import CSV danh mục sản phẩm trực tiếp vào SQLite nội bộ.
+  - **Khuyến mãi:** Bật/tắt cộng dồn (`allow_stacking`), chỉnh `Mua X tặng Y`, `Đơn từ N giảm M`, `Phí ship` và test bẫy ngay tại chỗ.
+  - **API & Kết nối:** Điền & lưu nóng cấu hình LLM (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), Meta Fanpage Webhook, Google Sheets vào `.env` cục bộ; có nút **Test kết nối** và **Giả lập Meta Webhook JSON**.
+  - **Lịch sử chat & Live Graph:** Xem hội thoại theo kênh (`Messenger` / `Web API`), nhắn thử trực tiếp, quản lý **Đơn hàng / Cần hỗ trợ**, xem sơ đồ xử lý trực tiếp và chạy **Auto-Eval**.
+- **Trang Demo Live Execution Graph độc lập:** `http://127.0.0.1:8000/graph`
 
 ---
 
@@ -46,16 +71,16 @@ Khách hàng nhắn Facebook Fanpage
 2. Chạy `Bat_Tunnel_Fanpage.bat` (dùng `cloudflared`, không cần tài khoản) để lấy URL HTTPS dạng `https://xxxx.trycloudflare.com`.
 3. Vào **Meta for Developers** → Chọn App → **Messenger → API Setup**:
    - **Callback URL:** `https://xxxx.trycloudflare.com/webhook`
-   - **Verify Token:** Khớp với `META_VERIFY_TOKEN` trong tab **API & Kết nối** (mặc định `dt_doi2a_verify_2026`).
+   - **Verify Token:** Tự đặt chuỗi bất kỳ và điền khớp với `META_VERIFY_TOKEN` trong tab **API & Kết nối**.
    - Bấm **Verify and Save**, sau đó Subscribe trường **`messages`**.
 4. Tạo **Page Access Token** cho Fanpage thử nghiệm → dán vào ô `META_PAGE_ACCESS_TOKEN` ở tab **API & Kết nối** → bấm **Lưu cấu hình** → bấm **Test Meta Token**.
-5. Dùng nick Facebook khác nhắn tin vào Fanpage → xem tin nhắn và phản hồi tự động xuất hiện ngay trong tab **Lịch sử chat**.
+5. Dùng tài khoản Facebook khác nhắn tin vào Fanpage → xem tin nhắn và phản hồi tự động xuất hiện ngay trong tab **Lịch sử chat**.
 
 ---
 
-## 4. Kết Nối Website Nhóm 1 (Bước Mở Rộng Ngày 29/12)
+## 4. Kết Nối Website (Headless API)
 
-Đội 2A **không** dựng website thương mại điện tử. Khi Nhóm 1 cần gắn form chat trên website của họ, chỉ cần gọi đúng `1` API:
+Khi cần gắn khung chat trên Website ngoài, gọi đúng 1 endpoint:
 
 ```http
 POST http://<host>:8000/api/chat
@@ -63,18 +88,18 @@ Content-Type: application/json
 
 {
   "user_id": "web_khach_01",
-  "message": "Giá sữa yến trẻ em bao nhiêu?",
+  "message": "Cho mình xem bảng giá sản phẩm",
   "channel": "web"
 }
 ```
 
 ---
 
-## 5. Chạy Kiểm Thử Tự Động & Bảo Mật Trước Demo `31/12`
+## 5. Kiểm Thử Tự Động & Lưu Ý Bảo Mật
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-- File `.env` và `credentials.json` đã nằm trong `.gitignore`, **không bao giờ đẩy API Key / Page Token lên GitHub**.
-- Trước buổi Demo `31/12`, vào tab **Lịch sử chat → Đơn hàng** xóa các đơn thử nghiệm dư thừa nếu cần.
+- Các tệp `.env`, `credentials.json`, `*.key`, `*.pem`, `*.db` đã nằm trong `.gitignore` — **tuyệt đối không commit API Key, Page Access Token hoặc dữ liệu khách hàng thật lên GitHub**.
+- Khi dùng model nhỏ (`4B`), nên giữ `COMPACT_AFTER_MESSAGES=6` trong `.env` để hội thoại dài không vượt ngữ cảnh.
