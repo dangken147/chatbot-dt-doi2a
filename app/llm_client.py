@@ -57,18 +57,28 @@ PROMO_CLAIM_PHRASES = (
 )
 
 _NUM_UNIT_RE = re.compile(
-    r"\b(\d+(?:[.,]\d+)*)\s*(k|d|dong|vnd|%|ha|ml|g|gr|kg)?\b",
+    r"\b(\d+(?:[.,]\d+)*)\s*(k|d|dong|vnd|%|ha|ml|g|gr|kg|trieu|tr|ty|ti)?\b",
     re.IGNORECASE,
 )
 
 
 def _extract_canonical_numbers(text: str) -> set[str]:
-    """Trích các con số định lượng chuẩn hóa (60.000 -> 60000, 60k -> 60000, 9,81 -> 9.81)."""
+    """Trích các con số định lượng chuẩn hóa (60.000 -> 60000, 60k -> 60000, 200 tỷ -> 200000000000)."""
     norm = normalize_text(text)
     nums: set[str] = set()
     for m in _NUM_UNIT_RE.finditer(norm):
         raw_num = m.group(1)
         unit = (m.group(2) or "").lower()
+
+        # Xử lý dạng triệu / tỷ (200 tỷ -> 200000000000) để không nhầm với 200
+        if unit in {"trieu", "tr", "ty", "ti"}:
+            mult = 1_000_000_000 if unit in {"ty", "ti"} else 1_000_000
+            try:
+                val = float(raw_num.replace(",", "."))
+                nums.add(str(int(round(val * mult))))
+                continue
+            except ValueError:
+                pass
 
         # Xử lý dạng nghìn đồng kiểu 60k -> 60000
         if unit == "k" and raw_num.isdigit():
@@ -130,13 +140,37 @@ def verify_llm_output(candidate: str, allowed_source: str) -> tuple[bool, str]:
     cand_nums = _extract_canonical_numbers(text)
     if cand_nums:
         src_nums = _extract_canonical_numbers(allowed_source)
-        # Bổ sung cả dạng bỏ dấu chấm/phẩy thô để không chặn nhầm số điện thoại/mã số
-        src_digits = re.sub(r"[.,\s]", "", norm_src)
+        # Chỉ fallback so chuỗi số dài >= 6 chữ số (Hotline, MST, barcode); không khớp chuỗi con với số ngắn như "200" trong "320000"
+        src_long_tokens = {
+            re.sub(r"[.\-\s]", "", m)
+            for m in re.findall(r"\d[\d.\-\s]{5,}\d", norm_src)
+        }
         for num in cand_nums:
-            if num not in src_nums and num not in src_digits:
+            in_long = len(num) >= 6 and any(num == tok or num in tok for tok in src_long_tokens)
+            if num not in src_nums and not in_long:
                 return False, f"unverified_number:{num}"
 
     return True, "ok"
+
+
+def strip_markdown(text: str) -> str:
+    """Loại bỏ ký tự định dạng Markdown (**, *, _, ~~, #, `) để hiển thị văn bản thuần sạch trên Messenger."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 (\2)", s)
+    s = re.sub(r"(?m)^\s*#{1,6}\s+", "", s)
+    s = re.sub(r"(?m)^(\s*)\*\s+", r"\1- ", s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", s)
+    s = re.sub(r"__(.+?)__", r"\1", s)
+    s = re.sub(r"~~(.+?)~~", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    s = re.sub(r"(?<!\w)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\w)", r"\1", s)
+    s = re.sub(r"(?<!\w)_(?!\s)([^_\n]+?)(?<!\s)_(?!\w)", r"\1", s)
+    s = s.replace("**", "")
+    s = re.sub(r"[ \t]+\n", "\n", s)
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    return s.strip()
 
 
 def extract_upbase_reply(data: Any, _depth: int = 0) -> str:
@@ -171,6 +205,7 @@ def build_upbase_question(
     session_summary: str = "",
     customer_pronoun: str = "",
     customer_region: str = "",
+    show_sku: bool = False,
 ) -> str:
     """Đóng gói ngữ cảnh kiểm chứng thành chuỗi question gọn (<= 2000 ký tự) cho ai.upbase.vn."""
     parts = [f"Câu hỏi khách: {user_message.strip()}"]
@@ -181,8 +216,17 @@ def build_upbase_question(
     if draft_answer:
         parts.append(f"[Gợi ý chuẩn]: {draft_answer.strip()[:650]}")
     rules = [
-        "Trả lời tối đa 3 câu ngắn gọn, giữ nguyên 100% số giá/SKU, không bịa khuyến mãi hay chữa bệnh."
+        (
+            "Trả lời tối đa 3 câu ngắn gọn, giữ nguyên 100% số giá/SKU, không bịa khuyến mãi hay chữa bệnh."
+            if show_sku
+            else "Trả lời tối đa 3 câu ngắn gọn, giữ nguyên 100% con số giá, không bịa khuyến mãi hay chữa bệnh."
+        ),
+        "Viết văn bản thuần (plain text) cho Messenger, không dùng định dạng Markdown (**, *, _, #, `).",
     ]
+    if not show_sku:
+        rules.append(
+            "Không tự đưa mã hàng/mã SKU nội bộ cho khách trừ khi khách hỏi mã. Nếu liệt kê từ 2 mẫu trở lên, tách mỗi mẫu 1 dòng bắt đầu bằng '- '."
+        )
     if customer_pronoun:
         rules.append(f'Gọi khách là "{customer_pronoun}".')
     region_rule = build_region_style_rule(customer_region, customer_pronoun)
@@ -244,6 +288,7 @@ async def generate_llm_reply(
     session_summary: str = "",
     customer_pronoun: str = "",
     customer_region: str = "",
+    show_sku: bool = False,
 ) -> tuple[str, str]:
     """
     Trả về (reply_text, mode_used).
@@ -298,18 +343,30 @@ async def generate_llm_reply(
 
         # Ghim <reminder> ở đáy prompt để chống quên luật ở model nhỏ (Lost-in-the-Middle)
         extra_rules: list[str] = []
+        rule_idx = 5
+        if not show_sku:
+            extra_rules.append(
+                f"{rule_idx}. Không tự đưa mã hàng/mã SKU nội bộ vào câu trả lời trừ khi khách hỏi mã; khi liệt kê từ 2 mẫu trở lên thì xuống dòng gọn bằng '- '."
+            )
+            rule_idx += 1
         if customer_pronoun:
-            extra_rules.append(f'4. Xưng hô: gọi khách là "{customer_pronoun}" (không dùng "anh/chị" chung chung).')
+            extra_rules.append(f'{rule_idx}. Xưng hô: gọi khách là "{customer_pronoun}" (không dùng "anh/chị" chung chung).')
+            rule_idx += 1
         region_rule = build_region_style_rule(customer_region, customer_pronoun)
         if region_rule:
-            idx = 5 if customer_pronoun else 4
-            extra_rules.append(f"{idx}. {region_rule}")
+            extra_rules.append(f"{rule_idx}. {region_rule}")
         extra_block = ("\n".join(extra_rules) + "\n") if extra_rules else ""
+        rule1 = (
+            "1. Giữ nguyên 100% mọi con số giá, mã SKU và lưu ý an toàn từ dữ liệu cung cấp.\n"
+            if show_sku
+            else "1. Giữ nguyên 100% mọi con số giá và lưu ý an toàn từ dữ liệu cung cấp.\n"
+        )
         reminder = (
             "\n\n<reminder>\n"
-            "1. Giữ nguyên 100% mọi con số giá, mã SKU và lưu ý an toàn từ dữ liệu cung cấp.\n"
+            f"{rule1}"
             "2. Tuyệt đối không bịa thêm freeship, khuyến mãi hay công dụng chữa bệnh.\n"
             "3. Bám sát ý chính và giọng điệu tự nhiên của [CÂU TRẢ LỜI GỢI Ý ĐÃ KIỂM CHỨNG] (chỉ chỉnh nhẹ chi tiết cho khớp ngữ cảnh khách hỏi), không đáp máy móc kiểu 'không có thông tin liên quan'. Trả lời tối đa 3 câu ngắn gọn.\n"
+            "4. Viết văn bản thuần (plain text) cho Messenger: tuyệt đối không dùng định dạng Markdown (không in đậm **...**, không *...*, không _, không #, không `...`).\n"
             f"{extra_block}"
             "</reminder>"
         )
@@ -329,11 +386,15 @@ async def generate_llm_reply(
                 session_summary=session_summary,
                 customer_pronoun=customer_pronoun,
                 customer_region=customer_region,
+                show_sku=show_sku,
             )
             text = await _call_upbase_chat(q)
         else:
             text = None
 
+        if not text:
+            continue
+        text = strip_markdown(text)
         if not text:
             continue
 

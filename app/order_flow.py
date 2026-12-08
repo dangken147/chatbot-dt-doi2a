@@ -58,7 +58,7 @@ def _format_confirm_message(state: dict[str, Any]) -> str:
         f"- Người nhận: {state['customer_name']}\n"
         f"- SĐT: {state['phone']}\n"
         f"- Địa chỉ: {state['address']}\n"
-        f"- Sản phẩm: {qty} × {state['product_name']} ({state['product_sku']})\n"
+        f"- Sản phẩm: {qty} × {state['product_name']}\n"
         f"- Tổng tiền hàng: {format_vnd(total)}\n"
         "Anh/chị xác nhận đặt đơn này nhé? (Nhắn 'Xác nhận' để chốt hoặc 'Hủy' để bỏ qua)"
     )
@@ -67,7 +67,7 @@ def _format_confirm_message(state: dict[str, Any]) -> str:
 def _sample_sku_hint(products: list[dict[str, Any]]) -> str:
     if not products:
         return ""
-    examples = ", ".join(f"{p['sku']} ({p['name']})" for p in products[:2])
+    examples = ", ".join(p["name"] for p in products[:2])
     return f" (ví dụ: {examples})"
 
 
@@ -75,6 +75,7 @@ def start_order_flow(
     text: str,
     products: list[dict[str, Any]],
     last_products: list[str] | None = None,
+    show_sku: bool = False,
 ) -> tuple[dict[str, Any], str]:
     """Khởi tạo luồng đặt đơn 6 bước; tự điền sẵn sản phẩm & số lượng nếu khách đã nêu."""
     state: dict[str, Any] = {"active": True, "step": "name"}
@@ -107,9 +108,14 @@ def start_order_flow(
         if len(cart) > 1:
             rest = ", ".join(f"{c['qty']} × {c['product']['name']}" for c in cart[1:])
             extra_note = f" (nhân viên sẽ gộp thêm {rest} khi gọi xác nhận) "
+        price_part = (
+            f"({state['product_sku']} — {format_vnd(state['unit_price'])})"
+            if show_sku
+            else f"({format_vnd(state['unit_price'])})"
+        )
         intro = (
             f"Dạ em hỗ trợ lên đơn {state.get('quantity', 1)} × {state['product_name']} "
-            f"({state['product_sku']} — {format_vnd(state['unit_price'])}) ạ.{extra_note} "
+            f"{price_part} ạ.{extra_note} "
         )
     else:
         intro = "Dạ em hỗ trợ lên đơn giao hàng tận nơi cho anh/chị ạ. "
@@ -170,7 +176,7 @@ def handle_order_step(
             )
         state["step"] = "product"
         hint = _sample_sku_hint(products)
-        return state, f"Bước 4/6: Anh/chị muốn đặt sản phẩm hoặc mã SKU nào ạ{hint}?", None
+        return state, f"Bước 4/6: Anh/chị muốn đặt sản phẩm nào ạ{hint}?", None
 
     if step == "product":
         cart = parse_cart_items(text, products)
@@ -178,7 +184,7 @@ def handle_order_step(
             hint = _sample_sku_hint(products)
             return (
                 state,
-                f"Dạ em chưa tìm thấy sản phẩm khớp trong danh sách SKU hiện có{hint}. Anh/chị nhập lại tên hoặc mã SKU giúp em nhé!",
+                f"Dạ em chưa tìm thấy sản phẩm khớp trong danh sách hiện có{hint}. Anh/chị nhập lại tên sản phẩm giúp em nhé!",
                 None,
             )
         p = cart[0]["product"]

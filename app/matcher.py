@@ -275,6 +275,7 @@ def match_products_3_levels(
     _distinctive_phrases = (
         "yen tuoi", "sua yen", "khay 4 hu", "khay mang co",
         "tho 800g", "goi zip", "4 hu",
+        "hop qua yen", "rong nho tach nuoc", "thach thanh rong nho", "baby joy",
     )
     q_weights = re.findall(r"\b\d+(?:g|kg|ml)\b", norm)
     scored: list[tuple[float, float, dict[str, Any]]] = []
@@ -529,7 +530,7 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
 
     # 7. Khớp Q&A 3 mức + Khớp sản phẩm 3 mức trên dữ liệu thực tế
     qa_match, qa_level, qa_score = match_qa_3_levels(text, qa_list)
-    matched_prods, prod_level = match_products_3_levels(text, products, limit=5)
+    matched_prods, prod_level = match_products_3_levels(text, products, limit=8)
 
     if qa_match and qa_match.get("category") in {"gia", "tu_van_ngan_sach"}:
         return {
