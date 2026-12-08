@@ -73,6 +73,12 @@ ORDER_TRIGGER_KEYWORDS = [
     "dat cho minh",
     "dat cho anh",
     "dat cho chi",
+    "cho minh dat",
+    "cho anh dat",
+    "cho chi dat",
+    "cho em dat",
+    "cho co dat",
+    "cho chu dat",
     "ship cho minh",
     "giao cho minh",
     "muon dat",
@@ -88,6 +94,65 @@ GREETING_KEYWORDS = [
     "alo",
     "shop oi",
 ]
+
+AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "tre em": (
+        "tre em",
+        "cho be",
+        "em be",
+        "be nho",
+        "con nho",
+        "tre nho",
+        "be 1",
+        "be 2",
+        "be 3",
+        "be 4",
+        "be 5",
+        "be 6",
+        "con minh",
+        "tuoi uong",
+    ),
+    "nguoi lon tuoi": (
+        "nguoi lon tuoi",
+        "ong ba",
+        "bo me",
+        "cha me",
+        "nguoi gia",
+        "lon tuoi",
+        "60 tuoi",
+        "70 tuoi",
+        "80 tuoi",
+    ),
+    "qua tang": (
+        "qua tang",
+        "qua bieu",
+        "mua bieu",
+        "bieu tang",
+        "tang sep",
+        "di bieu",
+        "lam qua",
+    ),
+    "nguoi an kieng": (
+        "an kieng",
+        "tieu duong",
+        "kieng duong",
+        "khong duong",
+        "ko duong",
+        "it ngot",
+    ),
+}
+
+FEATURED_QUERY_HINTS = (
+    "noi bat",
+    "ban chay",
+    "tot nhat",
+    "vai san pham",
+    "gioi thieu san pham",
+    "co nhung san pham nao",
+    "shop ban gi",
+    "co gi ngon",
+    "san pham chinh",
+)
 
 
 def _has_any(norm: str, keywords: list[str]) -> str | None:
@@ -113,6 +178,11 @@ def match_qa_3_levels(
     # --- MỨC 1: KHỚP CHÍNH XÁC (EXACT) ---
     best_exact: tuple[dict[str, Any], float] | None = None
     for qa in qa_list:
+        q_norm = normalize_text(qa.get("question") or "")
+        if q_norm and q_norm == norm:
+            score = 120.0
+            if not best_exact or score > best_exact[1]:
+                best_exact = (qa, score)
         exact_kws = [
             normalize_text(k) for k in (qa.get("exact_keywords") or "").split("|") if k.strip()
         ]
@@ -129,18 +199,25 @@ def match_qa_3_levels(
     # --- MỨC 2: KHỚP MỞ RỘNG / SAI CHÍNH TẢ (RAPIDFUZZ) ---
     best_expanded: tuple[dict[str, Any], float] | None = None
     for qa in qa_list:
-        candidates = [normalize_text(qa.get("question", ""))]
-        candidates.extend(
+        q_norm = normalize_text(qa.get("question", ""))
+        if q_norm and len(q_norm) >= 3:
+            q_score = (
+                0.45 * fuzz.token_sort_ratio(norm, q_norm)
+                + 0.55 * fuzz.token_set_ratio(norm, q_norm)
+            )
+            if q_score >= 78.0 and (not best_expanded or q_score > best_expanded[1]):
+                best_expanded = (qa, q_score)
+
+        kw_candidates = [
             normalize_text(k)
             for k in (qa.get("expanded_keywords") or "").split("|")
             if k.strip()
-        )
-        candidates.extend(
+        ] + [
             normalize_text(k)
             for k in (qa.get("exact_keywords") or "").split("|")
             if k.strip()
-        )
-        for cand in candidates:
+        ]
+        for cand in kw_candidates:
             if not cand or len(cand) < 3:
                 continue
             s_token = fuzz.token_set_ratio(norm, cand)
@@ -168,6 +245,19 @@ def match_qa_3_levels(
     return None, "none", 0.0
 
 
+def _match_product_exact(text: str, norm: str, products: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    digits_only = re.sub(r"\D+", "", text or "")
+    hits: list[dict[str, Any]] = []
+    for p in products:
+        sku_norm = p["sku"].lower()
+        bc = re.sub(r"\s+", "", str(p.get("barcode") or "").strip()).lower()
+        sku_ok = bool(sku_norm and re.search(rf"\b{re.escape(sku_norm)}\b", norm))
+        bc_ok = bool(len(bc) >= 6 and (bc in norm or (digits_only and bc in digits_only)))
+        if sku_ok or bc_ok:
+            hits.append(p)
+    return hits
+
+
 def match_products_3_levels(
     text: str, products: list[dict[str, Any]], limit: int = 5
 ) -> tuple[list[dict[str, Any]], str]:
@@ -176,17 +266,14 @@ def match_products_3_levels(
     if not norm or not products:
         return [], "none"
 
-    # Mức 1: Khớp chính xác mã SKU
-    exact_hits = []
-    for p in products:
-        sku_norm = p["sku"].lower()
-        if re.search(rf"\b{re.escape(sku_norm)}\b", norm):
-            exact_hits.append(p)
+    # Mức 1: Khớp chính xác mã SKU hoặc barcode
+    exact_hits = _match_product_exact(text, norm, products)
     if exact_hits:
         return exact_hits[:limit], "exact"
 
     # Mức 2: RapidFuzz trên tên sản phẩm & synonyms
     scored: list[tuple[float, dict[str, Any]]] = []
+    prefer_plain_rong_nho = "rong nho" in norm and "thach" not in norm
     for p in products:
         pool = [normalize_text(p.get("name", ""))] + [
             normalize_text(s) for s in (p.get("synonyms") or [])
@@ -198,21 +285,121 @@ def match_products_3_levels(
             sc = max(fuzz.token_set_ratio(norm, cand), fuzz.partial_ratio(norm, cand) * 0.92)
             if sc > best:
                 best = sc
+        if prefer_plain_rong_nho and "thach" in normalize_text(p.get("category", "")):
+            best -= 15.0
         if best >= 72.0:
             scored.append((best, p))
     if scored:
         scored.sort(key=lambda x: (-x[0], x[1].get("stt", 0)))
         return [p for _, p in scored[:limit]], "expanded"
 
-    # Mức 3: Khớp động theo nhóm hàng, thương hiệu & target_users có trong DB
+    # Mức 3: Khớp động theo nhóm hàng, thương hiệu & target_users (gồm đồng nghĩa đối tượng, kiểm tra nguyên từ)
+    inferred_audiences = {
+        canon
+        for canon, phrases in AUDIENCE_SYNONYMS.items()
+        if any(re.search(rf"\b{re.escape(ph)}\b", norm) for ph in phrases)
+    }
     related_hits = []
+    for p in products:
+        cat_brand = [
+            normalize_text(p.get("category", "")),
+            normalize_text(p.get("brand", "")),
+        ]
+        user_tags = [
+            normalize_text(str(t).replace("_", " "))
+            for t in (p.get("target_users") or [])
+        ]
+        cat_match = any(
+            t and len(t) >= 3 and re.search(rf"\b{re.escape(t)}\b", norm)
+            for t in cat_brand
+        )
+        tag_match = any(
+            t
+            and (
+                t in inferred_audiences
+                or (len(t) >= 3 and re.search(rf"\b{re.escape(t)}\b", norm))
+            )
+            for t in user_tags
+        )
+        if cat_match or tag_match:
+            related_hits.append(p)
+    if related_hits:
+        if len(related_hits) > limit and inferred_audiences:
+            diverse: list[dict[str, Any]] = []
+            seen_buckets: set[tuple[str, str]] = set()
+            for p in related_hits:
+                key = (normalize_text(p.get("brand", "")), normalize_text(p.get("category", "")))
+                if key not in seen_buckets:
+                    seen_buckets.add(key)
+                    diverse.append(p)
+                    if len(diverse) == limit:
+                        return diverse, "related"
+            for p in related_hits:
+                if p not in diverse:
+                    diverse.append(p)
+                    if len(diverse) == limit:
+                        break
+            return diverse, "related"
+        return related_hits[:limit], "related"
+
+    # Fallback khám phá sản phẩm nổi bật -> lấy đại diện từng nhóm hàng trong DB
+    if any(re.search(rf"\b{re.escape(h)}\b", norm) for h in FEATURED_QUERY_HINTS):
+        featured: list[dict[str, Any]] = []
+        seen_cats: set[str] = set()
+        for p in products:
+            cat = normalize_text(p.get("category", "")) or p.get("sku", "")
+            if cat not in seen_cats:
+                seen_cats.add(cat)
+                featured.append(p)
+                if len(featured) >= min(limit, 5):
+                    break
+        if featured:
+            return featured, "related"
+
+    return [], "none"
+
+
+def match_products_with_scores(
+    text: str, products: list[dict[str, Any]], limit: int = 3
+) -> tuple[list[tuple[dict[str, Any], float]], str]:
+    """Khớp sản phẩm kèm điểm số (ưu tiên cho luồng OCR ảnh: Exact Barcode/SKU -> RapidFuzz -> Tags)."""
+    norm = normalize_text(text)
+    if not norm or not products:
+        return [], "none"
+
+    exact_hits = _match_product_exact(text, norm, products)
+    if exact_hits:
+        return [(p, 100.0) for p in exact_hits[:limit]], "exact"
+
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for p in products:
+        name = p.get("name", "")
+        pack = p.get("pack_spec", "")
+        pool = [
+            normalize_text(name),
+            normalize_text(f"{name} {pack}".strip()),
+        ] + [normalize_text(s) for s in (p.get("synonyms") or [])]
+        best = 0.0
+        for cand in pool:
+            if not cand or len(cand) < 3:
+                continue
+            sc = 0.55 * fuzz.token_sort_ratio(norm, cand) + 0.45 * fuzz.token_set_ratio(norm, cand)
+            if sc > best:
+                best = sc
+        if best >= 65.0:
+            scored.append((best, p))
+    if scored:
+        scored.sort(key=lambda x: (-x[0], x[1].get("stt", 0)))
+        return [(p, round(sc, 1)) for sc, p in scored[:limit]], "expanded"
+
+    related_hits: list[tuple[dict[str, Any], float]] = []
     for p in products:
         tags = [
             normalize_text(p.get("category", "")),
             normalize_text(p.get("brand", "")),
         ] + [normalize_text(t.replace("_", " ")) for t in (p.get("target_users") or [])]
         if any(t and len(t) >= 3 and t in norm for t in tags):
-            related_hits.append(p)
+            related_hits.append((p, 60.0))
     if related_hits:
         return related_hits[:limit], "related"
 
@@ -271,13 +458,13 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": [],
         }
 
-    # 4. Bẫy ngoài lề đời thường
+    # 4. Bẫy ngoài lề đời thường (quét toàn bộ qa_list để khớp cả nhóm Tán gẫu không gắn is_trap)
     if kw := _has_any(norm, OFF_TOPIC_KEYWORDS):
-        qa_match, _, _ = match_qa_3_levels(text, trap_qa)
+        qa_match, qa_level, _ = match_qa_3_levels(text, qa_list)
         return {
             "branch": "trap_off_topic",
             "sub_intent": "off_topic",
-            "matched_level": "exact",
+            "matched_level": qa_level if qa_match else "exact",
             "trigger": kw,
             "qa_match": qa_match,
             "products": [],
@@ -295,17 +482,28 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": [],
         }
 
-    # 6. Ý định đặt hàng (loại trừ câu chỉ hỏi giá)
+    # 6. Ý định đặt hàng (loại trừ câu chỉ hỏi giá / phép cộng tính giỏ)
     is_price_question = any(
         w in norm for w in ["bao nhieu", "gia sao", "gia nhiu", "bn", "tinh sao", "tinh bao nhieu", "khac gi"]
     )
-    if not is_price_question and (kw := _has_any(norm, ORDER_TRIGGER_KEYWORDS)):
+    direct_qty_order = (
+        "+" not in text
+        and "tong" not in norm
+        and bool(
+            re.search(
+                r"(?:^|\s)dat\s+\d{1,3}\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon)\b",
+                norm,
+            )
+        )
+    )
+    kw_order = _has_any(norm, ORDER_TRIGGER_KEYWORDS)
+    if not is_price_question and (kw_order or direct_qty_order):
         matched_prods, p_level = match_products_3_levels(text, products, limit=3)
         return {
             "branch": "order_flow",
             "sub_intent": "start_order",
             "matched_level": p_level if matched_prods else "exact",
-            "trigger": kw,
+            "trigger": kw_order or "direct_qty_order",
             "qa_match": None,
             "products": matched_prods,
         }

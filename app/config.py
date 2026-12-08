@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -21,9 +22,14 @@ load_dotenv(ENV_PATH)
 
 ALLOWED_ENV_KEYS = {
     "LLM_MODE",
+    "LLM_PRIMARY_PROVIDER",
+    "LLM_FALLBACK_ENABLED",
     "LLM_BASE_URL",
     "LLM_API_KEY",
     "LLM_MODEL",
+    "UPBASE_BASE_URL",
+    "UPBASE_API_KEY",
+    "VISION_MODEL",
     "LLM_TIMEOUT_SEC",
     "COMPACT_AFTER_MESSAGES",
     "COMPACT_KEEP_RECENT",
@@ -34,7 +40,7 @@ ALLOWED_ENV_KEYS = {
     "PROMPT_VERSION_FILE",
 }
 
-SECRET_ENV_KEYS = {"LLM_API_KEY", "META_PAGE_ACCESS_TOKEN"}
+SECRET_ENV_KEYS = {"LLM_API_KEY", "UPBASE_API_KEY", "META_PAGE_ACCESS_TOKEN"}
 
 
 def mask_secret(value: str) -> str:
@@ -60,9 +66,21 @@ class Settings:
     def reload(self) -> None:
         load_dotenv(ENV_PATH, override=True)
         self.llm_mode: str = os.getenv("LLM_MODE", "auto").strip().lower()
+        raw_primary = os.getenv("LLM_PRIMARY_PROVIDER", "openai").strip().lower()
+        self.llm_primary_provider: str = (
+            raw_primary if raw_primary in {"openai", "upbase"} else "openai"
+        )
+        raw_fb = os.getenv("LLM_FALLBACK_ENABLED", "true").strip().lower()
+        self.llm_fallback_enabled: bool = raw_fb not in {"0", "false", "no", "off"}
         self.llm_base_url: str = os.getenv("LLM_BASE_URL", "").strip().rstrip("/")
         self.llm_api_key: str = os.getenv("LLM_API_KEY", "").strip()
         self.llm_model: str = os.getenv("LLM_MODEL", "").strip()
+        self.upbase_base_url: str = (
+            os.getenv("UPBASE_BASE_URL", "https://ai.upbase.vn/v1").strip()
+            or "https://ai.upbase.vn/v1"
+        ).rstrip("/")
+        self.upbase_api_key: str = os.getenv("UPBASE_API_KEY", "").strip()
+        self.vision_model: str = os.getenv("VISION_MODEL", "").strip()
         self.llm_timeout_sec: float = float(os.getenv("LLM_TIMEOUT_SEC", "8"))
         self.compact_after_messages: int = max(
             0, int(os.getenv("COMPACT_AFTER_MESSAGES", "6") or "6")
@@ -75,6 +93,7 @@ class Settings:
         self.meta_page_access_token: str = os.getenv(
             "META_PAGE_ACCESS_TOKEN", ""
         ).strip()
+        self.admin_password: str = os.getenv("ADMIN_PASSWORD", "").strip()
 
         self.gsheet_id: str = os.getenv("GSHEET_ID", "").strip()
         self.gsheet_creds_path: Path = BASE_DIR / os.getenv(
@@ -91,8 +110,37 @@ class Settings:
         self.prompt_version_file: Path | None = (BASE_DIR / prompt_env) if prompt_env else None
 
     @property
-    def has_live_llm_config(self) -> bool:
+    def has_openai_config(self) -> bool:
         return bool(self.llm_base_url and self.llm_api_key)
+
+    @property
+    def has_upbase_config(self) -> bool:
+        return bool(self.upbase_base_url and self.upbase_api_key)
+
+    @property
+    def has_live_llm_config(self) -> bool:
+        return self.has_openai_config or self.has_upbase_config
+
+    def active_provider_order(self) -> list[str]:
+        """Trả thứ tự provider đủ cấu hình theo Primary và tùy chọn Dự phòng."""
+        secondary = "upbase" if self.llm_primary_provider == "openai" else "openai"
+        candidates = [self.llm_primary_provider]
+        if self.llm_fallback_enabled:
+            candidates.append(secondary)
+        return [
+            p
+            for p in candidates
+            if (p == "openai" and self.has_openai_config)
+            or (p == "upbase" and self.has_upbase_config)
+        ]
+
+    @property
+    def effective_vision_model(self) -> str:
+        if self.vision_model:
+            return self.vision_model
+        if "groq.com" in self.llm_base_url.lower():
+            return "meta-llama/llama-4-scout-17b-16e-instruct"
+        return ""
 
     @property
     def has_meta_token(self) -> bool:
@@ -106,10 +154,17 @@ class Settings:
         """Trả cấu hình an toàn cho giao diện Admin (đã che bí mật)."""
         return {
             "LLM_MODE": self.llm_mode,
+            "LLM_PRIMARY_PROVIDER": self.llm_primary_provider,
+            "LLM_FALLBACK_ENABLED": self.llm_fallback_enabled,
             "LLM_BASE_URL": self.llm_base_url,
             "LLM_API_KEY": mask_secret(self.llm_api_key),
             "LLM_API_KEY_SET": bool(self.llm_api_key),
             "LLM_MODEL": self.llm_model,
+            "UPBASE_BASE_URL": self.upbase_base_url,
+            "UPBASE_API_KEY": mask_secret(self.upbase_api_key),
+            "UPBASE_API_KEY_SET": bool(self.upbase_api_key),
+            "VISION_MODEL": self.vision_model,
+            "EFFECTIVE_VISION_MODEL": self.effective_vision_model,
             "LLM_TIMEOUT_SEC": self.llm_timeout_sec,
             "COMPACT_AFTER_MESSAGES": self.compact_after_messages,
             "COMPACT_KEEP_RECENT": self.compact_keep_recent,
@@ -146,7 +201,10 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
     for k, v in updates.items():
         if k not in ALLOWED_ENV_KEYS or v is None:
             continue
-        val_str = str(v).strip()
+        if k == "LLM_FALLBACK_ENABLED" and isinstance(v, bool):
+            val_str = "true" if v else "false"
+        else:
+            val_str = str(v).strip()
         if k in SECRET_ENV_KEYS and is_masked_value(val_str):
             continue
         # Loại bỏ ký tự xuống dòng tránh hỏng định dạng .env
@@ -295,3 +353,290 @@ def save_promotions(data: dict[str, Any]) -> dict[str, Any]:
     path = DATA_DIR / "promotions.json"
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return data
+
+
+DEFAULT_REGION_RULES: dict[str, Any] = {
+    "enabled": True,
+    "noise_phrases": [
+        "nha khoa",
+        "nha sĩ",
+        "nha công",
+        "nhà máy",
+        "nhà xưởng",
+        "nhà yến",
+        "trung tâm",
+        "trung bình",
+        "trung thực",
+        "trung thu",
+        "bắc cực",
+        "nam cực",
+        "nam nữ",
+        "nam giới",
+        "phía bắc",
+        "phía nam",
+    ],
+    "regions": {
+        "bac": {
+            "label": "Miền Bắc",
+            "keywords": [
+                "vâng",
+                "dạ vâng",
+                "thế à",
+                "thế ạ",
+                "thế nhỉ",
+                "nhỉ",
+                "nhở",
+                "nhé ạ",
+                "với ạ",
+                "đấy ạ",
+                "cơ ạ",
+                "bao giờ",
+                "sao thế",
+                "làm sao thế",
+                "tớ",
+                "cậu",
+                "cháu muốn",
+                "cháu cần",
+                "cháu hỏi",
+                "cháu đặt",
+                "cháu mua",
+                "cháu xem",
+                "cháu cảm ơn",
+                "ngoài bắc",
+                "ra ngoài này",
+                "ship ra",
+                "đắt quá",
+                "đắt thế",
+                "mấy hôm",
+                "một chút ạ",
+                "giúp em với ạ",
+            ],
+            "locations": [
+                "hà nội",
+                "hải phòng",
+                "quảng ninh",
+                "bắc ninh",
+                "bắc giang",
+                "hải dương",
+                "hưng yên",
+                "nam định",
+                "thái bình",
+                "ninh bình",
+                "vĩnh phúc",
+                "phú thọ",
+                "thái nguyên",
+                "lào cai",
+                "yên bái",
+                "tuyên quang",
+                "hà giang",
+                "cao bằng",
+                "bắc kạn",
+                "lạng sơn",
+                "hòa bình",
+                "sơn la",
+                "điện biên",
+                "lai châu",
+                "hà nam",
+                "ha noi",
+                "hai phong",
+                "quang ninh",
+                "bac ninh",
+                "thai nguyen",
+            ],
+            "style_elder": 'Sắc thái miền Bắc: xưng "cháu" gọi "{pronoun}", mở đầu "Dạ vâng / Vâng", cuối câu giữ chữ "ạ" đầy đủ, dùng "nhé ạ / với ạ / một chút", chỉn chu đúng chính tả, không kéo dài chữ.',
+            "style_peer": 'Sắc thái miền Bắc: xưng "em", mở đầu "Dạ vâng / Vâng", cuối câu giữ chữ "ạ" đầy đủ, dùng "nhé ạ / với ạ / giúp em", chỉn chu đúng chính tả, không kéo dài chữ.',
+        },
+        "trung": {
+            "label": "Miền Trung",
+            "keywords": [
+                "mô",
+                "răng",
+                "rứa",
+                "tê",
+                "ni",
+                "nớ",
+                "chừ",
+                "bữa ni",
+                "khi mô",
+                "ở mô",
+                "miền trung",
+                "ngoài trung",
+            ],
+            "locations": [
+                "đà nẵng",
+                "huế",
+                "thừa thiên huế",
+                "quảng nam",
+                "hội an",
+                "quảng ngãi",
+                "bình định",
+                "quy nhơn",
+                "phú yên",
+                "nha trang",
+                "khánh hòa",
+                "ninh thuận",
+                "bình thuận",
+                "quảng bình",
+                "quảng trị",
+                "hà tĩnh",
+                "nghệ an",
+                "thanh hóa",
+                "da nang",
+                "khanh hoa",
+                "quy nhon",
+            ],
+            "style_elder": 'Sắc thái miền Trung: xưng "con" gọi "{pronoun}", mở đầu "Dạ", giọng mộc mạc chân thành, lễ phép và rõ ràng.',
+            "style_peer": 'Sắc thái miền Trung: xưng "em", mở đầu "Dạ", giọng chân thành mộc mạc, gần gũi và rõ ràng.',
+        },
+        "nam": {
+            "label": "Miền Nam",
+            "keywords": [
+                "nha",
+                "nghen",
+                "hen",
+                "nè",
+                "há",
+                "hé",
+                "giùm",
+                "dùm",
+                "xíu",
+                "chút xíu",
+                "hông",
+                "hơm",
+                "dzậy",
+                "vậy á",
+                "vậy nè",
+                "quá trời",
+                "luôn á",
+                "ghê á",
+                "coi giùm",
+                "coi dùm",
+                "coi thử",
+                "xem giùm",
+                "lấy giùm",
+                "gửi giùm",
+                "kiếm giùm",
+                "mắc quá",
+                "mắc vậy",
+                "bữa nào",
+                "bữa nay",
+                "hồi nãy",
+                "hổm rày",
+                "trong nam",
+                "trong này",
+                "ship vô",
+                "gửi vô",
+                "kêu nhân viên",
+                "con muốn",
+                "con cần",
+                "con hỏi",
+                "con đặt",
+                "con mua",
+                "con xem",
+                "con cảm ơn",
+            ],
+            "locations": [
+                "sài gòn",
+                "tp.hcm",
+                "tphcm",
+                "hồ chí minh",
+                "bình dương",
+                "đồng nai",
+                "bà rịa",
+                "vũng tàu",
+                "bình phước",
+                "tây ninh",
+                "long an",
+                "tiền giang",
+                "bến tre",
+                "trà vinh",
+                "vĩnh long",
+                "đồng tháp",
+                "an giang",
+                "kiên giang",
+                "cần thơ",
+                "hậu giang",
+                "sóc trăng",
+                "bạc liêu",
+                "cà mau",
+                "sai gon",
+                "ho chi minh",
+                "can tho",
+                "binh duong",
+                "dong nai",
+                "vung tau",
+            ],
+            "style_elder": 'Sắc thái miền Nam: xưng "con" gọi "{pronoun}", mở đầu bằng "Dạ" (tránh "Vâng"), thêm tiểu từ nhẹ vừa đủ "nha / xíu / giùm con", ấm áp chân thành, không viết tắt và không kéo dài chữ quá đà.',
+            "style_peer": 'Sắc thái miền Nam: xưng "em", mở đầu bằng "Dạ" (tránh "Vâng"), thêm tiểu từ nhẹ vừa đủ "nha / xíu / giùm em", ấm áp chân thành, không viết tắt và không kéo dài chữ quá đà.',
+        },
+    },
+}
+
+
+def _clean_term_list(items: Any, fallback: list[str]) -> list[str]:
+    if not isinstance(items, list):
+        items = fallback
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in items:
+        val = str(raw or "").strip()
+        low = val.lower()
+        if val and low not in seen:
+            seen.add(low)
+            out.append(low)
+    return out
+
+
+def _normalize_region_rules(raw: dict[str, Any] | None) -> dict[str, Any]:
+    rules = copy.deepcopy(DEFAULT_REGION_RULES)
+    if not isinstance(raw, dict):
+        return rules
+    if "enabled" in raw:
+        rules["enabled"] = bool(raw["enabled"])
+    if "noise_phrases" in raw:
+        rules["noise_phrases"] = _clean_term_list(raw["noise_phrases"], rules["noise_phrases"])
+    raw_regions = raw.get("regions") if isinstance(raw.get("regions"), dict) else {}
+    for code, default_cfg in rules["regions"].items():
+        override = raw_regions.get(code)
+        if not isinstance(override, dict):
+            continue
+        if isinstance(override.get("label"), str) and override["label"].strip():
+            default_cfg["label"] = override["label"].strip()
+        if "keywords" in override:
+            default_cfg["keywords"] = _clean_term_list(override["keywords"], default_cfg["keywords"])
+        if "locations" in override:
+            default_cfg["locations"] = _clean_term_list(override["locations"], default_cfg["locations"])
+        if isinstance(override.get("style_elder"), str):
+            default_cfg["style_elder"] = override["style_elder"].strip()
+        if isinstance(override.get("style_peer"), str):
+            default_cfg["style_peer"] = override["style_peer"].strip()
+    return rules
+
+
+def load_region_rules() -> dict[str, Any]:
+    """Đọc cấu hình bộ nhận diện 3 vùng miền (nếu chưa có file riêng thì dùng mặc định sạch)."""
+    path = DATA_DIR / "region_rules.json"
+    if not path.exists():
+        return copy.deepcopy(DEFAULT_REGION_RULES)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        raw = None
+    return _normalize_region_rules(raw)
+
+
+def save_region_rules(payload: dict[str, Any]) -> dict[str, Any]:
+    """Lưu cấu hình bộ nhận diện 3 vùng miền xuống DATA_DIR/region_rules.json."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    normalized = _normalize_region_rules(payload)
+    path = DATA_DIR / "region_rules.json"
+    path.write_text(json.dumps(normalized, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return normalized
+
+
+def reset_region_rules() -> dict[str, Any]:
+    """Khôi phục bộ nhận diện 3 vùng miền về mặc định chuẩn."""
+    path = DATA_DIR / "region_rules.json"
+    if path.exists():
+        path.unlink()
+    return copy.deepcopy(DEFAULT_REGION_RULES)

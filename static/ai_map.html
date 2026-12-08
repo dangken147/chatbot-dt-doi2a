@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sơ đồ AI &amp; Cấu hình Live — Đội 2A</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e2e6ec;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #0f766e;
+      --accent-soft: #ecfdf5;
+      --warn: #b45309;
+      --warn-soft: #fffbeb;
+      --danger: #b91c1c;
+      --danger-soft: #fef2f2;
+      --radius: 10px;
+      --font: "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    body.is-embed { background: var(--surface); }
+
+    .scroller {
+      scrollbar-width: thin;
+      scrollbar-color: #cbd5e1 transparent;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    body.is-embed .topbar { padding: 8px 14px; }
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0;
+      font-size: 16.5px;
+      font-weight: 700;
+    }
+    body.is-embed .standalone-only { display: none !important; }
+
+    .mode-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .mode-pill.is-active { background: var(--accent-soft); border-color: #99f6e4; color: var(--accent); }
+    .mode-pill.is-warn { background: var(--warn-soft); border-color: #fde68a; color: var(--warn); }
+    .mode-pill.is-off { background: var(--surface-2); border-color: var(--border); color: var(--muted); }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover { background: var(--surface-2); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn:focus-visible, .warn-chip:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .btn-primary:hover { background: #115e59; }
+    .btn-icon { width: 32px; height: 32px; padding: 0; }
+    .ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+    .warn-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 8px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .warn-strip:empty { display: none; }
+    .warn-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .warn-chip.is-warn {
+      background: var(--warn-soft);
+      border-color: #fde68a;
+      color: var(--warn);
+    }
+    .warn-chip.is-info {
+      background: #f8fafc;
+      border-color: var(--border-strong);
+      color: #334155;
+    }
+
+    .workspace-shell { container-type: inline-size; }
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+      padding: 12px 16px 18px;
+    }
+    body.is-embed .workspace { padding: 12px 14px 14px; }
+
+    @container (min-width: 1080px) {
+      .workspace {
+        grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.85fr);
+        align-items: start;
+      }
+    }
+    @media (min-width: 1140px) {
+      .workspace {
+        grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.85fr);
+        align-items: start;
+      }
+    }
+
+    .stage-card, .inspector-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .stage-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: #fafbfc;
+    }
+    .legend {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .dot-active { background: var(--accent); }
+    .dot-warn { background: #d97706; }
+    .dot-off { background: #94a3b8; }
+
+    .svg-host {
+      overflow-x: auto;
+      padding: 10px;
+      background: #ffffff;
+    }
+    #topoSvg {
+      display: block;
+      width: 100%;
+      min-width: 680px;
+      height: auto;
+      user-select: none;
+    }
+
+    .col-hdr {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      fill: var(--muted);
+    }
+
+    .edge-path {
+      fill: none;
+      stroke-width: 1.7;
+      transition: stroke 0.15s ease, opacity 0.15s ease;
+    }
+    .edge-active { stroke: #0f766e; opacity: 0.72; }
+    .edge-warn { stroke: #d97706; opacity: 0.78; stroke-dasharray: 5 3; }
+    .edge-off { stroke: #94a3b8; opacity: 0.55; stroke-dasharray: 5 4; }
+
+    .node-group { cursor: pointer; outline: none; }
+    .node-box {
+      fill: #ffffff;
+      stroke: #cbd5e1;
+      stroke-width: 1.3;
+      rx: 8;
+      ry: 8;
+      transition: stroke 0.15s ease, fill 0.15s ease;
+    }
+    .node-group[data-status="active"] .node-box { stroke: #0f766e; fill: #f0fdfa; }
+    .node-group[data-status="warn"] .node-box { stroke: #d97706; fill: #fffbeb; }
+    .node-group[data-status="off"] .node-box { stroke: #cbd5e1; fill: #f8fafc; stroke-dasharray: 4 3; }
+    .node-group:hover .node-box { stroke-width: 2; }
+    .node-group.is-selected .node-box { stroke-width: 2.4; stroke: #0f172a; }
+    .node-group:focus-visible .node-box { stroke-width: 2.5; stroke: #0f766e; }
+
+    .node-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      fill: #0f172a;
+    }
+    .node-sub {
+      font-size: 11px;
+      fill: #475569;
+    }
+    .node-meta {
+      font-size: 10.5px;
+      fill: #64748b;
+    }
+
+    .inspector-card { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .insp-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .insp-title { margin: 0; font-size: 15.5px; font-weight: 700; }
+    .insp-col { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .insp-desc {
+      margin: 0;
+      font-size: 13.5px;
+      color: #334155;
+      background: var(--surface-2);
+      border-radius: 8px;
+      padding: 9px 11px;
+    }
+    .kv-list {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 7px 12px;
+      font-size: 13px;
+      align-items: baseline;
+    }
+    .kv-k { color: var(--muted); white-space: nowrap; }
+    .kv-v { font-weight: 600; color: var(--text); word-break: break-word; }
+
+    .action-box {
+      padding: 9px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      display: none;
+    }
+    .action-box.show { display: block; }
+    .action-box.ok { background: var(--accent-soft); border-color: #99f6e4; color: var(--accent); }
+    .action-box.err { background: var(--danger-soft); border-color: #fecaca; color: var(--danger); }
+
+    .insp-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <svg style="display:none;" aria-hidden="true">
+    <symbol id="i-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="title-wrap">
+      <a class="btn btn-icon standalone-only" href="/" title="Quay lại Quản trị" aria-label="Quay lại Quản trị">
+        <svg class="ic"><use href="#i-back"/></svg>
+      </a>
+      <h1 class="standalone-only">Sơ đồ AI &amp; Cấu hình Live</h1>
+      <span class="mode-pill" id="globalModePill">Đang tải cấu hình...</span>
+      <span class="mode-pill" id="modelSummaryPill">Model: —</span>
+    </div>
+
+    <div class="controls">
+      <button type="button" class="btn" id="btnTestAi" onclick="runLiveTest('/api/settings/test-llm', this)">Test AI</button>
+      <button type="button" class="btn" id="btnTestMeta" onclick="runLiveTest('/api/settings/test-meta', this)">Test Meta</button>
+      <button type="button" class="btn btn-icon" onclick="loadTopology()" title="Làm mới sơ đồ" aria-label="Làm mới sơ đồ">
+        <svg class="ic"><use href="#i-refresh"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="warn-strip" id="warnStrip" aria-label="Cảnh báo cấu hình"></div>
+
+  <div class="workspace-shell">
+    <div class="workspace">
+      <section class="stage-card">
+        <div class="stage-head">
+          <strong style="font-size:13.5px;">Luồng cấu hình thực tế (.env · data/*.json · SQLite)</strong>
+          <div class="legend">
+            <span class="legend-item"><span class="dot dot-active"></span>Đang bật / Đủ</span>
+            <span class="legend-item"><span class="dot dot-warn"></span>Thiếu / Chờ gắn</span>
+            <span class="legend-item"><span class="dot dot-off"></span>Tắt / Offline</span>
+          </div>
+        </div>
+        <div class="svg-host scroller">
+          <svg id="topoSvg" viewBox="0 0 1040 540" aria-label="Sơ đồ trực quan hóa AI và cấu hình hiện hành"></svg>
+        </div>
+      </section>
+
+      <aside class="inspector-card" id="nodeInspector">
+        <div class="insp-head">
+          <div>
+            <h2 class="insp-title" id="inspTitle">Chat LLM Runtime</h2>
+            <div class="insp-col" id="inspCol">3. Lõi xử lý AI</div>
+          </div>
+          <span class="mode-pill" id="inspStatus">—</span>
+        </div>
+        <p class="insp-desc" id="inspDesc">Chọn bất kỳ khối nào bên trái để xem thông số thật đang chạy.</p>
+        <div class="kv-list" id="inspKv"></div>
+        <div class="action-box" id="actionBox" role="status" aria-live="polite"></div>
+        <div class="insp-foot">
+          <button type="button" class="btn btn-primary" id="btnOpenTab" onclick="openSelectedTab()">Mở tab cài đặt →</button>
+          <span style="font-size:12px; color:var(--muted);">Khóa bí mật luôn được che</span>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const IS_EMBED = new URLSearchParams(location.search).get("embed") === "1";
+    if (IS_EMBED) document.body.classList.add("is-embed");
+
+    let topoData = null;
+    let selectedNodeId = "chat_llm";
+
+    function esc(str) {
+      return String(str ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    function cut(str, maxLen = 28) {
+      const s = String(str ?? "").trim();
+      if (!s) return "—";
+      return s.length > maxLen ? s.slice(0, maxLen - 1) + "…" : s;
+    }
+
+    function statusText(st) {
+      if (st === "active") return "Đang bật";
+      if (st === "warn") return "Cần lưu ý";
+      return "Đang tắt";
+    }
+
+    function pillClass(st) {
+      if (st === "active") return "mode-pill is-active";
+      if (st === "warn") return "mode-pill is-warn";
+      return "mode-pill is-off";
+    }
+
+    function jumpToTab(tab, subtab = "") {
+      if (!tab) return;
+      if (IS_EMBED && window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: "nav_tab", tab, subtab }, location.origin);
+        return;
+      }
+      location.href = `/#tab=${encodeURIComponent(tab)}${subtab ? ":" + encodeURIComponent(subtab) : ""}`;
+    }
+
+    function buildNodes(d) {
+      const ing = d.ingress || {};
+      const kn = d.knowledge || {};
+      const ai = d.ai_core || {};
+      const out = d.guardrails_and_outputs || {};
+
+      const meta = ing.meta_webhook || {};
+      const web = ing.web_api || {};
+      const ident = kn.identity || {};
+      const comp = kn.company_profile || {};
+      const pr = kn.system_prompt || {};
+      const qa = kn.qa || {};
+      const prod = kn.products || {};
+      const promo = kn.promotions || {};
+      const reg = kn.regions || {};
+      const chat = ai.chat_llm || {};
+      const up = ai.upbase_llm || {};
+      const pri = ai.primary_provider || chat.primary_provider || "openai";
+      const fb = (ai.fallback_enabled ?? chat.fallback_enabled) !== false;
+      const vis = ai.vision_llm || {};
+      const mem = ai.memory_compact || {};
+      const ver = out.output_verifier || {};
+      const pro = out.pronoun_engine || {};
+      const store = out.sqlite_store || {};
+      const sheet = out.gsheet_sync || {};
+
+      const activePromoLabel = promo.status === "active" ? `${promo.active_rules} ưu đãi bật` : "Khuyến mãi: TẮT";
+      const regTotal = reg.counts ? (reg.counts.bac.keywords + reg.counts.trung.keywords + reg.counts.nam.keywords) : 0;
+      const identCompanyStatus = (ident.status === "active" && comp.status === "active") ? "active" : "warn";
+      const promoRegStatus = (reg.enabled || promo.status === "active") ? "active" : "off";
+      const outStatus = sheet.status === "active" ? "active" : "active";
+
+      return [
+        // Col 1: Đầu vào (x=16, w=206)
+        {
+          id: "meta", col: 0, x: 16, y: 64, w: 206, h: 92,
+          section: "1. Đầu vào",
+          title: "Meta Messenger",
+          sub1: meta.status === "active" ? "Page Token: Đã gắn" : "Chưa gắn Page Token",
+          sub2: meta.verify_token_set ? "Verify Token: Đã đặt" : "Verify Token: Trống",
+          status: meta.status || "warn",
+          tab: "api", subtab: "",
+          desc: "Nhận tin nhắn thật từ Fanpage qua /webhook (luôn mở cho Meta, kiểm tra chữ ký & Verify Token).",
+          kv: [
+            ["Trạng thái", meta.status === "active" ? "Đã kết nối Fanpage" : "Chạy giả lập Webhook"],
+            ["Page Access Token", meta.token_masked || "Chưa gắn"],
+            ["Verify Token", meta.verify_token_set ? "Đã thiết lập" : "Chưa thiết lập"],
+          ],
+        },
+        {
+          id: "web", col: 0, x: 16, y: 196, w: 206, h: 92,
+          section: "1. Đầu vào",
+          title: "Web / Admin Chat",
+          sub1: "POST /api/chat",
+          sub2: web.admin_auth ? "Admin Auth: Bật" : "Admin Auth: Tắt",
+          status: web.status || "active",
+          tab: "history", subtab: "chats",
+          desc: "Cổng chat thử trong Tab 5 và API headless cho Website bán hàng Nhóm 1.",
+          kv: [
+            ["Endpoint", "/api/chat (dry_run hỗ trợ)"],
+            ["Khóa trang quản trị", web.admin_auth ? "Đang bật Basic Auth" : "Chưa đặt ADMIN_PASSWORD"],
+          ],
+        },
+        {
+          id: "media", col: 0, x: 16, y: 328, w: 206, h: 92,
+          section: "1. Đầu vào",
+          title: "Ảnh & Sticker",
+          sub1: "Sticker: 0ms không gọi AI",
+          sub2: "Ảnh: Giới hạn 4 MB (SSRF)",
+          status: "active",
+          tab: "history", subtab: "chats",
+          desc: "Tin chỉ có Sticker trả lời chào ngay trong 0ms; tin có ảnh HTTPS/base64 chuyển sang Vision OCR.",
+          kv: [
+            ["Chặn Sticker", "0ms (deterministic_guardrail)"],
+            ["Định dạng ảnh", "JPEG, PNG, WebP (<= 4 MB)"],
+            ["Chống SSRF", "Chặn non-HTTPS & IP nội bộ"],
+          ],
+        },
+
+        // Col 2: Tri thức & Quy tắc (x=264, w=224)
+        {
+          id: "identity", col: 1, x: 264, y: 44, w: 224, h: 80,
+          section: "2. Tri thức & Quy tắc",
+          title: "Danh xưng & Hồ sơ",
+          sub1: cut(ident.brand_name || "Chưa đặt tên shop", 27),
+          sub2: `Hồ sơ: ${comp.fields_count || 0} mục · Hotline ${cut(ident.hotline || "trống", 12)}`,
+          status: identCompanyStatus,
+          tab: "context", subtab: "identity",
+          desc: "Nguồn sự thật thương hiệu (bot_identity.json) và thông tin pháp nhân, chứng nhận (company_profile.json).",
+          kv: [
+            ["Tên thương hiệu", ident.brand_name || "Chưa điền"],
+            ["Tên ngắn Sidebar", ident.short_name || "—"],
+            ["Hotline", ident.hotline || "Chưa điền"],
+            ["Câu chào mẫu", ident.greeting_set ? "Đã cấu hình" : "Dùng câu mặc định"],
+            ["Số trường Hồ sơ", `${comp.fields_count || 0} nhóm dữ liệu`],
+          ],
+        },
+        {
+          id: "prompt", col: 1, x: 264, y: 140, w: 224, h: 80,
+          section: "2. Tri thức & Quy tắc",
+          title: "System Prompt",
+          sub1: pr.active_file ? cut(pr.active_file.split("/").pop(), 27) : "Chưa kích hoạt file prompt",
+          sub2: `${pr.chars || 0} ký tự · ${pr.versions_count || 0} bản lưu`,
+          status: pr.status || "warn",
+          tab: "context", subtab: "prompt",
+          desc: "Tệp chỉ dẫn vai trò & giọng điệu đang nạp vào đầu mỗi lần gọi Chat LLM.",
+          kv: [
+            ["File đang chạy", pr.active_file || "Chưa chọn (dùng fallback tối thiểu)"],
+            ["Độ dài", `${pr.chars || 0} ký tự`],
+            ["Số phiên bản lưu", `${pr.versions_count || 0} bản`],
+          ],
+        },
+        {
+          id: "qa", col: 1, x: 264, y: 236, w: 224, h: 80,
+          section: "2. Tri thức & Quy tắc",
+          title: "Kho Q&A",
+          sub1: `${qa.total || 0} câu hỏi chuẩn`,
+          sub2: `${qa.traps || 0} câu bẫy kiểm soát`,
+          status: qa.status || "warn",
+          tab: "context", subtab: "qa",
+          desc: "Kho hỏi đáp 3 cấp từ khóa (Exact → RapidFuzz → Related Tags) trong SQLite.",
+          kv: [
+            ["Tổng số Q&A", `${qa.total || 0} dòng`],
+            ["Số câu bẫy", `${qa.traps || 0} câu (tự khóa cứng câu đáp)`],
+          ],
+        },
+        {
+          id: "sku", col: 1, x: 264, y: 332, w: 224, h: 80,
+          section: "2. Tri thức & Quy tắc",
+          title: "Kho SKU & Barcode",
+          sub1: `${prod.total || 0} sản phẩm trong SQLite`,
+          sub2: `${prod.with_barcode || 0}/${prod.total || 0} mã có Barcode`,
+          status: prod.status || "warn",
+          tab: "sku", subtab: "",
+          desc: "Bảng giá bán lẻ & mã vạch duy nhất để tính giỏ hàng 0% sai số và đối chiếu ảnh Vision OCR.",
+          kv: [
+            ["Tổng SKU", `${prod.total || 0} sản phẩm`],
+            ["Có mã Barcode", `${prod.with_barcode || 0} / ${prod.total || 0} SKU`],
+          ],
+        },
+        {
+          id: "promo_region", col: 1, x: 264, y: 428, w: 224, h: 80,
+          section: "2. Tri thức & Quy tắc",
+          title: "Khuyến mãi & 3 Miền",
+          sub1: activePromoLabel,
+          sub2: reg.enabled ? `Vùng miền: Bật (${regTotal} từ khóa)` : "Vùng miền: Tắt",
+          status: promoRegStatus,
+          tab: promo.status === "active" ? "promo" : "region", subtab: "",
+          desc: "Bộ quy tắc tính khuyến mãi động (cộng dồn hay chọn lợi nhất) và bộ nhận diện sắc thái Bắc/Trung/Nam.",
+          kv: [
+            ["Mua X tặng Y", promo.bxy_enabled ? "Đang bật" : "Đang tắt"],
+            ["Giảm ngưỡng đơn", promo.otd_enabled ? "Đang bật" : "Đang tắt"],
+            ["Cho phép cộng dồn", promo.allow_stacking ? "Có" : "Không"],
+            ["Chuyển vùng 3 miền", reg.enabled ? `Đang bật (${regTotal} từ khóa)` : "Đang tắt"],
+          ],
+        },
+
+        // Col 3: Lõi xử lý AI (x=530, w=236)
+        {
+          id: "router", col: 2, x: 530, y: 48, w: 236, h: 92,
+          section: "3. Lõi xử lý AI",
+          title: "Bộ định tuyến (0ms)",
+          sub1: "Chặn bẫy · Đặt đơn 6 bước",
+          sub2: "Exact Q&A / Tính giá bỏ qua LLM",
+          status: "active",
+          tab: "graph", subtab: "flow",
+          desc: "Lớp lọc xác định chạy trước LLM: khóa cứng câu bẫy, máy trạng thái đơn 6 bước, tính giỏ hàng và khớp Exact.",
+          kv: [
+            ["Chặn trước LLM", "Injection, Y tế, Đối thủ, Sticker"],
+            ["Xác định 100%", "Đặt đơn 6 bước, Tính giỏ, Exact Q&A"],
+            ["Context Scope", "Chỉ nạp ngữ cảnh đúng nhánh (tiết kiệm token)"],
+          ],
+        },
+        {
+          id: "chat_llm", col: 2, x: 530, y: 164, w: 236, h: 102,
+          section: "3. Lõi xử lý AI",
+          title: "Chat LLM Runtime",
+          sub1: chat.status === "off"
+            ? "OFFLINE HYBRID (không gọi AI)"
+            : (pri === "upbase"
+                ? `Primary: Upbase (${cut(up.provider_host || "ai.upbase.vn", 15)})`
+                : cut(chat.model || "Chưa đặt LLM_MODEL", 29)),
+          sub2: pri === "upbase"
+            ? `Dự phòng: ${fb ? cut(chat.provider_host || "OpenAI", 14) : "Tắt"} · timeout ${chat.timeout_sec}s`
+            : `${cut(chat.provider_host || "Chưa đặt URL", 15)} · FB: ${fb ? (up.api_key_set ? "Upbase" : "Chưa key") : "Tắt"}`,
+          status: chat.status || "warn",
+          tab: "api", subtab: "",
+          desc: "Chạy song song OpenAI/Groq và Upbase AI (ai.upbase.vn) kèm tự động dự phòng 2 chiều khi lỗi hoặc bị Verifier chặn.",
+          kv: [
+            ["LLM_MODE", String(ai.llm_mode || "auto").toUpperCase()],
+            ["AI chính (Primary)", pri === "upbase" ? `Upbase AI (${up.provider_host || "ai.upbase.vn"})` : `OpenAI / Groq (${chat.model || "Chưa đặt"})`],
+            ["Dự phòng (Fallback)", fb ? (pri === "upbase" ? `Bật -> OpenAI/Groq (${chat.api_key_set ? "Sẵn sàng" : "Chưa đủ cấu hình"})` : `Bật -> Upbase AI (${up.api_key_set ? "Sẵn sàng" : "Chưa gắn Key"})`) : "Đã tắt"],
+            ["Model OpenAI/Groq", chat.model || "Chưa cấu hình"],
+            ["Key OpenAI/Groq", chat.api_key_set ? `${chat.api_key_masked} (Đã đặt)` : "Chưa đặt"],
+            ["Upbase AI", up.api_key_set ? `${up.provider_host || "ai.upbase.vn"} (${up.api_key_masked})` : `${up.provider_host || "ai.upbase.vn"} (Chưa gắn Key AI)`],
+            ["Reasoning model", chat.is_reasoning ? "Có (tự set reasoning_effort=low, min 512 tokens)" : "Không (standard chat)"],
+            ["Temperature / Timeout", `${chat.temperature} · ${chat.timeout_sec}s`],
+          ],
+        },
+        {
+          id: "vision_llm", col: 2, x: 530, y: 290, w: 236, h: 98,
+          section: "3. Lõi xử lý AI",
+          title: "Vision OCR Runtime",
+          sub1: vis.status === "off" ? "Tắt -> Chuyển nhân viên" : cut(vis.effective_model || "Chưa có Vision Model", 29),
+          sub2: vis.is_auto_default ? "Tự chọn Groq Llama 4 Scout" : (vis.configured_model ? "Cấu hình thủ công" : "Fallback Hướng 1"),
+          status: vis.status || "warn",
+          tab: "api", subtab: "",
+          desc: "Đọc ảnh sản phẩm thành JSON (tên, dung tích, mã vạch) rồi đối chiếu SQLite — 0% tự bịa giá.",
+          kv: [
+            ["Model thực chạy", vis.effective_model || "Không có (tự chuyển Hướng 1)"],
+            ["VISION_MODEL (.env)", vis.configured_model || "(Để trống — tự mặc định nếu dùng Groq)"],
+            ["Bảo vệ ảnh", `HTTPS/base64, <= ${vis.max_mb} MB, chống SSRF`],
+          ],
+        },
+        {
+          id: "compact", col: 2, x: 530, y: 412, w: 236, h: 92,
+          section: "3. Lõi xử lý AI",
+          title: "Auto-Compact Bộ nhớ",
+          sub1: mem.enabled ? `Ngưỡng ${mem.threshold_messages} tin → giữ ${mem.keep_recent}` : "Đang TẮT (ngưỡng = 0)",
+          sub2: `${mem.sessions_count || 0} phiên hội thoại đang lưu`,
+          status: mem.status || "off",
+          tab: "api", subtab: "",
+          desc: "Nén lịch sử chat cũ thành Tóm tắt ngắn (giữ slot tên/SĐT/SKU) để Model nhỏ không tràn context.",
+          kv: [
+            ["Trạng thái", mem.enabled ? "Đang bật" : "Đã tắt (COMPACT_AFTER_MESSAGES=0)"],
+            ["Ngưỡng nén", `${mem.threshold_messages} tin thô`],
+            ["Giữ nguyên gần nhất", `${mem.keep_recent} tin cuối`],
+            ["Số phiên hiện có", `${mem.sessions_count || 0} khách`],
+          ],
+        },
+
+        // Col 4: Hậu kiểm & Đầu ra (x=808, w=216)
+        {
+          id: "verifier", col: 3, x: 808, y: 120, w: 216, h: 112,
+          section: "4. Hậu kiểm & Đầu ra",
+          title: "Output Verifier & Xưng hô",
+          sub1: `Giới hạn <= ${ver.max_chars || 450} ký tự`,
+          sub2: `Chặn bịa số/y tế · Xưng hô ${pro.tiers || 3} tầng`,
+          status: ver.status || "active",
+          tab: "region", subtab: "",
+          desc: "Hậu kiểm câu LLM trước khi gửi khách: phát hiện số lạ/chữa bệnh/freeship giả là quay về bản nháp an toàn, rồi áp xưng hô 2 chiều.",
+          kv: [
+            ["Độ dài tối đa", `${ver.max_chars || 450} ký tự`],
+            ["Chặn bắt buộc", (ver.blocks || []).join(" · ")],
+            ["<reminder> cuối prompt", ver.reminder_injection ? "Bật (giữ giọng & vùng miền)" : "Tắt"],
+            ["Xưng hô 2 chiều", pro.two_way_elder ? "Bật (cô/chú/bác ↔ con/cháu)" : "Tắt"],
+          ],
+        },
+        {
+          id: "outputs", col: 3, x: 808, y: 284, w: 216, h: 112,
+          section: "4. Hậu kiểm & Đầu ra",
+          title: "SQLite & Google Sheets",
+          sub1: `Đơn: ${store.orders || 0} · Cần hỗ trợ: ${store.tickets || 0}`,
+          sub2: sheet.configured ? "Google Sheet: Đang đồng bộ" : "Google Sheet: Chưa gắn",
+          status: sheet.configured ? "active" : "warn",
+          tab: "history", subtab: "orders",
+          desc: "Lưu đơn đặt hàng và ticket chuyển nhân viên xuống SQLite, đồng bộ tự động ra Google Sheet nếu đã cấu hình.",
+          kv: [
+            ["Đơn hàng SQLite", `${store.orders || 0} đơn`],
+            ["Yêu cầu hỗ trợ", `${store.tickets || 0} ticket`],
+            ["Google Sheets", sheet.configured ? "Đã gắn credentials.json + Sheet ID" : "Chưa đủ Sheet ID / credentials.json"],
+          ],
+        },
+      ];
+    }
+
+    function buildEdges(nodeMap) {
+      const link = (from, to, forceStatus = "") => {
+        const a = nodeMap[from];
+        const b = nodeMap[to];
+        const st = forceStatus || (a.status === "off" || b.status === "off" ? "off" : (a.status === "warn" || b.status === "warn" ? "warn" : "active"));
+        return { from, to, st };
+      };
+      return [
+        link("meta", "router"),
+        link("web", "router"),
+        link("media", "vision_llm"),
+        link("media", "router"),
+        link("identity", "chat_llm"),
+        link("prompt", "chat_llm"),
+        link("qa", "router"),
+        link("sku", "router"),
+        link("sku", "vision_llm"),
+        link("promo_region", "router"),
+        link("promo_region", "verifier"),
+        link("router", "chat_llm"),
+        link("compact", "chat_llm"),
+        link("router", "verifier"),
+        link("chat_llm", "verifier"),
+        link("vision_llm", "verifier"),
+        link("verifier", "outputs"),
+      ];
+    }
+
+    function renderDiagram(d) {
+      const nodes = buildNodes(d);
+      const nodeMap = Object.fromEntries(nodes.map(n => [n.id, n]));
+      const edges = buildEdges(nodeMap);
+
+      const svg = document.getElementById("topoSvg");
+      const headers = [
+        { x: 16, text: "1. ĐẦU VÀO" },
+        { x: 264, text: "2. TRI THỨC & QUY TẮC" },
+        { x: 530, text: "3. LÕI XỬ LÝ AI" },
+        { x: 808, text: "4. HẬU KIỂM & ĐẦU RA" },
+      ];
+
+      const hdrSvg = headers.map(h => `<text class="col-hdr" x="${h.x}" y="22">${esc(h.text)}</text>`).join("");
+
+      const edgeSvg = edges.map(e => {
+        const a = nodeMap[e.from];
+        const b = nodeMap[e.to];
+        const x1 = a.x + a.w;
+        const y1 = a.y + a.h / 2;
+        const x2 = b.x;
+        const y2 = b.y + b.h / 2;
+        const cx = (x1 + x2) / 2;
+        return `<path class="edge-path edge-${e.st}" d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" />`;
+      }).join("");
+
+      const nodeSvg = nodes.map(n => {
+        const dotColor = n.status === "active" ? "#0f766e" : (n.status === "warn" ? "#d97706" : "#94a3b8");
+        const selCls = n.id === selectedNodeId ? " is-selected" : "";
+        return `
+          <g class="node-group${selCls}" data-id="${esc(n.id)}" data-status="${esc(n.status)}" tabindex="0" role="button" aria-label="${esc(n.title)} — ${esc(statusText(n.status))}">
+            <rect class="node-box" x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" />
+            <circle cx="${n.x + 14}" cy="${n.y + 22}" r="4.5" fill="${dotColor}" />
+            <text class="node-title" x="${n.x + 25}" y="${n.y + 26}">${esc(n.title)}</text>
+            <text class="node-sub" x="${n.x + 12}" y="${n.y + 48}">${esc(n.sub1)}</text>
+            <text class="node-meta" x="${n.x + 12}" y="${n.y + 67}">${esc(n.sub2)}</text>
+          </g>
+        `;
+      }).join("");
+
+      svg.innerHTML = hdrSvg + edgeSvg + nodeSvg;
+      svg.querySelectorAll(".node-group").forEach(el => {
+        el.addEventListener("click", () => selectNode(el.dataset.id));
+        el.addEventListener("keydown", ev => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            selectNode(el.dataset.id);
+          }
+        });
+      });
+
+      renderInspector(nodeMap[selectedNodeId] || nodes[0]);
+    }
+
+    function renderInspector(node) {
+      if (!node) return;
+      selectedNodeId = node.id;
+      document.getElementById("inspTitle").textContent = node.title;
+      document.getElementById("inspCol").textContent = node.section;
+      const stEl = document.getElementById("inspStatus");
+      stEl.textContent = statusText(node.status);
+      stEl.className = pillClass(node.status);
+      document.getElementById("inspDesc").textContent = node.desc;
+      document.getElementById("inspKv").innerHTML = (node.kv || [])
+        .map(([k, v]) => `<div class="kv-k">${esc(k)}</div><div class="kv-v">${esc(v)}</div>`)
+        .join("");
+      const btn = document.getElementById("btnOpenTab");
+      btn.dataset.tab = node.tab || "api";
+      btn.dataset.subtab = node.subtab || "";
+    }
+
+    function selectNode(id) {
+      if (!topoData) return;
+      selectedNodeId = id;
+      renderDiagram(topoData);
+    }
+
+    function openSelectedTab() {
+      const btn = document.getElementById("btnOpenTab");
+      jumpToTab(btn.dataset.tab || "api", btn.dataset.subtab || "");
+    }
+
+    function renderTopAndWarnings(d) {
+      const ai = d.ai_core || {};
+      const chat = ai.chat_llm || {};
+      const globalPill = document.getElementById("globalModePill");
+      if (ai.llm_mode === "offline") {
+        globalPill.textContent = "OFFLINE HYBRID · Tắt gọi API";
+        globalPill.className = "mode-pill is-off";
+      } else if (chat.status === "active") {
+        globalPill.textContent = `LIVE AI · ${String(ai.llm_mode || "auto").toUpperCase()}`;
+        globalPill.className = "mode-pill is-active";
+      } else {
+        globalPill.textContent = "CHƯA ĐỦ CẤU HÌNH → Fallback Offline";
+        globalPill.className = "mode-pill is-warn";
+      }
+
+      const modelPill = document.getElementById("modelSummaryPill");
+      const pri = ai.primary_provider || "openai";
+      const upHost = (ai.upbase_llm && ai.upbase_llm.provider_host) || "ai.upbase.vn";
+      const chatLabel = pri === "upbase" ? `Upbase (${upHost})` : (chat.model || "—");
+      modelPill.textContent = `Primary: ${chatLabel} · Vision: ${(ai.vision_llm && ai.vision_llm.effective_model) || "Fallback"}`;
+      modelPill.className = "mode-pill";
+
+      const warns = d.health_warnings || [];
+      document.getElementById("warnStrip").innerHTML = warns.map(w => `
+        <button type="button" class="warn-chip ${w.level === "warn" ? "is-warn" : "is-info"}" onclick="jumpToTab('${esc(w.target_tab)}', '${esc(w.target_subtab)}')">
+          <span>${w.level === "warn" ? "⚠" : "ℹ"}</span>
+          <span>${esc(w.message)}</span>
+        </button>
+      `).join("");
+    }
+
+    async function loadTopology() {
+      try {
+        const resp = await fetch("/api/ai-topology");
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        topoData = await resp.json();
+        renderTopAndWarnings(topoData);
+        renderDiagram(topoData);
+      } catch (e) {
+        const pill = document.getElementById("globalModePill");
+        pill.textContent = "Lỗi tải cấu hình: " + e.message;
+        pill.className = "mode-pill is-warn";
+      }
+    }
+
+    async function runLiveTest(url, btn) {
+      const box = document.getElementById("actionBox");
+      if (btn) btn.disabled = true;
+      box.className = "action-box show";
+      box.textContent = "Đang kiểm tra kết nối trực tiếp...";
+      try {
+        const resp = await fetch(url, { method: "POST" });
+        const data = await resp.json();
+        box.className = `action-box show ${data.ok ? "ok" : "err"}`;
+        box.textContent = data.message || (data.ok ? "Thành công!" : "Không kết nối được.");
+      } catch (e) {
+        box.className = "action-box show err";
+        box.textContent = "Lỗi kiểm tra: " + e.message;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    window.addEventListener("message", ev => {
+      if (ev.origin !== location.origin) return;
+      if (ev.data && ev.data.type === "refresh_topology") loadTopology();
+    });
+
+    loadTopology();
+  </script>
+</body>
+</html>

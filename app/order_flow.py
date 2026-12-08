@@ -11,8 +11,33 @@ from app.pricing import format_vnd, normalize_text, parse_cart_items
 from app.sheets_sync import sync_order_to_sheet
 
 PHONE_REGEX = re.compile(r"^0\d{9}$")
-CANCEL_WORDS = {"huy", "huy don", "thoi", "khong dat nua", "bo qua", "cancel"}
-CONFIRM_WORDS = {"ok", "xac nhan", "dong y", "chot", "chot don", "dat luon", "co", "yes", "duoc"}
+CANCEL_WORDS = {"huy", "huy don", "thoi", "khong dat nua", "khong mua nua", "bo qua", "cancel"}
+CANCEL_SUBSTRINGS = (
+    "huy don",
+    "khong dat",
+    "khong mua",
+    "thoi khong",
+    "huy nha",
+    "huy nhe",
+    "huy giup",
+    "de sau",
+)
+STRICT_CONFIRM_EXACT = {
+    "ok",
+    "yes",
+    "co",
+    "co a",
+    "co em",
+    "duoc",
+    "duoc a",
+    "duoc em",
+    "duoc nhe",
+    "chot",
+    "chot don",
+    "xac nhan",
+    "dong y",
+    "dat luon",
+}
 
 
 def validate_vn_phone(raw: str) -> tuple[bool, str]:
@@ -68,11 +93,23 @@ def start_order_flow(
             state["product_sku"] = p["sku"]
             state["product_name"] = p["name"]
             state["unit_price"] = int(p["retail_price"])
+            qty_m = re.search(
+                r"\b(\d{1,3})\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon)\b",
+                normalize_text(text),
+            )
+            if qty_m:
+                qty_val = int(qty_m.group(1))
+                if 1 <= qty_val <= 500:
+                    state["quantity"] = qty_val
 
     if "product_sku" in state:
+        extra_note = ""
+        if len(cart) > 1:
+            rest = ", ".join(f"{c['qty']} × {c['product']['name']}" for c in cart[1:])
+            extra_note = f" (nhân viên sẽ gộp thêm {rest} khi gọi xác nhận) "
         intro = (
             f"Dạ em hỗ trợ lên đơn {state.get('quantity', 1)} × {state['product_name']} "
-            f"({state['product_sku']} — {format_vnd(state['unit_price'])}) ạ. "
+            f"({state['product_sku']} — {format_vnd(state['unit_price'])}) ạ.{extra_note} "
         )
     else:
         intro = "Dạ em hỗ trợ lên đơn giao hàng tận nơi cho anh/chị ạ. "
@@ -91,7 +128,7 @@ def handle_order_step(
     """Xử lý lần lượt 6 bước đặt đơn: Tên -> SĐT -> Địa chỉ -> SP -> SL -> Xác nhận."""
     norm = normalize_text(text)
 
-    if norm in CANCEL_WORDS or any(w in norm for w in ["huy don", "khong dat nua"]):
+    if norm in CANCEL_WORDS or any(w in norm for w in CANCEL_SUBSTRINGS):
         return {}, "Dạ em đã hủy thao tác đặt đơn ạ. Anh/chị cần hỗ trợ thêm cứ nhắn em nhé!", None
 
     step = state.get("step", "name")
@@ -148,7 +185,14 @@ def handle_order_step(
         state["product_sku"] = p["sku"]
         state["product_name"] = p["name"]
         state["unit_price"] = int(p["retail_price"])
-        if re.search(r"\b\d+\b", norm) and cart[0]["qty"] >= 1:
+        text_no_parens = normalize_text(re.sub(r"\([^)]*\)", " ", text))
+        explicit_unit_qty = bool(
+            re.search(
+                r"\b\d{1,3}\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon|x)\b",
+                text_no_parens,
+            )
+        )
+        if explicit_unit_qty and cart[0]["qty"] >= 1:
             state["quantity"] = int(cart[0]["qty"])
             state["step"] = "confirm"
             return state, _format_confirm_message(state), None
@@ -168,7 +212,12 @@ def handle_order_step(
         return state, _format_confirm_message(state), None
 
     if step == "confirm":
-        if any(w == norm or w in norm for w in CONFIRM_WORDS):
+        has_negative_or_edit = bool(re.search(r"\b(?:khong|ko|chua|sua|doi|nham|sai|them|bot)\b", norm))
+        is_confirmed = not has_negative_or_edit and (
+            norm in STRICT_CONFIRM_EXACT
+            or bool(re.search(r"\b(?:xac nhan|dong y|chot don|dat luon)\b", norm))
+        )
+        if is_confirmed:
             order_payload = {
                 "user_id": user_id,
                 "customer_name": state["customer_name"],

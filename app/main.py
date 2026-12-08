@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import hmac
 import sys
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
@@ -19,16 +22,26 @@ from app.config import (
     load_bot_identity,
     load_company_profile,
     load_promotions,
+    load_region_rules,
+    load_system_prompt,
+    reset_region_rules,
     save_bot_identity,
     save_company_profile,
     save_env_settings,
     save_promotions,
     save_prompt_version,
+    save_region_rules,
     settings,
 )
 from app.database import Database
 from app.engine import ChatEngine, format_compact_summary
-from app.llm_client import build_llm_payload
+from app.llm_client import (
+    MAX_LLM_REPLY_CHARS,
+    build_llm_payload,
+    extract_upbase_reply,
+    is_reasoning_model,
+)
+from app.pronoun import VALID_PRONOUNS, VALID_REGIONS, inspect_region_signals
 
 # Đảm bảo console Windows xuất tiếng Việt UTF-8 không lỗi
 if hasattr(sys.stdout, "reconfigure"):
@@ -52,6 +65,32 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+PUBLIC_PATHS = {"/webhook", "/api/health"}
+
+
+@app.middleware("http")
+async def admin_basic_auth(request: Request, call_next):
+    """Khóa Trang Quản Trị bằng ADMIN_PASSWORD (.env); luôn mở /webhook cho Meta và /api/health."""
+    expected = settings.admin_password
+    if not expected or request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+        return await call_next(request)
+
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("basic "):
+        try:
+            decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
+            _, password = decoded.split(":", 1)
+            if hmac.compare_digest(password, expected):
+                return await call_next(request)
+        except Exception:
+            pass
+
+    return PlainTextResponse(
+        content="Unauthorized",
+        status_code=401,
+        headers={"WWW-Authenticate": 'Basic realm="Chatbot DT Doi 2A Admin"'},
+    )
+
 db = Database()
 engine = ChatEngine(db)
 
@@ -64,9 +103,11 @@ if STATIC_DIR.exists():
 # =========================================================================
 class ChatRequest(BaseModel):
     user_id: str = "fb_test_user"
-    message: str
+    message: str = ""
     channel: str = "messenger"
     dry_run: bool = False
+    customer_name: str = ""
+    image_url: str = ""
 
 
 class ResetRequest(BaseModel):
@@ -123,9 +164,14 @@ class ProductUpsert(BaseModel):
 
 class SettingsUpdate(BaseModel):
     LLM_MODE: str | None = None
+    LLM_PRIMARY_PROVIDER: str | None = None
+    LLM_FALLBACK_ENABLED: bool | str | None = None
     LLM_BASE_URL: str | None = None
     LLM_API_KEY: str | None = None
     LLM_MODEL: str | None = None
+    UPBASE_BASE_URL: str | None = None
+    UPBASE_API_KEY: str | None = None
+    VISION_MODEL: str | None = None
     LLM_TIMEOUT_SEC: str | float | None = None
     COMPACT_AFTER_MESSAGES: str | int | None = None
     COMPACT_KEEP_RECENT: str | int | None = None
@@ -139,10 +185,22 @@ class WebhookSimulateRequest(BaseModel):
     sender_id: str = ""
     text: str = ""
     is_echo: bool = False
+    image_url: str = ""
+    is_sticker: bool = False
 
 
 class StatusUpdate(BaseModel):
     status: str
+
+
+class RegionTestRequest(BaseModel):
+    message: str
+    customer_name: str = ""
+
+
+class SessionProfileUpdate(BaseModel):
+    customer_pronoun: str | None = None
+    customer_region: str | None = None
 
 
 # =========================================================================
@@ -164,12 +222,266 @@ async def serve_graph():
     return FileResponse(str(graph_path))
 
 
+@app.get("/ai-map", include_in_schema=False)
+async def serve_ai_map():
+    ai_map_path = STATIC_DIR / "ai_map.html"
+    if not ai_map_path.exists():
+        return PlainTextResponse("Không tìm thấy static/ai_map.html", status_code=404)
+    return FileResponse(str(ai_map_path))
+
+
+@app.get("/api/ai-topology")
+async def api_ai_topology() -> dict[str, Any]:
+    """Trả cấu trúc trực quan hóa AI + dữ liệu tri thức đang cấu hình (đã che 100% khóa bí mật)."""
+    safe = settings.to_safe_dict()
+    identity = load_bot_identity()
+    company_profile = load_company_profile()
+    prompt_text = load_system_prompt()
+    versions = list_prompt_versions()
+    promotions = load_promotions()
+    region_rules = load_region_rules()
+    products = db.get_all_products()
+    qas = db.get_all_qa()
+    convs = db.list_conversations()
+    orders = db.list_orders()
+    tickets = db.list_support_tickets()
+
+    provider_host = urlparse(settings.llm_base_url).netloc if settings.llm_base_url else ""
+    upbase_host = urlparse(settings.upbase_base_url).netloc if settings.upbase_base_url else ""
+    is_reasoning = is_reasoning_model(settings.llm_model)
+    with_barcode = sum(1 for p in products if (p.get("barcode") or "").strip())
+    traps = sum(1 for q in qas if q.get("is_trap"))
+
+    promo_rules = promotions.get("promo_rules_demo") or {}
+    bxy_enabled = bool((promo_rules.get("buy_x_get_y") or {}).get("enabled", False))
+    otd_enabled = bool((promo_rules.get("order_threshold_discount") or {}).get("enabled", False))
+    allow_stacking = bool(promotions.get("allow_stacking", False))
+    active_promo_count = int(bxy_enabled) + int(otd_enabled)
+
+    reg_enabled = bool(region_rules.get("enabled", True))
+    regs = region_rules.get("regions") or {}
+    reg_counts = {
+        code: {
+            "keywords": len((regs.get(code) or {}).get("keywords") or []),
+            "locations": len((regs.get(code) or {}).get("locations") or []),
+        }
+        for code in ("bac", "trung", "nam")
+    }
+
+    eff_vision = settings.effective_vision_model
+    is_vision_auto = bool(not settings.vision_model and eff_vision)
+    is_offline_mode = settings.llm_mode == "offline"
+    openai_ready = bool(settings.has_openai_config and settings.llm_model)
+    upbase_ready = bool(settings.has_upbase_config)
+    primary_ready = upbase_ready if settings.llm_primary_provider == "upbase" else openai_ready
+    chat_status = (
+        "off"
+        if is_offline_mode
+        else (
+            "active"
+            if (primary_ready or (settings.llm_fallback_enabled and (openai_ready or upbase_ready)))
+            else "warn"
+        )
+    )
+    upbase_status = "off" if is_offline_mode else ("active" if upbase_ready else "warn")
+    vision_status = (
+        "off"
+        if is_offline_mode
+        else ("active" if (settings.has_openai_config and eff_vision) else "warn")
+    )
+
+    health_warnings: list[dict[str, str]] = []
+    if is_offline_mode:
+        health_warnings.append(
+            {
+                "level": "info",
+                "message": "LLM_MODE=offline — Chatbot chạy Offline Hybrid (không gọi API AI).",
+                "target_tab": "api",
+                "target_subtab": "",
+            }
+        )
+    elif chat_status == "warn":
+        health_warnings.append(
+            {
+                "level": "warn",
+                "message": "Chưa đủ cấu hình LLM (OpenAI/Groq hoặc Upbase AI) — đang rơi về Offline Hybrid.",
+                "target_tab": "api",
+                "target_subtab": "",
+            }
+        )
+    if not is_offline_mode and not eff_vision:
+        health_warnings.append(
+            {
+                "level": "warn",
+                "message": "Chưa có Vision Model — ảnh sản phẩm sẽ tự chuyển nhân viên (Hướng 1).",
+                "target_tab": "api",
+                "target_subtab": "",
+            }
+        )
+    if not prompt_text:
+        health_warnings.append(
+            {
+                "level": "warn",
+                "message": "Chưa kích hoạt System Prompt ở Tab Context — AI dùng chỉ dẫn mặc định tối thiểu.",
+                "target_tab": "context",
+                "target_subtab": "prompt",
+            }
+        )
+    if products and with_barcode < len(products):
+        health_warnings.append(
+            {
+                "level": "info",
+                "message": f"{len(products) - with_barcode}/{len(products)} SKU chưa có mã Barcode (Vision OCR sẽ đối chiếu theo tên).",
+                "target_tab": "sku",
+                "target_subtab": "",
+            }
+        )
+    if not settings.has_meta_token:
+        health_warnings.append(
+            {
+                "level": "info",
+                "message": "Chưa gắn META_PAGE_ACCESS_TOKEN — đang chạy chế độ test nội bộ / giả lập Webhook.",
+                "target_tab": "api",
+                "target_subtab": "",
+            }
+        )
+
+    return {
+        "ingress": {
+            "meta_webhook": {
+                "status": "active" if settings.has_meta_token else "warn",
+                "token_masked": safe["META_PAGE_ACCESS_TOKEN"],
+                "verify_token_set": bool(settings.meta_verify_token),
+            },
+            "web_api": {
+                "status": "active",
+                "admin_auth": bool(settings.admin_password),
+            },
+        },
+        "knowledge": {
+            "identity": {
+                "brand_name": identity.get("brand_name", ""),
+                "short_name": identity.get("short_name", ""),
+                "hotline": identity.get("hotline", ""),
+                "greeting_set": bool((identity.get("greeting_text") or "").strip()),
+                "status": "active"
+                if (identity.get("brand_name") and identity.get("hotline"))
+                else "warn",
+            },
+            "company_profile": {
+                "fields_count": len(company_profile),
+                "status": "active" if company_profile else "warn",
+            },
+            "system_prompt": {
+                "active_file": safe["PROMPT_VERSION_FILE"],
+                "chars": len(prompt_text),
+                "versions_count": len(versions),
+                "status": "active" if prompt_text else "warn",
+            },
+            "qa": {
+                "total": len(qas),
+                "traps": traps,
+                "status": "active" if qas else "warn",
+            },
+            "products": {
+                "total": len(products),
+                "with_barcode": with_barcode,
+                "status": "active" if products else "warn",
+            },
+            "promotions": {
+                "bxy_enabled": bxy_enabled,
+                "otd_enabled": otd_enabled,
+                "allow_stacking": allow_stacking,
+                "active_rules": active_promo_count,
+                "status": "active" if active_promo_count > 0 else "off",
+            },
+            "regions": {
+                "enabled": reg_enabled,
+                "counts": reg_counts,
+                "status": "active" if reg_enabled else "off",
+            },
+        },
+        "ai_core": {
+            "llm_mode": settings.llm_mode,
+            "primary_provider": settings.llm_primary_provider,
+            "fallback_enabled": settings.llm_fallback_enabled,
+            "provider_order": settings.active_provider_order(),
+            "provider_host": provider_host,
+            "chat_llm": {
+                "model": settings.llm_model,
+                "provider_host": provider_host,
+                "api_key_set": bool(settings.llm_api_key),
+                "api_key_masked": safe["LLM_API_KEY"],
+                "primary_provider": settings.llm_primary_provider,
+                "fallback_enabled": settings.llm_fallback_enabled,
+                "is_reasoning": is_reasoning,
+                "temperature": 0.1,
+                "max_tokens": 512 if is_reasoning else 220,
+                "timeout_sec": settings.llm_timeout_sec,
+                "status": chat_status,
+            },
+            "upbase_llm": {
+                "base_url": settings.upbase_base_url,
+                "provider_host": upbase_host,
+                "api_key_set": bool(settings.upbase_api_key),
+                "api_key_masked": safe["UPBASE_API_KEY"],
+                "status": upbase_status,
+            },
+            "vision_llm": {
+                "configured_model": settings.vision_model,
+                "effective_model": eff_vision,
+                "is_auto_default": is_vision_auto,
+                "max_mb": 4,
+                "ssrf_guard": True,
+                "status": vision_status,
+            },
+            "memory_compact": {
+                "enabled": settings.compact_after_messages > 0,
+                "threshold_messages": settings.compact_after_messages,
+                "keep_recent": settings.compact_keep_recent,
+                "sessions_count": len(convs),
+                "status": "active" if settings.compact_after_messages > 0 else "off",
+            },
+        },
+        "guardrails_and_outputs": {
+            "output_verifier": {
+                "max_chars": MAX_LLM_REPLY_CHARS,
+                "reminder_injection": True,
+                "blocks": [
+                    "Bịa giá / số liệu ngoài nguồn",
+                    "Cam kết chữa bệnh",
+                    "Freeship / khuyến mãi không có",
+                    f"Trả lời dài quá {MAX_LLM_REPLY_CHARS} ký tự",
+                ],
+                "status": "active",
+            },
+            "pronoun_engine": {
+                "tiers": 3,
+                "two_way_elder": True,
+                "status": "active",
+            },
+            "sqlite_store": {
+                "orders": len(orders),
+                "tickets": len(tickets),
+                "status": "active",
+            },
+            "gsheet_sync": {
+                "configured": settings.has_gsheet_config,
+                "sheet_id_set": bool(settings.gsheet_id),
+                "status": "active" if settings.has_gsheet_config else "warn",
+            },
+        },
+        "health_warnings": health_warnings,
+    }
+
+
 @app.get("/api/health")
 async def health_check() -> dict[str, Any]:
     identity = load_bot_identity()
     return {
         "status": "ok",
         "brand_name": identity["brand_name"],
+        "short_name": identity.get("short_name", ""),
         "llm_mode": settings.llm_mode,
         "llm_configured": settings.has_live_llm_config,
         "llm_model": settings.llm_model,
@@ -188,8 +500,14 @@ async def health_check() -> dict[str, Any]:
 # =========================================================================
 @app.post("/api/chat")
 async def api_chat(req: ChatRequest) -> dict[str, Any]:
+    img = (req.image_url or "").strip()
     return await engine.chat(
-        user_id=req.user_id, message=req.message, channel=req.channel, dry_run=req.dry_run
+        user_id=req.user_id,
+        message=req.message,
+        channel=req.channel,
+        dry_run=req.dry_run,
+        customer_name=req.customer_name,
+        image_urls=[img] if img else None,
     )
 
 
@@ -249,10 +567,12 @@ async def api_activate_prompt(body: PromptActivate) -> dict[str, Any]:
 
 
 @app.get("/api/qa")
-async def api_qa(q: str = "", category: str = "") -> dict[str, Any]:
+async def api_qa(q: str = "", category: str = "", trap_only: bool = False) -> dict[str, Any]:
     items = db.get_all_qa()
     if category.strip() and category != "all":
         items = [x for x in items if x["category"] == category.strip()]
+    if trap_only:
+        items = [x for x in items if x["is_trap"]]
     if q.strip():
         needle = q.strip().lower()
         items = [
@@ -263,8 +583,18 @@ async def api_qa(q: str = "", category: str = "") -> dict[str, Any]:
             or needle in x["answer"].lower()
             or needle in (x.get("exact_keywords") or "").lower()
             or needle in (x.get("expanded_keywords") or "").lower()
+            or needle in (x.get("related_tags") or "").lower()
+            or needle in (x.get("expected_behavior") or "").lower()
         ]
     return {"total": len(items), "items": items}
+
+
+@app.post("/api/qa/{qid}/test")
+async def api_test_single_qa(qid: str) -> dict[str, Any]:
+    qa = db.get_qa_by_id(qid)
+    if not qa:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy Q&A mã {qid}")
+    return await engine.eval_single_qa(qa)
 
 
 @app.post("/api/qa")
@@ -289,6 +619,16 @@ async def api_delete_qa(qid: str) -> dict[str, Any]:
     return {"status": "deleted", "id": qid, "total": len(db.get_all_qa())}
 
 
+@app.get("/api/qa/template-csv")
+async def api_qa_template_csv():
+    csv_text = db.export_qa_template_csv()
+    return PlainTextResponse(
+        content="\ufeff" + csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="mau_nhap_qa_doi2a.csv"'},
+    )
+
+
 @app.get("/api/qa/export-csv")
 async def api_export_qa_csv():
     csv_text = db.export_qa_csv()
@@ -301,7 +641,7 @@ async def api_export_qa_csv():
 
 @app.post("/api/qa/import-csv")
 async def api_import_qa_csv(
-    file: UploadFile = File(...), replace: bool = Query(True)
+    file: UploadFile = File(...), replace: bool = Query(False)
 ) -> dict[str, Any]:
     raw = await file.read()
     try:
@@ -329,6 +669,7 @@ async def api_products(q: str = "", category: str = "") -> dict[str, Any]:
             p
             for p in items
             if needle in p["sku"].lower()
+            or needle in (p.get("barcode") or "").lower()
             or needle in p["name"].lower()
             or needle in p["category"].lower()
             or needle in (p.get("brand") or "").lower()
@@ -387,13 +728,13 @@ async def api_update_settings(body: SettingsUpdate) -> dict[str, Any]:
     return save_env_settings(body.model_dump(exclude_none=True))
 
 
-@app.post("/api/settings/test-llm")
-async def api_test_llm() -> dict[str, Any]:
-    if settings.llm_mode == "offline" or not settings.has_live_llm_config:
+async def _probe_openai_conn() -> dict[str, Any]:
+    if not settings.has_openai_config:
         return {
-            "ok": True,
+            "ok": False,
+            "provider": "openai",
             "mode": "offline_hybrid",
-            "message": "Đang chạy Offline Hybrid (chưa cấu hình LLM_BASE_URL/LLM_API_KEY hoặc đang khóa offline). Bot vẫn trả lời 100% đúng bằng dữ liệu cục bộ.",
+            "message": "Chưa cấu hình LLM_BASE_URL hoặc LLM_API_KEY (OpenAI/Groq).",
         }
     endpoint = f"{settings.llm_base_url}/chat/completions"
     headers = {
@@ -416,20 +757,91 @@ async def api_test_llm() -> dict[str, Any]:
                 )
                 return {
                     "ok": True,
+                    "provider": "openai",
                     "mode": "live_llm",
                     "message": f"Kết nối Model {settings.llm_model} thành công! Phản hồi thử: {sample or 'OK'}",
                 }
             return {
                 "ok": False,
+                "provider": "openai",
                 "mode": "live_llm",
                 "message": f"Server LLM trả mã {resp.status_code}: {resp.text[:200]}",
             }
     except Exception as exc:
         return {
             "ok": False,
+            "provider": "openai",
             "mode": "offline_hybrid",
             "message": f"Không kết nối được tới {endpoint} ({exc}). Bot sẽ tự rơi êm về Offline Hybrid.",
         }
+
+
+async def _probe_upbase_conn() -> dict[str, Any]:
+    if not settings.has_upbase_config:
+        return {
+            "ok": False,
+            "provider": "upbase",
+            "mode": "offline_hybrid",
+            "message": "Chưa cấu hình UPBASE_BASE_URL hoặc UPBASE_API_KEY.",
+        }
+    endpoint = f"{settings.upbase_base_url}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {settings.upbase_api_key}",
+        "Content-Type": "application/json",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=settings.llm_timeout_sec) as client:
+            resp = await client.post(
+                endpoint,
+                headers=headers,
+                json={"question": "Chào bạn, trả lời ngắn gọn: OK"},
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                sample = extract_upbase_reply(data)
+                detail = sample if sample else f"(schema raw: {str(data)[:200]})"
+                return {
+                    "ok": True,
+                    "provider": "upbase",
+                    "mode": "live_llm_upbase",
+                    "message": f"Kết nối Upbase AI ({endpoint}) thành công! Phản hồi thử: {detail}",
+                }
+            return {
+                "ok": False,
+                "provider": "upbase",
+                "mode": "live_llm_upbase",
+                "message": f"Upbase AI trả mã {resp.status_code}: {resp.text[:200]}",
+            }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "provider": "upbase",
+            "mode": "offline_hybrid",
+            "message": f"Không kết nối được tới {endpoint} ({exc}). Bot sẽ tự rơi êm về dự phòng/Offline.",
+        }
+
+
+@app.post("/api/settings/test-llm")
+async def api_test_llm(provider: str = Query("primary")) -> dict[str, Any]:
+    if settings.llm_mode == "offline" or not settings.has_live_llm_config:
+        return {
+            "ok": True,
+            "mode": "offline_hybrid",
+            "message": "Đang chạy Offline Hybrid (chưa cấu hình AI hoặc đang khóa offline). Bot vẫn trả lời 100% đúng bằng dữ liệu cục bộ.",
+        }
+    target = (provider or "primary").strip().lower()
+    if target == "all":
+        r_open = await _probe_openai_conn()
+        r_up = await _probe_upbase_conn()
+        return {
+            "ok": bool(r_open["ok"] or r_up["ok"]),
+            "mode": "dual_probe",
+            "results": {"openai": r_open, "upbase": r_up},
+            "message": f"OpenAI/Groq: {r_open['message']} | Upbase AI: {r_up['message']}",
+        }
+    if target == "upbase" or (target == "primary" and settings.llm_primary_provider == "upbase"):
+        return await _probe_upbase_conn()
+    return await _probe_openai_conn()
 
 
 @app.post("/api/settings/test-meta")
@@ -474,15 +886,101 @@ async def api_conversations(channel: str = "all") -> dict[str, Any]:
 async def api_conversation_detail(user_id: str) -> dict[str, Any]:
     messages = db.get_conversation_messages(user_id)
     session = db.get_session(user_id)
+    history = session.get("history") or []
     compact_state = session.get("compact_state") or {}
+    threshold = settings.compact_after_messages
+    active_messages = len(history)
+    active_chars = sum(len(m.get("content") or "") for m in history)
+    char_limit = threshold * 200 if threshold > 0 else 0
+    usage_pct = (
+        min(100, round(max(active_messages / threshold, active_chars / char_limit) * 100))
+        if threshold > 0
+        else 0
+    )
     return {
         "user_id": user_id,
         "total": len(messages),
         "order_active": bool(session.get("order_state", {}).get("active")),
+        "customer_pronoun": session.get("customer_pronoun") or "anh/chị",
+        "customer_region": session.get("customer_region") or "neutral",
         "compact_state": compact_state,
         "compact_summary": format_compact_summary(compact_state),
+        "context_meter": {
+            "active_messages": active_messages,
+            "threshold_messages": threshold,
+            "keep_recent": settings.compact_keep_recent,
+            "active_chars": active_chars,
+            "char_limit": char_limit,
+            "compacted_count": int(compact_state.get("compacted_count") or 0),
+            "usage_pct": usage_pct,
+            "enabled": threshold > 0,
+        },
         "messages": messages,
     }
+
+
+@app.patch("/api/conversations/{user_id}/profile")
+async def api_update_conversation_profile(user_id: str, body: SessionProfileUpdate) -> dict[str, Any]:
+    pronoun: str | None = None
+    if body.customer_pronoun is not None:
+        raw_p = body.customer_pronoun.strip().lower()
+        if raw_p in {"", "anh/chị", "anh/chi", "default"}:
+            pronoun = ""
+        elif raw_p in VALID_PRONOUNS:
+            pronoun = raw_p
+        else:
+            raise HTTPException(status_code=400, detail="Xưng hô không hợp lệ.")
+
+    region: str | None = None
+    if body.customer_region is not None:
+        raw_r = body.customer_region.strip().lower()
+        if raw_r in {"", "neutral", "toan_quoc"}:
+            region = ""
+        elif raw_r in VALID_REGIONS:
+            region = raw_r
+        else:
+            raise HTTPException(status_code=400, detail="Vùng miền không hợp lệ.")
+
+    return db.update_session_profile(user_id, customer_pronoun=pronoun, customer_region=region)
+
+
+@app.get("/api/regions")
+async def api_get_regions() -> dict[str, Any]:
+    rules = load_region_rules()
+    convs = db.list_conversations()
+    stats = {"total": len(convs), "bac": 0, "trung": 0, "nam": 0, "neutral": 0}
+    sessions_out: list[dict[str, Any]] = []
+    for c in convs:
+        reg = (c.get("customer_region") or "").strip().lower()
+        if reg in VALID_REGIONS:
+            stats[reg] += 1
+        else:
+            stats["neutral"] += 1
+        sessions_out.append(
+            {
+                **c,
+                "customer_pronoun": c.get("customer_pronoun") or "anh/chị",
+                "customer_region": reg or "neutral",
+            }
+        )
+    return {"rules": rules, "stats": stats, "sessions": sessions_out}
+
+
+@app.put("/api/regions")
+async def api_save_regions(body: dict[str, Any]) -> dict[str, Any]:
+    rules = save_region_rules(body)
+    return {"status": "saved", "rules": rules}
+
+
+@app.post("/api/regions/reset")
+async def api_reset_regions() -> dict[str, Any]:
+    rules = reset_region_rules()
+    return {"status": "reset", "rules": rules}
+
+
+@app.post("/api/regions/test")
+async def api_test_region_signals(req: RegionTestRequest) -> dict[str, Any]:
+    return inspect_region_signals(req.message, req.customer_name)
 
 
 @app.delete("/api/conversations/{user_id}")
@@ -580,11 +1078,24 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
 
             sender_id = (event.get("sender") or {}).get("id")
             text = (msg.get("text") or "").strip()
-            if not sender_id or not text:
+            attachments = msg.get("attachments") or []
+            image_urls = [
+                str((att.get("payload") or {}).get("url") or "").strip()
+                for att in attachments
+                if isinstance(att, dict)
+                and att.get("type") == "image"
+                and (att.get("payload") or {}).get("url")
+            ]
+            is_sticker = bool(msg.get("sticker_id"))
+            if not sender_id or (not text and not image_urls and not is_sticker):
                 continue
 
             res = await engine.chat(
-                user_id=f"fb_{sender_id}", message=text, channel="messenger"
+                user_id=f"fb_{sender_id}",
+                message=text,
+                channel="messenger",
+                image_urls=image_urls or None,
+                is_sticker=is_sticker,
             )
             sent_to_meta = await _send_meta_message(sender_id, res["reply"]) if send_live else False
             processed.append(
@@ -618,6 +1129,19 @@ async def meta_webhook_receive(request: Request) -> dict[str, Any]:
 @app.post("/api/webhook/simulate")
 async def api_webhook_simulate(req: WebhookSimulateRequest) -> dict[str, Any]:
     """Đóng gói đúng payload chuẩn Meta Messenger Webhook và chạy kiểm chứng qua bộ lọc is_echo."""
+    msg_obj: dict[str, Any] = {
+        "mid": "m_simulated_local",
+        "is_echo": req.is_echo,
+    }
+    if req.text:
+        msg_obj["text"] = req.text
+    if (req.image_url or "").strip():
+        msg_obj["attachments"] = [
+            {"type": "image", "payload": {"url": req.image_url.strip()}}
+        ]
+    if req.is_sticker:
+        msg_obj["sticker_id"] = 369239263222822
+
     meta_payload = {
         "object": "page",
         "entry": [
@@ -627,11 +1151,7 @@ async def api_webhook_simulate(req: WebhookSimulateRequest) -> dict[str, Any]:
                     {
                         "sender": {"id": req.sender_id.strip() or "test_psid_01"},
                         "recipient": {"id": "PAGE_TEST"},
-                        "message": {
-                            "mid": "m_simulated_local",
-                            "text": req.text,
-                            "is_echo": req.is_echo,
-                        },
+                        "message": msg_obj,
                     }
                 ],
             }

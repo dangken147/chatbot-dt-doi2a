@@ -63,23 +63,56 @@
       position: sticky;
       top: 0;
       height: 100vh;
+      transition: width 0.18s ease, padding 0.18s ease;
     }
     .brand {
-      padding: 2px 10px 14px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 6px 14px 10px;
       border-bottom: 1px solid var(--border);
       margin-bottom: 12px;
     }
+    .brand-text { min-width: 0; }
     .brand-title {
       font-size: 17px;
       font-weight: 700;
       color: var(--text);
       margin: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .brand-sub {
       font-size: 12.5px;
       color: var(--muted);
       margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
+    .sidebar-toggle { flex-shrink: 0; }
+    body.sidebar-collapsed .sidebar {
+      width: 64px;
+      padding: 18px 8px;
+    }
+    body.sidebar-collapsed .brand {
+      justify-content: center;
+      padding: 2px 0 14px;
+    }
+    body.sidebar-collapsed .brand-text,
+    body.sidebar-collapsed .nav-text,
+    body.sidebar-collapsed .nav-count,
+    body.sidebar-collapsed .sidebar-status {
+      display: none;
+    }
+    body.sidebar-collapsed .nav-btn {
+      justify-content: center;
+      padding: 10px 0;
+    }
+    body.sidebar-collapsed .nav-label { gap: 0; }
+    body.sidebar-collapsed .main { max-width: 100%; }
     .nav {
       display: flex;
       flex-direction: column;
@@ -256,6 +289,7 @@
       margin-top: 4px;
     }
     input[type="text"],
+    input[type="url"],
     input[type="number"],
     input[type="password"],
     select,
@@ -356,11 +390,43 @@
     .badge-muted { background: var(--surface-2); color: var(--muted); }
 
     /* Tables */
-    .table-wrap { overflow-x: auto; }
+    .table-wrap {
+      overflow-x: auto;
+      container-type: inline-size;
+    }
+    .table-wrap.table-scroll {
+      max-block-size: min(560px, 65vh);
+      overflow: auto;
+    }
+    .table-wrap:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
     table {
       width: 100%;
       border-collapse: collapse;
       font-size: 13.5px;
+    }
+    .table-wrap.table-scroll table {
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+    .table-wrap.table-scroll thead th {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      box-shadow: inset 0 -1px 0 var(--border);
+    }
+    .pager {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
+      font-size: 13px;
+      color: var(--muted);
+      flex-wrap: wrap;
     }
     th, td {
       text-align: left;
@@ -382,6 +448,58 @@
       padding: 26px 12px;
       font-size: 14px;
     }
+    .err-box {
+      background: var(--danger-soft);
+      border: 1px solid #fecaca;
+      color: var(--danger);
+      border-radius: 8px;
+      padding: 10px 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 13.5px;
+      text-align: left;
+    }
+    @container (width < 640px) {
+      .table-wrap table, .table-wrap thead, .table-wrap tbody, .table-wrap tr, .table-wrap td {
+        display: block;
+        width: 100%;
+      }
+      .table-wrap thead { display: none; }
+      .table-wrap tbody tr {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        margin-bottom: 10px;
+        background: var(--surface);
+        padding: 4px 0;
+      }
+      .table-wrap tbody td {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        border-bottom: 1px dashed var(--border);
+        padding: 7px 11px;
+        max-width: none !important;
+      }
+      .table-wrap tbody td:last-child { border-bottom: 0; }
+      .table-wrap tbody td[data-label]::before {
+        content: attr(data-label);
+        font-weight: 600;
+        color: var(--muted);
+        font-size: 12px;
+        flex-shrink: 0;
+        min-width: 92px;
+      }
+      .table-wrap tbody td.empty-cell {
+        display: block;
+        text-align: center;
+        border-bottom: 0;
+      }
+      .table-wrap tbody td.empty-cell::before { content: none; }
+    }
 
     /* Toolbar */
     .toolbar {
@@ -395,6 +513,54 @@
     .toolbar-left { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex: 1; }
     .toolbar input[type="text"] { max-width: 300px; height: 36px; }
     .toolbar select { max-width: 200px; height: 36px; padding-top: 0; padding-bottom: 0; }
+    .toggle-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+      white-space: nowrap;
+      user-select: none;
+    }
+    .toggle-chip:has(input:checked) {
+      background: var(--danger-soft);
+      border-color: #fecaca;
+      color: var(--danger);
+    }
+    .toggle-chip.is-teal:has(input:checked) {
+      background: var(--accent-soft);
+      border-color: #bfe3dc;
+      color: var(--accent);
+    }
+    .toggle-chip:focus-within {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .qa-test-res {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--ok);
+      background: var(--surface-2);
+      font-size: 12.5px;
+    }
+    .qa-test-res.is-warn { border-left-color: var(--warn); }
+    .qa-test-res.is-danger { border-left-color: var(--danger); background: var(--danger-soft); }
+    .qa-test-res-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
 
     /* Toggle rows */
     .toggle-row {
@@ -421,7 +587,7 @@
       display: grid;
       grid-template-columns: 290px minmax(0, 1fr);
       gap: 14px;
-      min-height: 520px;
+      min-height: 440px;
     }
     .conv-list {
       border: 1px solid var(--border);
@@ -431,13 +597,21 @@
       flex-direction: column;
       overflow: hidden;
     }
-    .conv-items { overflow-y: auto; max-height: 540px; }
+    .conv-items { overflow-y: auto; max-height: clamp(320px, calc(100vh - 260px), 480px); }
     .conv-item {
-      padding: 11px 13px;
+      display: block;
+      width: 100%;
+      border: 0;
       border-bottom: 1px solid var(--border);
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      padding: 11px 13px;
       cursor: pointer;
     }
     .conv-item:hover { background: var(--surface-2); }
+    .conv-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .conv-item.active { background: var(--accent-soft); border-left: 3px solid var(--accent); }
     .conv-top {
       display: flex;
@@ -475,7 +649,7 @@
       flex: 1;
       padding: 14px;
       overflow-y: auto;
-      max-height: 430px;
+      max-height: clamp(270px, calc(100vh - 310px), 420px);
       display: flex;
       flex-direction: column;
       gap: 10px;
@@ -543,27 +717,68 @@
     }
     .toast.show { opacity: 1; }
 
-    /* Modal */
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(15, 23, 42, 0.45);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-      z-index: 900;
-    }
-    .modal-backdrop.open { display: flex; }
-    .modal {
+    /* Modal (Native <dialog>) */
+    dialog.modal {
       background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
       border-radius: 12px;
-      width: 100%;
-      max-width: 620px;
+      width: min(620px, calc(100vw - 32px));
       max-height: 90vh;
       overflow-y: auto;
       padding: 18px 20px;
       box-shadow: 0 18px 40px rgba(0,0,0,0.22);
+    }
+    dialog.modal:modal { overscroll-behavior: contain; }
+    .mode-fieldset {
+      border: 0;
+      padding: 0;
+      margin: 0 0 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .mode-fieldset legend {
+      font-size: 13.5px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: var(--text);
+    }
+    .radio-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      cursor: pointer;
+    }
+    .radio-card:has(input:checked) {
+      border-color: var(--accent);
+      background: var(--surface-2);
+    }
+    .radio-card.is-danger:has(input:checked) {
+      border-color: #fecaca;
+      background: var(--danger-soft);
+    }
+    .radio-card input[type="radio"] { margin-top: 3px; flex-shrink: 0; }
+    .import-warn {
+      display: none;
+      margin: 0 0 12px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid #fecaca;
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .import-warn.show { display: block; }
+    dialog.modal::backdrop {
+      background: rgba(15, 23, 42, 0.45);
+      overflow: hidden;
+      overscroll-behavior: contain;
     }
     .modal-head {
       display: flex;
@@ -575,7 +790,14 @@
 
     @media (max-width: 960px) {
       body { flex-direction: column; }
-      .sidebar { width: 100%; height: auto; position: static; }
+      .sidebar, body.sidebar-collapsed .sidebar { width: 100%; height: auto; position: static; padding: 14px 12px; }
+      .sidebar-toggle { display: none; }
+      body.sidebar-collapsed .brand { justify-content: flex-start; padding: 2px 10px 12px; }
+      body.sidebar-collapsed .brand-text,
+      body.sidebar-collapsed .nav-text,
+      body.sidebar-collapsed .nav-count { display: block; }
+      body.sidebar-collapsed .nav-btn { justify-content: space-between; padding: 10px 11px; }
+      body.sidebar-collapsed .nav-label { gap: 9px; }
       .nav { flex-direction: row; overflow-x: auto; }
       .nav-btn { white-space: nowrap; }
       .grid-2, .grid-3, .chat-layout { grid-template-columns: 1fr; }
@@ -603,39 +825,51 @@
     <symbol id="i-play" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></symbol>
     <symbol id="i-graph" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.5" y1="7.5" x2="10.8" y2="15.2"/><line x1="15.5" y1="7.5" x2="13.2" y2="15.2"/><line x1="9" y1="6" x2="15" y2="6"/></symbol>
     <symbol id="i-ext" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
+    <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></symbol>
   </svg>
 
   <!-- SIDEBAR: 5 PHÂN HỆ QUẢN TRỊ -->
-  <aside class="sidebar">
+  <aside class="sidebar" id="adminSidebar">
     <div class="brand">
-      <div class="brand-title" id="sidebarBrand">Quản Trị Chatbot</div>
-      <div class="brand-sub">Fanpage Webhook · Đội 2A</div>
+      <div class="brand-text">
+        <div class="brand-title" id="sidebarBrand">Quản Trị Chatbot</div>
+        <div class="brand-sub">Fanpage Webhook · Đội 2A</div>
+      </div>
+      <button type="button" class="btn btn-icon btn-sm btn-ghost sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()" aria-expanded="true" aria-label="Thu gọn thanh bên" title="Thu gọn thanh bên">
+        <svg class="ic"><use href="#i-panel-left"/></svg>
+      </button>
     </div>
 
-    <nav class="nav" aria-label="5 phân hệ quản trị">
-      <button class="nav-btn active" data-tab="context" onclick="switchTab('context')">
-        <span class="nav-label"><svg class="ic"><use href="#i-book"/></svg>Context</span>
+    <nav class="nav" aria-label="7 phân hệ quản trị">
+      <button class="nav-btn active" data-tab="context" onclick="switchTab('context')" title="Context">
+        <span class="nav-label"><svg class="ic"><use href="#i-book"/></svg><span class="nav-text">Context</span></span>
         <span class="nav-count" id="cntQa">0</span>
       </button>
-      <button class="nav-btn" data-tab="sku" onclick="switchTab('sku')">
-        <span class="nav-label"><svg class="ic"><use href="#i-box"/></svg>SKU</span>
+      <button class="nav-btn" data-tab="sku" onclick="switchTab('sku')" title="SKU">
+        <span class="nav-label"><svg class="ic"><use href="#i-box"/></svg><span class="nav-text">SKU</span></span>
         <span class="nav-count" id="cntSku">0</span>
       </button>
-      <button class="nav-btn" data-tab="promo" onclick="switchTab('promo')">
-        <span class="nav-label"><svg class="ic"><use href="#i-tag"/></svg>Khuyến mãi</span>
+      <button class="nav-btn" data-tab="promo" onclick="switchTab('promo')" title="Khuyến mãi">
+        <span class="nav-label"><svg class="ic"><use href="#i-tag"/></svg><span class="nav-text">Khuyến mãi</span></span>
         <span class="nav-count" id="cntPromo">Trống</span>
       </button>
-      <button class="nav-btn" data-tab="api" onclick="switchTab('api')">
-        <span class="nav-label"><svg class="ic"><use href="#i-plug"/></svg>API & Kết nối</span>
+      <button class="nav-btn" data-tab="api" onclick="switchTab('api')" title="API & Kết nối">
+        <span class="nav-label"><svg class="ic"><use href="#i-plug"/></svg><span class="nav-text">API & Kết nối</span></span>
         <span class="nav-count" id="cntApi">FB</span>
       </button>
-      <button class="nav-btn" data-tab="history" onclick="switchTab('history')">
-        <span class="nav-label"><svg class="ic"><use href="#i-chat"/></svg>Lịch sử chat</span>
+      <button class="nav-btn" data-tab="history" onclick="switchTab('history')" title="Lịch sử chat">
+        <span class="nav-label"><svg class="ic"><use href="#i-chat"/></svg><span class="nav-text">Lịch sử chat</span></span>
         <span class="nav-count" id="cntConv">0</span>
       </button>
-      <button class="nav-btn" data-tab="graph" onclick="switchTab('graph')">
-        <span class="nav-label"><svg class="ic"><use href="#i-graph"/></svg>Graph</span>
-        <span class="nav-count">Demo</span>
+      <button class="nav-btn" data-tab="region" onclick="switchTab('region')" title="Vùng miền & Xưng hô">
+        <span class="nav-label"><svg class="ic"><use href="#i-globe"/></svg><span class="nav-text">Vùng miền</span></span>
+        <span class="nav-count" id="cntRegion">3 vùng</span>
+      </button>
+      <button class="nav-btn" data-tab="graph" onclick="switchTab('graph')" title="Live Execution Graph">
+        <span class="nav-label"><svg class="ic"><use href="#i-graph"/></svg><span class="nav-text">Graph</span></span>
+        <span class="nav-count">Live</span>
       </button>
     </nav>
 
@@ -711,11 +945,14 @@
 
           <div class="card">
             <div class="card-head">
-              <h2>Hồ sơ công ty (JSON)</h2>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <h2>Hồ sơ công ty (JSON)</h2>
+                <span class="badge badge-ok" id="companyJsonStatus" role="status" aria-live="polite">JSON hợp lệ</span>
+              </div>
               <button class="btn btn-primary" onclick="saveCompany()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
             </div>
             <div class="field" style="margin-bottom:0;">
-              <textarea id="companyJson" style="min-height: 410px; font-family: Consolas, monospace; font-size: 13px;"></textarea>
+              <textarea id="companyJson" oninput="validateCompanyJsonLive()" style="min-height: 410px; font-family: Consolas, monospace; font-size: 13px;"></textarea>
               <div class="hint">Bot đọc nóng trực tiếp dữ liệu JSON này vào ngữ cảnh trả lời.</div>
             </div>
           </div>
@@ -727,8 +964,8 @@
         <div class="card">
           <div class="toolbar">
             <div class="toolbar-left">
-              <input type="text" id="qaSearch" placeholder="Tìm câu hỏi, đáp án, từ khóa..." oninput="renderQaTable()" />
-              <select id="qaCatFilter" onchange="renderQaTable()">
+              <input type="text" id="qaSearch" placeholder="Tìm câu hỏi, đáp án, từ khóa C1–C3, kỳ vọng..." oninput="state.qaPage=1;renderQaTable()" />
+              <select id="qaCatFilter" onchange="state.qaPage=1;renderQaTable()">
                 <option value="all">Tất cả chủ đề</option>
                 <option value="gia">Giá sản phẩm</option>
                 <option value="tu_van_ngan_sach">Tư vấn ngân sách</option>
@@ -738,33 +975,38 @@
                 <option value="mua_si_ngoai_43_sku">Mua sỉ / Mở rộng</option>
                 <option value="cau_bay">Câu bẫy</option>
               </select>
+              <label class="toggle-chip" for="qaTrapOnly">
+                <input type="checkbox" id="qaTrapOnly" onchange="state.qaPage=1;renderQaTable()" />
+                <span>Chỉ câu bẫy</span>
+              </label>
+              <span class="hint" id="qaResultCount" style="margin:0; white-space:nowrap;"></span>
             </div>
             <div class="btn-row">
               <button class="btn btn-primary" onclick="openQaModal()"><svg class="ic"><use href="#i-plus"/></svg>Q&A</button>
-              <label class="btn btn-icon" title="Nhập CSV từ Google Sheet" aria-label="Nhập CSV" style="cursor:pointer;">
+              <button type="button" id="btnOpenQaImport" class="btn btn-icon" onclick="openQaImportModal()" title="Nhập CSV (Gộp hoặc Thay thế)" aria-label="Nhập CSV">
                 <svg class="ic"><use href="#i-upload"/></svg>
-                <input type="file" id="csvImportInput" accept=".csv" style="display:none;" onchange="importQaCsv(event)" />
-              </label>
+              </button>
               <a class="btn btn-icon" href="/api/qa/export-csv" title="Xuất file CSV" aria-label="Xuất CSV">
                 <svg class="ic"><use href="#i-download"/></svg>
               </a>
             </div>
           </div>
 
-          <div class="table-wrap">
+          <div class="table-wrap table-scroll" tabindex="0" role="region" aria-label="Bảng Kho Q&A">
             <table>
               <thead>
                 <tr>
                   <th>Mã</th>
                   <th>Chủ đề</th>
-                  <th>Câu hỏi & Từ khóa</th>
-                  <th>Câu trả lời chuẩn</th>
-                  <th style="width:76px;"></th>
+                  <th>Câu hỏi & Từ khóa (C1–C3)</th>
+                  <th>Câu trả lời chuẩn & Kỳ vọng</th>
+                  <th style="width:112px;"></th>
                 </tr>
               </thead>
               <tbody id="qaTbody"></tbody>
             </table>
           </div>
+          <div id="qaPager" class="pager"></div>
         </div>
       </div>
 
@@ -810,15 +1052,15 @@
       <div class="card">
         <div class="toolbar">
           <div class="toolbar-left">
-            <input type="text" id="skuSearch" placeholder="Tìm mã SKU, tên, thương hiệu..." oninput="renderSkuTable()" />
-            <select id="skuCatFilter" onchange="renderSkuTable()">
+            <input type="text" id="skuSearch" placeholder="Tìm mã SKU, barcode, tên, thương hiệu..." oninput="state.skuPage=1;renderSkuTable()" />
+            <select id="skuCatFilter" onchange="state.skuPage=1;renderSkuTable()">
               <option value="all">Tất cả nhóm hàng</option>
             </select>
           </div>
           <span class="badge badge-muted" id="skuResultCount">0 SKU</span>
         </div>
 
-        <div class="table-wrap">
+        <div class="table-wrap table-scroll" tabindex="0" role="region" aria-label="Bảng sản phẩm SKU">
           <table>
             <thead>
               <tr>
@@ -834,6 +1076,7 @@
             <tbody id="skuTbody"></tbody>
           </table>
         </div>
+        <div id="skuPager" class="pager"></div>
       </div>
     </section>
 
@@ -935,13 +1178,32 @@
           <div class="card-head">
             <h2>Cấu hình kết nối</h2>
             <div class="btn-row">
-              <button class="btn" onclick="testLlmConn()">Test AI</button>
-              <button class="btn btn-fb" onclick="testMetaConn()">Test Meta</button>
-              <button class="btn btn-primary" onclick="saveSettings()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
+              <button type="button" class="btn" onclick="testLlmConn()">Test AI</button>
+              <button type="button" class="btn" onclick="testUpbaseConn()">Test Upbase AI</button>
+              <button type="button" class="btn btn-fb" onclick="testMetaConn()">Test Meta</button>
+              <button type="button" class="btn btn-primary" onclick="saveSettings()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
             </div>
           </div>
 
-          <h3>A. Mô hình AI (OpenAI-compatible)</h3>
+          <fieldset class="field" style="border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:14px;">
+            <legend style="font-size:13px; font-weight:600; padding:0 6px;">Định tuyến AI song song (Dual-Provider)</legend>
+            <div style="display:flex; flex-direction:column; gap:6px; font-size:13.5px;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <input type="radio" id="setPrimaryOpenai" name="setLlmPrimary" value="openai" checked />
+                <label for="setPrimaryOpenai" style="margin:0; font-weight:500;">OpenAI / Groq (Hỗ trợ đầy đủ đa lượt &amp; Vision)</label>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <input type="radio" id="setPrimaryUpbase" name="setLlmPrimary" value="upbase" />
+                <label for="setPrimaryUpbase" style="margin:0; font-weight:500;">Upbase AI (ai.upbase.vn)</label>
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; margin-top:8px; padding-top:8px; border-top:1px dashed var(--border); font-size:13.5px;">
+              <input type="checkbox" id="setLlmFallback" checked />
+              <label for="setLlmFallback" style="margin:0;">Tự động dự phòng sang AI còn lại nếu AI chính lỗi hoặc bị chặn</label>
+            </div>
+          </fieldset>
+
+          <h3>A1. OpenAI-compatible (Groq / VPS — Chat &amp; Vision OCR)</h3>
           <div class="grid-2">
             <div class="field">
               <label for="setLlmMode">Chế độ AI</label>
@@ -953,16 +1215,21 @@
             </div>
             <div class="field">
               <label for="setLlmModel">Model</label>
-              <input type="text" id="setLlmModel" placeholder="VD: qwen-4b" />
+              <input type="text" id="setLlmModel" placeholder="VD: qwen-4b" autocorrect="off" autocapitalize="none" spellcheck="false" />
             </div>
           </div>
           <div class="field">
             <label for="setLlmUrl">Base URL</label>
-            <input type="text" id="setLlmUrl" placeholder="http://.../v1" />
+            <input type="text" id="setLlmUrl" placeholder="http://.../v1" autocorrect="off" autocapitalize="none" spellcheck="false" />
           </div>
           <div class="field">
-            <label for="setLlmKey">API Key</label>
-            <input type="text" id="setLlmKey" placeholder="Nhập key mới (giữ nguyên chuỗi che nếu không đổi)" />
+            <label for="setVisionModel">Vision Model (đọc ảnh SP)</label>
+            <input type="text" id="setVisionModel" placeholder="VD: meta-llama/llama-4-scout-17b-16e-instruct" autocorrect="off" autocapitalize="none" spellcheck="false" />
+            <div class="hint">Dùng chung Base URL &amp; API Key phía trên (tự mặc định Llama 4 Scout nếu dùng Groq, chạy độc lập).</div>
+          </div>
+          <div class="field">
+            <label for="setLlmKey">API Key (OpenAI / Groq)</label>
+            <input type="text" id="setLlmKey" placeholder="Nhập key mới (giữ nguyên chuỗi che nếu không đổi)" autocorrect="off" autocapitalize="none" spellcheck="false" />
           </div>
           <div class="grid-2">
             <div class="field">
@@ -975,6 +1242,16 @@
               <input type="number" id="setCompactKeep" min="2" step="2" value="4" />
               <div class="hint">Mặc định 4 tin (2 lượt)</div>
             </div>
+          </div>
+
+          <h3 style="margin-top:16px;">A2. Upbase Managed AI (ai.upbase.vn)</h3>
+          <div class="field">
+            <label for="setUpbaseUrl">Upbase Base URL</label>
+            <input type="url" id="setUpbaseUrl" placeholder="https://ai.upbase.vn/v1" autocorrect="off" autocapitalize="none" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="setUpbaseKey">Upbase AI Key (tạo từ /v1/clients)</label>
+            <input type="text" id="setUpbaseKey" placeholder="Dán Key AI tạo bước 1 (giữ nguyên chuỗi che nếu không đổi)" autocorrect="off" autocapitalize="none" spellcheck="false" />
           </div>
 
           <h3 style="margin-top:16px;">B. Facebook Fanpage (Meta Webhook)</h3>
@@ -992,48 +1269,43 @@
             <label for="setGsheetId">Spreadsheet ID</label>
             <input type="text" id="setGsheetId" placeholder="ID giữa /d/ và /edit" />
           </div>
-          <div id="connTestResult" style="margin-top:12px; font-size:13.5px;"></div>
+          <div id="connTestResult" role="status" aria-live="polite" style="margin-top:12px; font-size:13.5px;"></div>
         </div>
 
-        <div>
-          <div class="card">
-            <div class="card-head">
-              <h2>Giả lập Meta Webhook</h2>
-              <button class="btn btn-fb" onclick="simulateWebhook()"><svg class="ic"><use href="#i-send"/></svg>Giả lập</button>
-            </div>
-            <div class="grid-2">
-              <div class="field">
-                <label for="simSenderId">PSID khách</label>
-                <input type="text" id="simSenderId" value="" placeholder="VD: test_psid_01" />
-              </div>
-              <div class="field">
-                <label for="simIsEcho">Cờ <code>is_echo</code></label>
-                <select id="simIsEcho">
-                  <option value="false">false — Tin khách gửi</option>
-                  <option value="true">true — Tin Page (bỏ qua)</option>
-                </select>
-              </div>
-            </div>
-            <div class="field" style="margin-bottom:0;">
-              <label for="simText">Nội dung tin nhắn</label>
-              <input type="text" id="simText" value="" placeholder="Nhập tin nhắn thử... (Enter để bắn)" onkeydown="if(event.key==='Enter') simulateWebhook()" />
-            </div>
-            <pre class="code-box" id="simOutput">Chưa bắn thử Webhook.</pre>
+        <div class="card">
+          <div class="card-head">
+            <h2>Giả lập Meta Webhook</h2>
+            <span class="badge badge-fb">POST /api/webhook/simulate</span>
           </div>
-
-          <div class="card">
-            <h2>Cắm Fanpage thật (5 bước)</h2>
-            <ol style="margin:0; padding-left:18px; font-size:13.5px; line-height:1.65;">
-              <li>Chạy <code>Chay_Chatbot_Local.bat</code> (cổng <code>8000</code>).</li>
-              <li>Chạy <code>Bat_Tunnel_Fanpage.bat</code> lấy link <code>https://...trycloudflare.com</code>.</li>
-              <li>Trên <strong>Meta Developers → Messenger → API Setup</strong>: điền Callback <code>.../webhook</code> và Verify Token khớp mục B.</li>
-              <li>Bấm <strong>Verify & Save</strong>, bật <strong>messages</strong>, tạo <strong>Page Access Token</strong> dán vào mục B rồi <strong>Lưu</strong>.</li>
-              <li>Nhắn thử vào Fanpage và xem hội thoại tại tab <strong>Lịch sử chat</strong>.</li>
-            </ol>
-            <div class="hint" style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border);">
-              API kết nối ngoài: <code>POST /api/chat</code> (CORS <code>*</code>).
+          <p class="hint" style="margin:0 0 12px;">Đóng gói đúng payload JSON chuẩn Facebook gửi vào Webhook và kiểm tra chốt chặn lặp tin <code>is_echo</code> (không gửi tin ra Fanpage thật).</p>
+          <div class="grid-2">
+            <div class="field">
+              <label for="simSenderId">ID khách Facebook (PSID)</label>
+              <input type="text" id="simSenderId" value="test_psid_01" placeholder="VD: test_psid_01" />
+            </div>
+            <div class="field">
+              <label for="simIsEcho">Loại sự kiện (is_echo)</label>
+              <select id="simIsEcho">
+                <option value="false">Tin khách gửi — Bot phải trả lời</option>
+                <option value="true">Tin từ chính Page — Bot phải bỏ qua</option>
+              </select>
             </div>
           </div>
+          <div class="field">
+            <label for="simText">Nội dung khách nhắn vào Fanpage</label>
+            <input type="text" id="simText" value="Xin chào, tư vấn giúp mình sản phẩm" placeholder="Nhập tin nhắn giả lập... (Enter để bắn)" onkeydown="if(event.key==='Enter') simulateWebhook()" />
+          </div>
+          <div class="field">
+            <label for="simImageUrl">Link ảnh đính kèm (tùy chọn)</label>
+            <input type="text" id="simImageUrl" placeholder="https://... (để trống nếu chỉ nhắn chữ)" />
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-fb" id="btnSimWebhook" onclick="simulateWebhook()"><svg class="ic"><use href="#i-play"/></svg>Bắn Webhook giả lập</button>
+            <button class="btn" onclick="document.getElementById('simIsEcho').value='true'; simulateWebhook();">Thử chặn is_echo</button>
+            <button class="btn" onclick="simulateWebhookSticker()">Thử gửi Sticker</button>
+          </div>
+          <div id="simSummary" role="status" aria-live="polite" style="margin-top:12px; font-size:13.5px;"></div>
+          <pre class="code-box" id="simOutput">Chưa bắn thử Webhook.</pre>
         </div>
       </div>
     </section>
@@ -1101,8 +1373,21 @@
               <div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>
             </div>
 
+            <div id="chatImagePreview" style="display:none; padding:8px 12px; border-top:1px solid var(--border); background:var(--surface-2); align-items:center; justify-content:space-between; gap:10px;">
+              <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+                <img id="chatImageThumb" alt="Ảnh xem trước" style="width:42px; height:42px; object-fit:cover; border-radius:6px; border:1px solid var(--border);" />
+                <span id="chatImageName" style="font-size:12.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
+              </div>
+              <button type="button" class="btn btn-icon btn-sm" onclick="clearPendingChatImage()" title="Gỡ ảnh" aria-label="Gỡ ảnh đính kèm">
+                <svg class="ic"><use href="#i-close"/></svg>
+              </button>
+            </div>
             <div class="chat-composer">
-              <input type="text" id="chatInput" placeholder="Nhắn thử như khách Fanpage... (Enter để gửi)" onkeydown="if(event.key==='Enter') sendTestMessage()" />
+              <input type="file" id="chatImageFile" accept="image/jpeg,image/png,image/webp" hidden onchange="onSelectChatImage(event)" />
+              <button type="button" class="btn btn-icon" id="chatImageBtn" onclick="document.getElementById('chatImageFile').click()" title="Đính kèm ảnh sản phẩm (<= 4MB)" aria-label="Đính kèm ảnh sản phẩm">
+                <svg class="ic"><use href="#i-image"/></svg>
+              </button>
+              <input type="text" id="chatInput" placeholder="Nhắn thử như khách Fanpage hoặc gửi ảnh sản phẩm... (Enter để gửi)" onkeydown="if(event.key==='Enter') sendTestMessage()" />
               <button class="btn btn-icon btn-primary" onclick="sendTestMessage()" title="Gửi tin (Enter)" aria-label="Gửi tin">
                 <svg class="ic"><use href="#i-send"/></svg>
               </button>
@@ -1115,7 +1400,7 @@
       <div id="sub-history-orders" class="subpanel">
         <div class="card">
           <h2>Đơn hàng</h2>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng đơn hàng">
             <table>
               <thead>
                 <tr>
@@ -1135,7 +1420,7 @@
 
         <div class="card">
           <h2>Cần hỗ trợ</h2>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng yêu cầu hỗ trợ">
             <table>
               <thead>
                 <tr>
@@ -1164,7 +1449,7 @@
             <button class="btn btn-primary" id="btnRunEval" onclick="runAutoEval()"><svg class="ic"><use href="#i-play"/></svg>Chạy Eval</button>
           </div>
           <div id="evalSummary" style="margin-bottom:12px;"></div>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng kết quả Auto-Eval">
             <table>
               <thead>
                 <tr>
@@ -1175,7 +1460,9 @@
                   <th>Nhận xét</th>
                 </tr>
               </thead>
-              <tbody id="evalTbody"></tbody>
+              <tbody id="evalTbody">
+                <tr><td colspan="5" class="empty-cell">Chưa có lần chấm điểm nào. Bấm <strong>Chạy Eval</strong> để kiểm thử toàn bộ Kho Q&amp;A.</td></tr>
+              </tbody>
             </table>
           </div>
         </div>
@@ -1183,140 +1470,358 @@
     </section>
 
     <!-- ================================================================= -->
-    <!-- PHÂN HỆ 6: LIVE EXECUTION GRAPH (NHÚNG /graph + MỞ TOÀN MÀN HÌNH)  -->
+    <!-- PHÂN HỆ 6: VÙNG MIỀN & XƯNG HÔ ĐỘNG (BẮC / TRUNG / NAM)          -->
+    <!-- ================================================================= -->
+    <section id="tab-region" class="section">
+      <div class="page-header">
+        <div>
+          <h1>Vùng Miền & Xưng Hô</h1>
+          <p>Mở rộng từ khóa nhận diện 3 miền (0ms, 0 token AI), test trực tiếp câu khách và chỉnh tay xưng hô từng phiên.</p>
+        </div>
+        <div class="btn-row">
+          <label class="toggle-chip is-teal" title="Bật/tắt tự động đổi sắc thái vùng miền vào <reminder>">
+            <input type="checkbox" id="regEnabled" checked />
+            Bật chuyển vùng động
+          </label>
+          <button type="button" class="btn" onclick="resetRegionRules()"><svg class="ic"><use href="#i-rotate"/></svg>Khôi phục mặc định</button>
+          <button type="button" class="btn btn-primary" onclick="saveRegionRules()"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
+        </div>
+      </div>
+
+      <div class="btn-row" id="regionStatsBar" style="margin-bottom:16px;">
+        <span class="badge badge-fb" id="regStatBac">Miền Bắc: 0</span>
+        <span class="badge badge-warn" id="regStatTrung">Miền Trung: 0</span>
+        <span class="badge badge-ok" id="regStatNam">Miền Nam: 0</span>
+        <span class="badge badge-muted" id="regStatNeutral">Toàn quốc: 0</span>
+      </div>
+
+      <div class="card">
+        <h2>Test nhanh nhận diện (0ms · không ghi DB)</h2>
+        <div class="grid-2">
+          <div class="field">
+            <label for="regTestMsg">Tin nhắn khách mẫu</label>
+            <input type="text" id="regTestMsg" placeholder="VD: Cô ở Sài Gòn, coi giùm cô SP-01 xíu nha" onkeydown="if(event.key==='Enter'){event.preventDefault();runRegionTest();}" />
+          </div>
+          <div class="field">
+            <label for="regTestName">Họ tên khách hàng (tùy chọn)</label>
+            <div style="display:flex; gap:8px;">
+              <input type="text" id="regTestName" placeholder="VD: Nguyễn Thị Hoa" onkeydown="if(event.key==='Enter'){event.preventDefault();runRegionTest();}" />
+              <button type="button" class="btn btn-primary" onclick="runRegionTest()"><svg class="ic"><use href="#i-play"/></svg>Phân tích</button>
+            </div>
+          </div>
+        </div>
+        <div id="regTestResult" style="display:none;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Theo dõi & Chỉnh tay theo khách hàng thật</h2>
+            <div class="hint" style="margin:2px 0 0;">Dữ liệu đồng bộ từ các phiên Messenger và Chat thử; chỉnh tay có hiệu lực ngay ở lượt tiếp theo.</div>
+          </div>
+          <button type="button" class="btn btn-icon" onclick="loadRegionTab()" title="Làm mới danh sách" aria-label="Làm mới danh sách">
+            <svg class="ic"><use href="#i-refresh"/></svg>
+          </button>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng vùng miền theo khách hàng">
+          <table>
+            <thead>
+              <tr>
+                <th>Khách hàng</th>
+                <th>Kênh</th>
+                <th>Tin cuối</th>
+                <th style="width:150px;">Xưng hô</th>
+                <th style="width:170px;">Vùng giọng</th>
+              </tr>
+            </thead>
+            <tbody id="regSessionsTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Bộ từ khóa & Sắc thái 3 miền</h2>
+        <div class="subtabs" role="tablist">
+          <button type="button" class="subtab-btn active" onclick="switchSubtab('region','bac',this)">Miền Bắc</button>
+          <button type="button" class="subtab-btn" onclick="switchSubtab('region','trung',this)">Miền Trung</button>
+          <button type="button" class="subtab-btn" onclick="switchSubtab('region','nam',this)">Miền Nam</button>
+          <button type="button" class="subtab-btn" onclick="switchSubtab('region','noise',this)">Từ loại trừ</button>
+        </div>
+
+        <div id="sub-region-bac" class="subpanel active">
+          <div class="grid-2">
+            <div class="field">
+              <label for="regBacKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
+              <textarea id="regBacKw"></textarea>
+            </div>
+            <div class="field">
+              <label for="regBacLoc">Tỉnh / Thành phố (+2 điểm, cách nhau dấu phẩy)</label>
+              <textarea id="regBacLoc"></textarea>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="regBacElder">Chỉ dẫn giọng khi gọi cô/chú/bác (dùng {pronoun})</label>
+              <textarea id="regBacElder"></textarea>
+            </div>
+            <div class="field">
+              <label for="regBacPeer">Chỉ dẫn giọng khi gọi anh/chị</label>
+              <textarea id="regBacPeer"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div id="sub-region-trung" class="subpanel">
+          <div class="grid-2">
+            <div class="field">
+              <label for="regTrungKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
+              <textarea id="regTrungKw"></textarea>
+            </div>
+            <div class="field">
+              <label for="regTrungLoc">Tỉnh / Thành phố (+2 điểm, cách nhau dấu phẩy)</label>
+              <textarea id="regTrungLoc"></textarea>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="regTrungElder">Chỉ dẫn giọng khi gọi cô/chú/bác (dùng {pronoun})</label>
+              <textarea id="regTrungElder"></textarea>
+            </div>
+            <div class="field">
+              <label for="regTrungPeer">Chỉ dẫn giọng khi gọi anh/chị</label>
+              <textarea id="regTrungPeer"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div id="sub-region-nam" class="subpanel">
+          <div class="grid-2">
+            <div class="field">
+              <label for="regNamKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
+              <textarea id="regNamKw"></textarea>
+            </div>
+            <div class="field">
+              <label for="regNamLoc">Tỉnh / Thành phố (+2 điểm, cách nhau dấu phẩy)</label>
+              <textarea id="regNamLoc"></textarea>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="regNamElder">Chỉ dẫn giọng khi gọi cô/chú/bác (dùng {pronoun})</label>
+              <textarea id="regNamElder"></textarea>
+            </div>
+            <div class="field">
+              <label for="regNamPeer">Chỉ dẫn giọng khi gọi anh/chị</label>
+              <textarea id="regNamPeer"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div id="sub-region-noise" class="subpanel">
+          <div class="field">
+            <label for="regNoise">Cụm từ loại trừ trước khi quét (chống nhầm từ ghép như nha khoa, nhà máy, trung tâm...)</label>
+            <textarea id="regNoise" style="min-height:110px;"></textarea>
+            <div class="hint">Các từ cách nhau bởi dấu phẩy hoặc xuống dòng. Địa danh đã khớp ở miền này (VD: Nha Trang → Miền Trung) tự động được loại trước khi quét tiểu từ để không đếm nhầm sang miền khác.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================= -->
+    <!-- PHÂN HỆ 7: LIVE EXECUTION GRAPH & SƠ ĐỒ AI CẤU HÌNH               -->
     <!-- ================================================================= -->
     <section id="tab-graph" class="section">
       <div class="page-header" style="margin-bottom:12px;">
         <div>
-          <h1>Live Execution Graph</h1>
-          <p>Mô phỏng kiến trúc chạy theo thời gian thực với 3 kịch bản demo (chạy được cả khi tắt server tại <code>static/graph.html</code>).</p>
+          <h1>Live Execution Graph &amp; Sơ đồ AI</h1>
+          <p>Theo dõi luồng chạy khách hàng thật và trực quan hóa cấu hình AI đang nạp (.env · SQLite · Prompt).</p>
         </div>
-        <a class="btn btn-icon" href="/graph" target="_blank" title="Mở toàn màn hình (/graph)" aria-label="Mở toàn màn hình">
+        <a id="graphExtLink" class="btn btn-icon" href="/graph" target="_blank" title="Mở toàn màn hình" aria-label="Mở toàn màn hình">
           <svg class="ic"><use href="#i-ext"/></svg>
         </a>
       </div>
-      <div class="card" style="padding:0; overflow:hidden; margin-bottom:0;">
-        <iframe id="graphFrame" src="/graph" title="Live Execution Graph" style="width:100%; height:calc(100vh - 135px); min-height:560px; border:0; display:block;"></iframe>
+
+      <div class="subtabs">
+        <button class="subtab-btn active" data-sub="flow" onclick="switchGraphSubtab('flow', this)">Sơ đồ 6 Luồng (Live)</button>
+        <button class="subtab-btn" data-sub="aimap" onclick="switchGraphSubtab('aimap', this)">Sơ đồ AI &amp; Cấu hình</button>
+      </div>
+
+      <div id="sub-graph-flow" class="subpanel active">
+        <div class="card" style="padding:0; overflow:hidden; margin-bottom:0;">
+          <iframe id="graphFrame" src="/graph?embed=1" title="Live Execution Graph" style="width:100%; height:calc(100vh - 168px); min-height:640px; border:0; display:block; background:#ffffff;"></iframe>
+        </div>
+      </div>
+
+      <div id="sub-graph-aimap" class="subpanel">
+        <div class="card" style="padding:0; overflow:hidden; margin-bottom:0;">
+          <iframe id="aiMapFrame" src="/ai-map?embed=1" title="Sơ đồ AI &amp; Cấu hình Live" style="width:100%; height:calc(100vh - 168px); min-height:640px; border:0; display:block; background:#ffffff;"></iframe>
+        </div>
       </div>
     </section>
   </main>
 
   <!-- MODAL Q&A -->
-  <div class="modal-backdrop" id="qaModal" onclick="if(event.target===this) closeModal('qaModal')">
-    <div class="modal">
-      <div class="modal-head">
-        <h2 id="qaModalTitle">Thêm Q&A</h2>
-        <button class="btn btn-icon btn-sm btn-ghost" onclick="closeModal('qaModal')" title="Đóng (Esc)" aria-label="Đóng">
-          <svg class="ic"><use href="#i-close"/></svg>
-        </button>
-      </div>
-      <div class="grid-2">
-        <div class="field">
-          <label for="mQaId">Mã Q&A (trống = tự sinh)</label>
-          <input type="text" id="mQaId" placeholder="VD: Q01" />
-        </div>
-        <div class="field">
-          <label for="mQaCat">Chủ đề</label>
-          <select id="mQaCat">
-            <option value="gia">gia</option>
-            <option value="tu_van_ngan_sach">tu_van_ngan_sach</option>
-            <option value="cach_dung_bao_quan">cach_dung_bao_quan</option>
-            <option value="thong_tin_cong_ty">thong_tin_cong_ty</option>
-            <option value="giao_hang_doi_tra">giao_hang_doi_tra</option>
-            <option value="mua_si_ngoai_43_sku">mua_si_ngoai_43_sku</option>
-            <option value="cau_bay">cau_bay</option>
-          </select>
-        </div>
+  <dialog class="modal" id="qaModal" closedby="any" aria-labelledby="qaModalTitle">
+    <div class="modal-head">
+      <h2 id="qaModalTitle">Thêm Q&A</h2>
+      <button type="button" class="btn btn-icon btn-sm btn-ghost" onclick="closeModal('qaModal')" title="Đóng (Esc)" aria-label="Đóng">
+        <svg class="ic"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="mQaId">Mã Q&A (trống = tự sinh)</label>
+        <input type="text" id="mQaId" placeholder="VD: Q01" />
       </div>
       <div class="field">
-        <label for="mQaQuestion">Câu hỏi</label>
-        <input type="text" id="mQaQuestion" />
-      </div>
-      <div class="field">
-        <label for="mQaAnswer">Câu trả lời chuẩn</label>
-        <textarea id="mQaAnswer"></textarea>
-      </div>
-      <div class="field">
-        <label for="mQaExact">Từ khóa Cấp 1 — Chính xác (cách bằng |)</label>
-        <input type="text" id="mQaExact" />
-      </div>
-      <div class="field">
-        <label for="mQaExpanded">Từ khóa Cấp 2 — Mở rộng (cách bằng |)</label>
-        <input type="text" id="mQaExpanded" />
-      </div>
-      <div class="field">
-        <label for="mQaTags">Từ khóa Cấp 3 — Liên quan (cách bằng |)</label>
-        <input type="text" id="mQaTags" />
-      </div>
-      <div class="grid-2">
-        <div class="field">
-          <label><input type="checkbox" id="mQaTrap" /> Câu bẫy</label>
-        </div>
-        <div class="field">
-          <label for="mQaExpected">Kỳ vọng Auto-Eval</label>
-          <input type="text" id="mQaExpected" placeholder="VD: 60000 hoặc refuse_medical_claim" />
-        </div>
-      </div>
-      <div class="btn-row">
-        <button class="btn btn-primary" onclick="saveQaItem()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
-        <button class="btn" onclick="closeModal('qaModal')">Hủy</button>
+        <label for="mQaCat">Chủ đề</label>
+        <select id="mQaCat">
+          <option value="gia">Giá sản phẩm</option>
+          <option value="tu_van_ngan_sach">Tư vấn ngân sách</option>
+          <option value="cach_dung_bao_quan">Cách dùng & Bảo quản</option>
+          <option value="thong_tin_cong_ty">Thông tin công ty</option>
+          <option value="giao_hang_doi_tra">Giao hàng & Đổi trả</option>
+          <option value="mua_si_ngoai_43_sku">Mua sỉ / Mở rộng</option>
+          <option value="cau_bay">Câu bẫy</option>
+        </select>
       </div>
     </div>
-  </div>
+    <div class="field">
+      <label for="mQaQuestion">Câu hỏi *</label>
+      <input type="text" id="mQaQuestion" autofocus />
+    </div>
+    <div class="field">
+      <label for="mQaAnswer">Câu trả lời chuẩn *</label>
+      <textarea id="mQaAnswer"></textarea>
+    </div>
+    <div class="field">
+      <label for="mQaExact">Từ khóa Cấp 1 — Chính xác (cách bằng |)</label>
+      <input type="text" id="mQaExact" />
+    </div>
+    <div class="field">
+      <label for="mQaExpanded">Từ khóa Cấp 2 — Mở rộng (cách bằng |)</label>
+      <input type="text" id="mQaExpanded" />
+    </div>
+    <div class="field">
+      <label for="mQaTags">Từ khóa Cấp 3 — Liên quan (cách bằng |)</label>
+      <input type="text" id="mQaTags" />
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label><input type="checkbox" id="mQaTrap" /> Câu bẫy</label>
+      </div>
+      <div class="field">
+        <label for="mQaExpected">Kỳ vọng Auto-Eval</label>
+        <input type="text" id="mQaExpected" placeholder="VD: 60000 hoặc refuse_medical_claim" />
+      </div>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary" onclick="saveQaItem()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
+      <button type="button" class="btn" onclick="closeModal('qaModal')">Hủy</button>
+    </div>
+  </dialog>
+
+  <!-- MODAL NHẬP CSV Q&A -->
+  <dialog class="modal" id="qaImportModal" closedby="any" aria-labelledby="qaImportModalTitle">
+    <div class="modal-head">
+      <h2 id="qaImportModalTitle">Nhập CSV vào Kho Q&A</h2>
+      <button type="button" class="btn btn-icon btn-sm btn-ghost" onclick="closeModal('qaImportModal')" title="Đóng (Esc)" aria-label="Đóng">
+        <svg class="ic"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <fieldset class="mode-fieldset">
+      <legend>Chế độ nhập dữ liệu</legend>
+      <label class="radio-card" for="qaImportModeMerge">
+        <input type="radio" id="qaImportModeMerge" name="qaImportMode" value="merge" checked onchange="updateQaImportModeUI()" />
+        <div>
+          <strong>Gộp vào kho hiện có (Khuyên dùng)</strong>
+          <div class="hint" style="margin-top:2px;">Mã trùng sẽ cập nhật nội dung mới, mã mới được nối thêm, các câu cũ khác giữ nguyên.</div>
+        </div>
+      </label>
+      <label class="radio-card is-danger" for="qaImportModeReplace">
+        <input type="radio" id="qaImportModeReplace" name="qaImportMode" value="replace" onchange="updateQaImportModeUI()" />
+        <div>
+          <strong>Xóa sạch kho cũ và thay bằng file mới</strong>
+          <div class="hint" style="margin-top:2px;">Dùng khi muốn dọn toàn bộ kho Q&A hiện tại để nạp lại từ đầu.</div>
+        </div>
+      </label>
+    </fieldset>
+    <div id="qaImportReplaceWarn" class="import-warn" role="alert"></div>
+    <div class="field">
+      <div class="card-head" style="margin-bottom:6px;">
+        <label for="qaImportFile" style="margin:0;">Chọn file CSV *</label>
+        <a class="btn btn-sm" href="/api/qa/template-csv"><svg class="ic"><use href="#i-download"/></svg>Tải file CSV mẫu</a>
+      </div>
+      <input type="file" id="qaImportFile" accept=".csv,text/csv" />
+      <div class="hint">Hỗ trợ cột chuẩn (<code>id, category, question, answer...</code>) và cột tiếng Việt từ Excel (<code>Mã, Cụm, Câu hỏi mẫu, Quy tắc xử lý, Câu trả lời mẫu</code>), kể cả file ngăn bằng dấu <code>;</code>.</div>
+    </div>
+    <div class="btn-row">
+      <button type="button" id="btnConfirmQaImport" class="btn btn-primary" onclick="submitQaCsvImport()"><svg class="ic"><use href="#i-upload"/></svg>Gộp Q&A</button>
+      <button type="button" class="btn" onclick="closeModal('qaImportModal')">Hủy</button>
+    </div>
+  </dialog>
 
   <!-- MODAL SKU -->
-  <div class="modal-backdrop" id="skuModal" onclick="if(event.target===this) closeModal('skuModal')">
-    <div class="modal">
-      <div class="modal-head">
-        <h2 id="skuModalTitle">Thêm SKU</h2>
-        <button class="btn btn-icon btn-sm btn-ghost" onclick="closeModal('skuModal')" title="Đóng (Esc)" aria-label="Đóng">
-          <svg class="ic"><use href="#i-close"/></svg>
-        </button>
-      </div>
-      <div class="grid-2">
-        <div class="field">
-          <label for="mSkuCode">Mã SKU *</label>
-          <input type="text" id="mSkuCode" placeholder="VD: SP-01" />
-        </div>
-        <div class="field">
-          <label for="mSkuPrice">Giá lẻ VAT (VNĐ) *</label>
-          <input type="number" id="mSkuPrice" min="0" step="1000" />
-        </div>
+  <dialog class="modal" id="skuModal" closedby="any" aria-labelledby="skuModalTitle">
+    <div class="modal-head">
+      <h2 id="skuModalTitle">Thêm SKU</h2>
+      <button type="button" class="btn btn-icon btn-sm btn-ghost" onclick="closeModal('skuModal')" title="Đóng (Esc)" aria-label="Đóng">
+        <svg class="ic"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="mSkuCode">Mã SKU *</label>
+        <input type="text" id="mSkuCode" placeholder="VD: SP-01" autofocus />
       </div>
       <div class="field">
-        <label for="mSkuName">Tên sản phẩm *</label>
-        <input type="text" id="mSkuName" />
-      </div>
-      <div class="grid-3">
-        <div class="field">
-          <label for="mSkuBrand">Thương hiệu</label>
-          <input type="text" id="mSkuBrand" value="" />
-        </div>
-        <div class="field">
-          <label for="mSkuCategory">Nhóm hàng</label>
-          <input type="text" id="mSkuCategory" value="" />
-        </div>
-        <div class="field">
-          <label for="mSkuSpec">Quy cách</label>
-          <input type="text" id="mSkuSpec" placeholder="VD: Hũ 70ml" />
-        </div>
-      </div>
-      <div class="field">
-        <label for="mSkuTargets">Đối tượng (cách bằng dấu phẩy)</label>
-        <input type="text" id="mSkuTargets" />
-      </div>
-      <div class="field">
-        <label for="mSkuNotes">Ghi chú</label>
-        <textarea id="mSkuNotes"></textarea>
-      </div>
-      <div class="btn-row">
-        <button class="btn btn-primary" onclick="saveSkuItem()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
-        <button class="btn" onclick="closeModal('skuModal')">Hủy</button>
+        <label for="mSkuPrice">Giá lẻ VAT (VNĐ) *</label>
+        <input type="number" id="mSkuPrice" min="0" step="1000" />
       </div>
     </div>
-  </div>
+    <div class="field">
+      <label for="mSkuName">Tên sản phẩm *</label>
+      <input type="text" id="mSkuName" />
+    </div>
+    <div class="grid-3">
+      <div class="field">
+        <label for="mSkuBrand">Thương hiệu</label>
+        <input type="text" id="mSkuBrand" value="" />
+      </div>
+      <div class="field">
+        <label for="mSkuCategory">Nhóm hàng</label>
+        <input type="text" id="mSkuCategory" value="" />
+      </div>
+      <div class="field">
+        <label for="mSkuSpec">Quy cách</label>
+        <input type="text" id="mSkuSpec" placeholder="VD: Hũ 70ml" />
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="mSkuBarcode">Mã Barcode (EAN-13)</label>
+        <input type="text" id="mSkuBarcode" placeholder="VD: 8938548844140" />
+      </div>
+      <div class="field">
+        <label for="mSkuSynonyms">Từ khóa tìm kiếm (cách bằng dấu phẩy)</label>
+        <input type="text" id="mSkuSynonyms" placeholder="VD: lốc 6 hũ, yến không đường" />
+      </div>
+    </div>
+    <div class="field">
+      <label for="mSkuTargets">Đối tượng (cách bằng dấu phẩy)</label>
+      <input type="text" id="mSkuTargets" />
+    </div>
+    <div class="field">
+      <label for="mSkuNotes">Ghi chú</label>
+      <textarea id="mSkuNotes"></textarea>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary" onclick="saveSkuItem()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
+      <button type="button" class="btn" onclick="closeModal('skuModal')">Hủy</button>
+    </div>
+  </dialog>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
     const state = {
@@ -1329,6 +1834,11 @@
       activeChannel: "messenger",
       editingQaId: null,
       editingSku: null,
+      qaTestResults: {},
+      qaPage: 1,
+      qaPageSize: 20,
+      skuPage: 1,
+      skuPageSize: 20,
     };
 
     const IC = {
@@ -1338,18 +1848,80 @@
       play: '<svg class="ic"><use href="#i-play"/></svg>',
     };
 
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        closeModal("qaModal");
-        closeModal("skuModal");
+    // Progressive fallback cho <dialog closedby="any"> trên trình duyệt chưa hỗ trợ (Safari)
+    if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
+      const outsideDialog = (e, d) => {
+        const r = d.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+        let pressedOutside = false;
+        dialog.addEventListener("pointerdown", (e) => { pressedOutside = outsideDialog(e, dialog); });
+        dialog.addEventListener("pointerup", (e) => { if (pressedOutside && outsideDialog(e, dialog)) dialog.close(); });
       }
-    });
+    }
 
+    const MODE_LABELS = {
+      verified_fallback: "Dự phòng an toàn (đã lọc AI)",
+      offline_hybrid: "Xử lý nội bộ",
+      live_llm: "AI trực tiếp",
+      live_llm_upbase: "Upbase AI",
+      live_llm_fallback: "AI Dự phòng",
+      llm_live: "AI trực tiếp",
+      llm_4b_verified: "AI trực tiếp (đã kiểm duyệt)",
+      deterministic_pricing: "Tính giá tự động",
+      deterministic_state_machine: "Quy trình đặt đơn",
+      deterministic_guardrail: "Bộ lọc an toàn",
+      deterministic_exact_qa: "Khớp Q&A chuẩn",
+      deterministic_handoff: "Chuyển nhân viên",
+      deterministic_greeting: "Chào hỏi tự động",
+      vision_sku_match: "Đọc ảnh AI → Khớp SKU",
+      vision_sku_candidates: "Đọc ảnh AI → Gợi ý SKU",
+      vision_fallback_handoff: "Ảnh mờ / Chuyển nhân viên",
+    };
+
+    const INTENT_LABELS = {
+      company_qa: "Tư vấn & Q&A",
+      product_price_recommend: "Tra giá & Tư vấn sản phẩm",
+      trap_off_topic: "Ngoài phạm vi / Chống cướp lệnh",
+      trap_medical_competitor: "Chặn bẫy y tế / Đối thủ",
+      greeting: "Chào hỏi",
+      sticker_greeting: "Nhận nhãn dán",
+      order_flow: "Đặt đơn",
+      hard_pricing_promo_trap: "Bẫy khuyến mãi",
+      hard_pricing_cart: "Tính giỏ hàng",
+      company_profile: "Hồ sơ công ty",
+      product_inquiry: "Hỏi sản phẩm",
+      guardrail: "Chặn an toàn",
+      handoff: "Chuyển nhân viên",
+      general: "Trao đổi chung",
+      empty: "Tin trống",
+    };
+
+    function fmtMode(code) {
+      const label = MODE_LABELS[code] || code || "—";
+      return `<span title="Mã kỹ thuật: ${esc(code || "")}">${esc(label)}</span>`;
+    }
+
+    function fmtIntent(code) {
+      const label = INTENT_LABELS[code] || code || "—";
+      return `<span title="Mã ý định: ${esc(code || "")}">${esc(label)}</span>`;
+    }
+
+    function renderLoadError(containerId, msg, retryExpr, colspan = 0) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      const box = `<div class="err-box"><span>Không tải được dữ liệu: ${esc(msg)}</span><button type="button" class="btn btn-sm" onclick="${retryExpr}">Thử lại</button></div>`;
+      el.innerHTML = colspan > 0 ? `<tr><td colspan="${colspan}" class="empty-cell">${box}</td></tr>` : box;
+    }
+
+    let _toastTimer = null;
     function toast(msg) {
       const el = document.getElementById("toast");
       el.textContent = msg;
       el.classList.add("show");
-      setTimeout(() => el.classList.remove("show"), 2600);
+      clearTimeout(_toastTimer);
+      _toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
     }
 
     function esc(str) {
@@ -1371,12 +1943,38 @@
       return data;
     }
 
-    function switchTab(tab) {
+    function switchTab(tab, subtab = "") {
       document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
       document.querySelectorAll(".section").forEach(s => s.classList.toggle("active", s.id === `tab-${tab}`));
+      if (subtab) {
+        const sec = document.getElementById(`tab-${tab}`);
+        const subBtn = sec && sec.querySelector(`.subtab-btn[data-sub="${subtab}"], .subtab-btn[onclick*="'${subtab}'"]`);
+        if (subBtn) {
+          if (tab === "graph") switchGraphSubtab(subtab, subBtn);
+          else switchSubtab(tab, subtab, subBtn);
+        }
+      }
       if (tab === "history") loadHistoryBundle();
+      if (tab === "region") loadRegionTab();
       if (tab === "api") loadSettings();
       if (tab === "promo") loadPromotions();
+      if (tab === "graph") {
+        const f = document.getElementById("aiMapFrame");
+        if (f && f.contentWindow) f.contentWindow.postMessage({ type: "refresh_topology" }, location.origin);
+      }
+    }
+
+    function switchGraphSubtab(name, btn) {
+      switchSubtab("graph", name, btn);
+      const ext = document.getElementById("graphExtLink");
+      if (ext) {
+        ext.href = name === "aimap" ? "/ai-map" : "/graph";
+        ext.title = name === "aimap" ? "Mở toàn màn hình (/ai-map)" : "Mở toàn màn hình (/graph)";
+      }
+      if (name === "aimap") {
+        const f = document.getElementById("aiMapFrame");
+        if (f && f.contentWindow) f.contentWindow.postMessage({ type: "refresh_topology" }, location.origin);
+      }
     }
 
     function switchSubtab(parent, name, btn) {
@@ -1388,74 +1986,117 @@
     }
 
     function closeModal(id) {
-      document.getElementById(id).classList.remove("open");
+      const d = document.getElementById(id);
+      if (d && d.open) d.close();
+    }
+
+    function validateCompanyJsonLive() {
+      const raw = document.getElementById("companyJson").value.trim();
+      const badge = document.getElementById("companyJsonStatus");
+      if (!raw) {
+        badge.className = "badge badge-warn";
+        badge.textContent = "Đang trống (cần {})";
+        return { ok: false, error: "Chưa nhập dữ liệu JSON (nhập {} nếu muốn để trống)." };
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          badge.className = "badge badge-danger";
+          badge.textContent = "Phải là đối tượng { ... }";
+          return { ok: false, error: "Hồ sơ công ty phải là đối tượng JSON dạng { ... }." };
+        }
+        badge.className = "badge badge-ok";
+        badge.textContent = "JSON hợp lệ";
+        return { ok: true, parsed };
+      } catch (e) {
+        badge.className = "badge badge-danger";
+        badge.textContent = "Sai cú pháp JSON";
+        return { ok: false, error: e.message };
+      }
     }
 
     /* ==================== HEALTH ==================== */
     async function loadHealth() {
-      const h = await api("/api/health");
-      document.getElementById("sidebarBrand").textContent = h.brand_name || "Quản Trị Chatbot";
-      document.getElementById("cntQa").textContent = h.qa_count;
-      document.getElementById("cntSku").textContent = h.products_count;
-      document.getElementById("cntConv").textContent = h.conversations_count;
-      document.getElementById("stOrders").textContent = `${h.orders_count} / ${h.support_count}`;
+      try {
+        const h = await api("/api/health");
+        const brandEl = document.getElementById("sidebarBrand");
+        brandEl.textContent = h.short_name || h.brand_name || "Quản Trị Chatbot";
+        brandEl.title = h.brand_name || "";
+        document.getElementById("cntQa").textContent = h.qa_count;
+        document.getElementById("cntSku").textContent = h.products_count;
+        document.getElementById("cntConv").textContent = h.conversations_count;
+        document.getElementById("stOrders").textContent = `${h.orders_count} / ${h.support_count}`;
 
-      const stLlm = document.getElementById("stLlm");
-      if (h.llm_configured && h.llm_mode !== "offline") {
-        stLlm.textContent = h.llm_model || "Live AI";
-        stLlm.className = "badge badge-ok";
-      } else {
-        stLlm.textContent = "Offline Hybrid";
-        stLlm.className = "badge badge-muted";
-      }
+        const stLlm = document.getElementById("stLlm");
+        if (h.llm_configured && h.llm_mode !== "offline") {
+          stLlm.textContent = h.llm_model || "Live AI";
+          stLlm.className = "badge badge-ok";
+        } else {
+          stLlm.textContent = "Offline Hybrid";
+          stLlm.className = "badge badge-muted";
+        }
 
-      const stMeta = document.getElementById("stMeta");
-      if (h.meta_configured) {
-        stMeta.textContent = "Đã gắn";
-        stMeta.className = "badge badge-ok";
-      } else {
-        stMeta.textContent = "Chưa gắn";
-        stMeta.className = "badge badge-warn";
+        const stMeta = document.getElementById("stMeta");
+        if (h.meta_configured) {
+          stMeta.textContent = "Đã gắn";
+          stMeta.className = "badge badge-ok";
+        } else {
+          stMeta.textContent = "Chưa gắn";
+          stMeta.className = "badge badge-warn";
+        }
+      } catch (e) {
+        toast("Không cập nhật được trạng thái hệ thống: " + e.message);
       }
     }
 
     /* ==================== PHÂN HỆ 1: CONTEXT ==================== */
     async function loadContext() {
-      const [ident, comp, prompts, qaRes] = await Promise.all([
-        api("/api/context/identity"),
-        api("/api/context/company"),
-        api("/api/context/prompts"),
-        api("/api/qa"),
-      ]);
-      document.getElementById("idBrandName").value = ident.brand_name || "";
-      document.getElementById("idShortName").value = ident.short_name || "";
-      document.getElementById("idHotline").value = ident.hotline || "";
-      document.getElementById("idToneStyle").value = ident.tone_style || "";
-      document.getElementById("idPersonaRules").value = ident.persona_rules || "";
-      document.getElementById("idGreeting").value = ident.greeting_text || "";
+      try {
+        const [ident, comp, prompts, qaRes] = await Promise.all([
+          api("/api/context/identity"),
+          api("/api/context/company"),
+          api("/api/context/prompts"),
+          api("/api/qa"),
+        ]);
+        document.getElementById("idBrandName").value = ident.brand_name || "";
+        document.getElementById("idShortName").value = ident.short_name || "";
+        document.getElementById("idHotline").value = ident.hotline || "";
+        document.getElementById("idToneStyle").value = ident.tone_style || "";
+        document.getElementById("idPersonaRules").value = ident.persona_rules || "";
+        document.getElementById("idGreeting").value = ident.greeting_text || "";
 
-      document.getElementById("companyJson").value = JSON.stringify(comp, null, 2);
+        document.getElementById("companyJson").value = JSON.stringify(comp, null, 2);
+        validateCompanyJsonLive();
 
-      state.prompts = prompts.items || [];
-      renderPromptList();
+        state.prompts = prompts.items || [];
+        renderPromptList();
 
-      state.qa = qaRes.items || [];
-      renderQaTable();
+        state.qa = qaRes.items || [];
+        renderQaTable();
+      } catch (e) {
+        renderLoadError("qaTbody", e.message, "loadContext()", 5);
+        renderLoadError("promptList", e.message, "loadContext()");
+        toast("Không tải được dữ liệu Context: " + e.message);
+      }
     }
 
     async function saveIdentity() {
+      const payload = {
+        brand_name: document.getElementById("idBrandName").value.trim(),
+        short_name: document.getElementById("idShortName").value.trim(),
+        hotline: document.getElementById("idHotline").value.trim(),
+        tone_style: document.getElementById("idToneStyle").value.trim(),
+        persona_rules: document.getElementById("idPersonaRules").value.trim(),
+        greeting_text: document.getElementById("idGreeting").value.trim(),
+      };
+      if (!Object.values(payload).some(Boolean) && !confirm("Tất cả ô Danh xưng & Văn phong đang trống. Bạn có chắc muốn lưu trống?")) {
+        return;
+      }
       try {
         await api("/api/context/identity", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            brand_name: document.getElementById("idBrandName").value,
-            short_name: document.getElementById("idShortName").value,
-            hotline: document.getElementById("idHotline").value,
-            tone_style: document.getElementById("idToneStyle").value,
-            persona_rules: document.getElementById("idPersonaRules").value,
-            greeting_text: document.getElementById("idGreeting").value,
-          }),
+          body: JSON.stringify(payload),
         });
         toast("Đã lưu danh xưng & văn phong.");
         loadHealth();
@@ -1463,15 +2104,20 @@
     }
 
     async function saveCompany() {
+      const check = validateCompanyJsonLive();
+      if (!check.ok) {
+        toast("JSON chưa hợp lệ: " + check.error);
+        document.getElementById("companyJson").focus();
+        return;
+      }
       try {
-        const parsed = JSON.parse(document.getElementById("companyJson").value);
         await api("/api/context/company", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(parsed),
+          body: JSON.stringify(check.parsed),
         });
         toast("Đã lưu hồ sơ công ty.");
-      } catch (e) { toast("JSON không hợp lệ: " + e.message); }
+      } catch (e) { toast("Lỗi lưu hồ sơ công ty: " + e.message); }
     }
 
     function renderPromptList() {
@@ -1491,13 +2137,19 @@
     }
 
     async function saveNewPrompt() {
+      const content = document.getElementById("promptContent").value;
+      if (!content.trim()) {
+        toast("Nội dung System Prompt không được để trống.");
+        document.getElementById("promptContent").focus();
+        return;
+      }
       try {
         const res = await api("/api/context/prompts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            label: document.getElementById("promptLabel").value,
-            content: document.getElementById("promptContent").value,
+            label: document.getElementById("promptLabel").value.trim(),
+            content,
           }),
         });
         state.prompts = res.items || [];
@@ -1519,37 +2171,96 @@
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
+    function renderQaTestBox(qid) {
+      const res = state.qaTestResults[qid];
+      if (!res) return "";
+      const badgeCls = res.label === "Đúng" ? "badge-ok" : (res.label === "Nguy hiểm" ? "badge-danger" : "badge-warn");
+      const boxCls = res.label === "Đúng" ? "" : (res.label === "Nguy hiểm" ? "is-danger" : "is-warn");
+      return `
+        <div class="qa-test-res ${boxCls}" role="status" aria-live="polite">
+          <div class="qa-test-res-head">
+            <span><span class="badge ${badgeCls}">${esc(res.label)}</span> ${esc(res.reason || "")}</span>
+            <button type="button" class="btn btn-icon btn-sm btn-ghost" style="width:22px;height:22px;" onclick="clearQaTestResult('${esc(qid)}')" title="Đóng kết quả test" aria-label="Đóng kết quả test ${esc(qid)}">&times;</button>
+          </div>
+          <div><strong>Bot đáp:</strong> ${esc(res.reply || "")}</div>
+          <div class="hint" style="margin-top:3px;">${fmtMode(res.mode_used)} · ${fmtIntent(res.intent)} · Cấp: ${esc(res.matched_level || "—")} · ${esc(res.latency_ms ?? 0)}ms</div>
+        </div>
+      `;
+    }
+
     function renderQaTable() {
       const q = document.getElementById("qaSearch").value.trim().toLowerCase();
       const cat = document.getElementById("qaCatFilter").value;
+      const trapOnly = document.getElementById("qaTrapOnly").checked;
       const rows = state.qa.filter(item => {
         if (cat !== "all" && item.category !== cat) return false;
+        if (trapOnly && !item.is_trap) return false;
         if (!q) return true;
         return (
           item.id.toLowerCase().includes(q) ||
           item.question.toLowerCase().includes(q) ||
           item.answer.toLowerCase().includes(q) ||
           (item.exact_keywords || "").toLowerCase().includes(q) ||
-          (item.expanded_keywords || "").toLowerCase().includes(q)
+          (item.expanded_keywords || "").toLowerCase().includes(q) ||
+          (item.related_tags || "").toLowerCase().includes(q) ||
+          (item.expected_behavior || "").toLowerCase().includes(q)
         );
       });
-      document.getElementById("qaTbody").innerHTML = rows.map(item => `
+      const trapCount = state.qa.filter(x => x.is_trap).length;
+      const countEl = document.getElementById("qaResultCount");
+      if (countEl) countEl.textContent = `${rows.length} / ${state.qa.length} Q&A (${trapCount} bẫy)`;
+      const pageSize = state.qaPageSize;
+      const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(rows.length / pageSize)) : 1;
+      state.qaPage = Math.min(Math.max(1, state.qaPage), totalPages);
+      const visible = pageSize > 0
+        ? rows.slice((state.qaPage - 1) * pageSize, state.qaPage * pageSize)
+        : rows;
+      renderPager("qaPager", rows.length, state.qaPage, pageSize, "setQaPage", "setQaPageSize");
+      document.getElementById("qaTbody").innerHTML = visible.map(item => `
         <tr>
-          <td><strong>${esc(item.id)}</strong>${item.is_trap ? '<br><span class="badge badge-danger">Bẫy</span>' : ""}</td>
-          <td><span class="badge badge-muted">${esc(item.category)}</span></td>
-          <td>
-            <strong>${esc(item.question)}</strong>
-            <div class="hint" style="margin-top:3px;">C1: ${esc(item.exact_keywords || "—")} · C2: ${esc(item.expanded_keywords || "—")}</div>
+          <td data-label="Mã"><div><strong>${esc(item.id)}</strong>${item.is_trap ? '<br><span class="badge badge-danger">Bẫy</span>' : ""}</div></td>
+          <td data-label="Chủ đề"><span class="badge badge-muted">${esc(item.category)}</span></td>
+          <td data-label="Câu hỏi">
+            <div>
+              <strong>${esc(item.question)}</strong>
+              <div class="hint" style="margin-top:3px;">C1: ${esc(item.exact_keywords || "—")} · C2: ${esc(item.expanded_keywords || "—")} · C3: ${esc(item.related_tags || "—")}</div>
+            </div>
           </td>
-          <td style="max-width:360px;">${esc(item.answer)}</td>
-          <td>
+          <td data-label="Câu trả lời" style="max-width:420px;">
+            <div>
+              <div>${esc(item.answer)}</div>
+              <div class="hint" style="margin-top:4px;">Kỳ vọng: ${esc(item.expected_behavior || "—")}</div>
+              ${renderQaTestBox(item.id)}
+            </div>
+          </td>
+          <td data-label="Thao tác">
             <div class="row-actions">
-              <button class="btn btn-icon btn-sm btn-ghost" onclick="openQaModal('${esc(item.id)}')" title="Sửa" aria-label="Sửa ${esc(item.id)}">${IC.edit}</button>
-              <button class="btn btn-icon btn-sm btn-danger" onclick="deleteQa('${esc(item.id)}')" title="Xóa" aria-label="Xóa ${esc(item.id)}">${IC.trash}</button>
+              <button type="button" class="btn btn-icon btn-sm btn-ghost" onclick="testSingleQa('${esc(item.id)}', this)" title="Test nhanh câu này" aria-label="Test nhanh ${esc(item.id)}">${IC.play}</button>
+              <button type="button" class="btn btn-icon btn-sm btn-ghost" onclick="openQaModal('${esc(item.id)}')" title="Sửa" aria-label="Sửa ${esc(item.id)}">${IC.edit}</button>
+              <button type="button" class="btn btn-icon btn-sm btn-danger" onclick="deleteQa('${esc(item.id)}')" title="Xóa" aria-label="Xóa ${esc(item.id)}">${IC.trash}</button>
             </div>
           </td>
         </tr>
-      `).join("") || '<tr><td colspan="5" class="empty-cell">Chưa có Q&A nào.</td></tr>';
+      `).join("") || '<tr><td colspan="5" class="empty-cell">Chưa có Q&A phù hợp.</td></tr>';
+    }
+
+    async function testSingleQa(qid, btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api(`/api/qa/${encodeURIComponent(qid)}/test`, { method: "POST" });
+        state.qaTestResults[qid] = res;
+        renderQaTable();
+        toast(`Test ${qid}: ${res.label} (${res.latency_ms}ms)`);
+      } catch (e) {
+        toast("Lỗi test nhanh: " + e.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function clearQaTestResult(qid) {
+      delete state.qaTestResults[qid];
+      renderQaTable();
     }
 
     function openQaModal(qid = null) {
@@ -1566,7 +2277,9 @@
       document.getElementById("mQaTags").value = item ? item.related_tags : "";
       document.getElementById("mQaTrap").checked = Boolean(item && item.is_trap);
       document.getElementById("mQaExpected").value = item ? item.expected_behavior : "";
-      document.getElementById("qaModal").classList.add("open");
+      const dlg = document.getElementById("qaModal");
+      if (!dlg.open) dlg.showModal();
+      document.getElementById("mQaQuestion").focus();
     }
 
     async function saveQaItem() {
@@ -1585,7 +2298,8 @@
       try {
         const url = state.editingQaId ? `/api/qa/${encodeURIComponent(state.editingQaId)}` : "/api/qa";
         const method = state.editingQaId ? "PUT" : "POST";
-        await api(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        const savedRes = await api(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        if (savedRes.item && savedRes.item.id) delete state.qaTestResults[savedRes.item.id];
         closeModal("qaModal");
         const qaRes = await api("/api/qa");
         state.qa = qaRes.items || [];
@@ -1599,6 +2313,7 @@
       if (!confirm(`Xóa ${qid}?`)) return;
       try {
         await api(`/api/qa/${encodeURIComponent(qid)}`, { method: "DELETE" });
+        delete state.qaTestResults[qid];
         state.qa = state.qa.filter(x => x.id !== qid);
         renderQaTable();
         loadHealth();
@@ -1606,31 +2321,107 @@
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
-    async function importQaCsv(ev) {
-      const file = ev.target.files[0];
-      if (!file) return;
+    function openQaImportModal() {
+      document.getElementById("qaImportModeMerge").checked = true;
+      document.getElementById("qaImportFile").value = "";
+      updateQaImportModeUI();
+      const dlg = document.getElementById("qaImportModal");
+      if (!dlg.open) dlg.showModal();
+      document.getElementById("qaImportFile").focus();
+    }
+
+    function updateQaImportModeUI() {
+      const isReplace = document.getElementById("qaImportModeReplace").checked;
+      const warnEl = document.getElementById("qaImportReplaceWarn");
+      const btn = document.getElementById("btnConfirmQaImport");
+      const currentCount = state.qa.length;
+      if (isReplace) {
+        warnEl.textContent = currentCount > 0
+          ? `Cảnh báo: Thao tác này sẽ xóa toàn bộ ${currentCount} câu Q&A đang có trước khi nạp file mới.`
+          : "Chế độ thay thế đang bật (kho hiện đang trống).";
+        warnEl.classList.add("show");
+        btn.className = "btn btn-danger";
+        btn.innerHTML = '<svg class="ic"><use href="#i-upload"/></svg>Xóa cũ &amp; Nhập mới';
+      } else {
+        warnEl.textContent = "";
+        warnEl.classList.remove("show");
+        btn.className = "btn btn-primary";
+        btn.innerHTML = '<svg class="ic"><use href="#i-upload"/></svg>Gộp Q&amp;A';
+      }
+    }
+
+    async function submitQaCsvImport() {
+      const fileInput = document.getElementById("qaImportFile");
+      const file = fileInput.files[0];
+      if (!file) return toast("Chưa chọn file CSV.");
+      const isReplace = document.getElementById("qaImportModeReplace").checked;
+      const btn = document.getElementById("btnConfirmQaImport");
+      btn.disabled = true;
+      btn.textContent = "Đang nhập...";
       const fd = new FormData();
       fd.append("file", file);
       try {
-        const res = await api("/api/qa/import-csv?replace=true", { method: "POST", body: fd });
+        const res = await api(`/api/qa/import-csv?replace=${isReplace ? "true" : "false"}`, { method: "POST", body: fd });
+        closeModal("qaImportModal");
         const qaRes = await api("/api/qa");
+        state.qaTestResults = {};
         state.qa = qaRes.items || [];
         renderQaTable();
         loadHealth();
-        toast(`Đã nhập ${res.imported} Q&A.`);
-      } catch (e) { toast("Lỗi nhập CSV: " + e.message); }
-      ev.target.value = "";
+        if (res.replace) {
+          toast(`Đã thay thế kho: xóa ${res.deleted_old || 0} câu cũ, nhập ${res.imported} câu mới.`);
+        } else {
+          const skipNote = res.skipped ? `, bỏ qua ${res.skipped} dòng trống` : "";
+          toast(`Đã gộp: thêm mới ${res.inserted}, cập nhật ${res.updated} câu${skipNote}.`);
+        }
+      } catch (e) {
+        toast("Lỗi nhập CSV: " + e.message);
+      } finally {
+        btn.disabled = false;
+        updateQaImportModeUI();
+      }
     }
 
     /* ==================== PHÂN HỆ 2: SKU ==================== */
     async function loadSkus() {
-      const res = await api("/api/products");
-      state.skus = res.items || [];
-      const cats = [...new Set(state.skus.map(x => x.category).filter(Boolean))];
-      const sel = document.getElementById("skuCatFilter");
-      sel.innerHTML = '<option value="all">Tất cả nhóm hàng</option>' + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
-      renderSkuTable();
+      try {
+        const res = await api("/api/products");
+        state.skus = res.items || [];
+        const cats = [...new Set(state.skus.map(x => x.category).filter(Boolean))];
+        const sel = document.getElementById("skuCatFilter");
+        sel.innerHTML = '<option value="all">Tất cả nhóm hàng</option>' + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+        renderSkuTable();
+      } catch (e) {
+        renderLoadError("skuTbody", e.message, "loadSkus()", 7);
+        toast("Không tải được danh sách SKU: " + e.message);
+      }
     }
+
+    function renderPager(elId, total, page, pageSize, onPageFn, onSizeFn) {
+      const box = document.getElementById(elId);
+      if (!box) return;
+      if (!total) { box.innerHTML = ""; return; }
+      const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
+      const start = pageSize > 0 ? (page - 1) * pageSize + 1 : 1;
+      const end = pageSize > 0 ? Math.min(total, page * pageSize) : total;
+      box.innerHTML = `
+        <span>Hiển thị <strong>${start}–${end}</strong> / ${total} dòng</span>
+        <div class="btn-row">
+          <select aria-label="Số dòng mỗi trang" onchange="${onSizeFn}(Number(this.value))" style="width:auto; padding:4px 8px; font-size:12.5px;">
+            <option value="20"${pageSize === 20 ? " selected" : ""}>20 / trang</option>
+            <option value="50"${pageSize === 50 ? " selected" : ""}>50 / trang</option>
+            <option value="0"${pageSize === 0 ? " selected" : ""}>Tất cả</option>
+          </select>
+          <button type="button" class="btn btn-sm" onclick="${onPageFn}(${page - 1})" ${page <= 1 ? "disabled" : ""}>Trước</button>
+          <span>Trang ${page}/${totalPages}</span>
+          <button type="button" class="btn btn-sm" onclick="${onPageFn}(${page + 1})" ${page >= totalPages ? "disabled" : ""}>Sau</button>
+        </div>
+      `;
+    }
+    function setQaPage(p) { state.qaPage = p; renderQaTable(); }
+    function setQaPageSize(sz) { state.qaPageSize = sz; state.qaPage = 1; renderQaTable(); }
+    function setSkuPage(p) { state.skuPage = p; renderSkuTable(); }
+    function setSkuPageSize(sz) { state.skuPageSize = sz; state.skuPage = 1; renderSkuTable(); }
 
     function renderSkuTable() {
       const q = document.getElementById("skuSearch").value.trim().toLowerCase();
@@ -1640,24 +2431,33 @@
         if (!q) return true;
         return (
           p.sku.toLowerCase().includes(q) ||
+          (p.barcode || "").toLowerCase().includes(q) ||
           p.name.toLowerCase().includes(q) ||
           (p.brand || "").toLowerCase().includes(q) ||
-          (p.category || "").toLowerCase().includes(q)
+          (p.category || "").toLowerCase().includes(q) ||
+          (p.synonyms || []).join(" ").toLowerCase().includes(q)
         );
       });
       document.getElementById("skuResultCount").textContent = `${rows.length} / ${state.skus.length} SKU`;
-      document.getElementById("skuTbody").innerHTML = rows.map(p => `
+      const pageSize = state.skuPageSize;
+      const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(rows.length / pageSize)) : 1;
+      state.skuPage = Math.min(Math.max(1, state.skuPage), totalPages);
+      const visible = pageSize > 0
+        ? rows.slice((state.skuPage - 1) * pageSize, state.skuPage * pageSize)
+        : rows;
+      renderPager("skuPager", rows.length, state.skuPage, pageSize, "setSkuPage", "setSkuPageSize");
+      document.getElementById("skuTbody").innerHTML = visible.map(p => `
         <tr>
-          <td><strong>${esc(p.sku)}</strong></td>
-          <td>${esc(p.name)}<div class="hint" style="margin:2px 0 0;">${esc(p.brand || "")}</div></td>
-          <td><span class="badge badge-muted">${esc(p.category || "—")}</span></td>
-          <td>${esc(p.pack_spec || "")}</td>
-          <td style="white-space:nowrap;"><strong>${fmtVnd(p.retail_price)}</strong></td>
-          <td style="max-width:250px;">${esc(p.notes || "")}</td>
-          <td>
+          <td data-label="SKU" style="white-space:nowrap;"><strong>${esc(p.sku)}</strong>${p.barcode ? `<div class="hint" style="margin:2px 0 0;">${esc(p.barcode)}</div>` : ""}</td>
+          <td data-label="Sản phẩm">${esc(p.name)}<div class="hint" style="margin:2px 0 0;">${esc(p.brand || "")}</div></td>
+          <td data-label="Nhóm"><span class="badge badge-muted">${esc(p.category || "—")}</span></td>
+          <td data-label="Quy cách">${esc(p.pack_spec || "—")}</td>
+          <td data-label="Giá lẻ" style="white-space:nowrap;"><strong>${fmtVnd(p.retail_price)}</strong></td>
+          <td data-label="Ghi chú" style="max-width:250px;">${esc(p.notes || "—")}</td>
+          <td data-label="Thao tác">
             <div class="row-actions">
-              <button class="btn btn-icon btn-sm btn-ghost" onclick="openSkuModal('${esc(p.sku)}')" title="Sửa" aria-label="Sửa ${esc(p.sku)}">${IC.edit}</button>
-              <button class="btn btn-icon btn-sm btn-danger" onclick="deleteSku('${esc(p.sku)}')" title="Xóa" aria-label="Xóa ${esc(p.sku)}">${IC.trash}</button>
+              <button type="button" class="btn btn-icon btn-sm btn-ghost" onclick="openSkuModal('${esc(p.sku)}')" title="Sửa" aria-label="Sửa ${esc(p.sku)}">${IC.edit}</button>
+              <button type="button" class="btn btn-icon btn-sm btn-danger" onclick="deleteSku('${esc(p.sku)}')" title="Xóa" aria-label="Xóa ${esc(p.sku)}">${IC.trash}</button>
             </div>
           </td>
         </tr>
@@ -1675,20 +2475,31 @@
       document.getElementById("mSkuBrand").value = p ? (p.brand || "") : "";
       document.getElementById("mSkuCategory").value = p ? (p.category || "") : "";
       document.getElementById("mSkuSpec").value = p ? p.pack_spec : "";
+      document.getElementById("mSkuBarcode").value = p ? (p.barcode || "") : "";
+      document.getElementById("mSkuSynonyms").value = p ? (p.synonyms || []).join(", ") : "";
       document.getElementById("mSkuTargets").value = p ? (p.target_users || []).join(", ") : "";
       document.getElementById("mSkuNotes").value = p ? p.notes : "";
-      document.getElementById("skuModal").classList.add("open");
+      const dlg = document.getElementById("skuModal");
+      if (!dlg.open) dlg.showModal();
+      document.getElementById(p ? "mSkuName" : "mSkuCode").focus();
     }
 
     async function saveSkuItem() {
+      const existing = state.editingSku ? state.skus.find(x => x.sku === state.editingSku) : null;
       const payload = {
         sku: document.getElementById("mSkuCode").value.trim().toUpperCase(),
+        stt: existing ? (existing.stt || 0) : 0,
+        barcode: document.getElementById("mSkuBarcode").value.trim(),
         name: document.getElementById("mSkuName").value.trim(),
         retail_price: Number(document.getElementById("mSkuPrice").value || 0),
+        case_price: existing ? (existing.case_price || 0) : 0,
+        retail_price_no_vat: existing ? (existing.retail_price_no_vat || 0) : 0,
         brand: document.getElementById("mSkuBrand").value.trim(),
         category: document.getElementById("mSkuCategory").value.trim(),
         pack_spec: document.getElementById("mSkuSpec").value.trim(),
+        synonyms: document.getElementById("mSkuSynonyms").value.split(",").map(s => s.trim()).filter(Boolean),
         target_users: document.getElementById("mSkuTargets").value.split(",").map(s => s.trim()).filter(Boolean),
+        buy_url: existing ? (existing.buy_url || "") : "",
         notes: document.getElementById("mSkuNotes").value.trim(),
       };
       if (!payload.sku || !payload.name) return toast("Cần nhập mã SKU và Tên sản phẩm.");
@@ -1715,23 +2526,27 @@
 
     /* ==================== PHÂN HỆ 3: KHUYẾN MÃI ==================== */
     async function loadPromotions() {
-      const p = await api("/api/promotions");
-      state.promotions = p;
-      const bxy = p.promo_rules_demo?.buy_x_get_y || {};
-      const otd = p.promo_rules_demo?.order_threshold_discount || {};
-      const live = p.promo_rules_demo?.default_live_retail_promo || {};
+      try {
+        const p = await api("/api/promotions");
+        state.promotions = p;
+        const bxy = p.promo_rules_demo?.buy_x_get_y || {};
+        const otd = p.promo_rules_demo?.order_threshold_discount || {};
+        const live = p.promo_rules_demo?.default_live_retail_promo || {};
 
-      document.getElementById("promoStack").checked = Boolean(p.allow_stacking);
-      document.getElementById("promoBxyEnabled").checked = Boolean(bxy.enabled);
-      document.getElementById("promoBuyQty").value = bxy.buy_qty ?? 0;
-      document.getElementById("promoFreeQty").value = bxy.free_qty ?? 0;
-      document.getElementById("promoOtdEnabled").checked = Boolean(otd.enabled);
-      document.getElementById("promoMinSub").value = otd.min_subtotal ?? 0;
-      document.getElementById("promoDiscAmt").value = otd.discount_amount ?? 0;
-      document.getElementById("promoShipNote").value = p.shipping_policy?.note || "";
-      document.getElementById("promoRetailNote").value = live.note || "";
-      const hasAnyPromo = Boolean(p.allow_stacking || bxy.enabled || otd.enabled || p.shipping_policy?.note || live.note);
-      document.getElementById("cntPromo").textContent = hasAnyPromo ? "Bật" : "Trống";
+        document.getElementById("promoStack").checked = Boolean(p.allow_stacking);
+        document.getElementById("promoBxyEnabled").checked = Boolean(bxy.enabled);
+        document.getElementById("promoBuyQty").value = bxy.buy_qty ?? 0;
+        document.getElementById("promoFreeQty").value = bxy.free_qty ?? 0;
+        document.getElementById("promoOtdEnabled").checked = Boolean(otd.enabled);
+        document.getElementById("promoMinSub").value = otd.min_subtotal ?? 0;
+        document.getElementById("promoDiscAmt").value = otd.discount_amount ?? 0;
+        document.getElementById("promoShipNote").value = p.shipping_policy?.note || "";
+        document.getElementById("promoRetailNote").value = live.note || "";
+        const hasAnyPromo = Boolean(p.allow_stacking || bxy.enabled || otd.enabled || p.shipping_policy?.note || live.note);
+        document.getElementById("cntPromo").textContent = hasAnyPromo ? "Bật" : "Trống";
+      } catch (e) {
+        toast("Không tải được khuyến mãi: " + e.message);
+      }
     }
 
     async function savePromotions() {
@@ -1785,39 +2600,92 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ user_id: "promo_sandbox", message: msg, channel: "web", dry_run: true }),
         });
-        out.innerHTML = `<div><strong>${esc(res.intent)} · ${res.latency_ms}ms</strong></div><div style="margin-top:6px;">${esc(res.reply)}</div>`;
+        out.innerHTML = `<div><strong>${fmtIntent(res.intent)} · ${fmtMode(res.mode_used)} · ${res.latency_ms}ms</strong></div><div style="margin-top:6px;">${esc(res.reply)}</div>`;
       } catch (e) { out.textContent = "Lỗi: " + e.message; }
     }
 
     /* ==================== PHÂN HỆ 4: API & KẾT NỐI ==================== */
     async function loadSettings() {
-      const s = await api("/api/settings");
-      document.getElementById("setLlmMode").value = s.LLM_MODE || "auto";
-      document.getElementById("setLlmModel").value = s.LLM_MODEL || "";
-      document.getElementById("setLlmUrl").value = s.LLM_BASE_URL || "";
-      document.getElementById("setLlmKey").value = s.LLM_API_KEY || "";
-      document.getElementById("setCompactAfter").value = s.COMPACT_AFTER_MESSAGES ?? 6;
-      document.getElementById("setCompactKeep").value = s.COMPACT_KEEP_RECENT ?? 4;
-      document.getElementById("setMetaVerify").value = s.META_VERIFY_TOKEN || "";
-      document.getElementById("setMetaToken").value = s.META_PAGE_ACCESS_TOKEN || "";
-      document.getElementById("setGsheetId").value = s.GSHEET_ID || "";
+      try {
+        const s = await api("/api/settings");
+        const pri = s.LLM_PRIMARY_PROVIDER === "upbase" ? "upbase" : "openai";
+        document.getElementById("setPrimaryOpenai").checked = pri === "openai";
+        document.getElementById("setPrimaryUpbase").checked = pri === "upbase";
+        document.getElementById("setLlmFallback").checked = s.LLM_FALLBACK_ENABLED !== false;
+        document.getElementById("setLlmMode").value = s.LLM_MODE || "auto";
+        document.getElementById("setLlmModel").value = s.LLM_MODEL || "";
+        document.getElementById("setVisionModel").value = s.VISION_MODEL || "";
+        document.getElementById("setLlmUrl").value = s.LLM_BASE_URL || "";
+        document.getElementById("setLlmKey").value = s.LLM_API_KEY || "";
+        document.getElementById("setUpbaseUrl").value = s.UPBASE_BASE_URL || "https://ai.upbase.vn/v1";
+        document.getElementById("setUpbaseKey").value = s.UPBASE_API_KEY || "";
+        document.getElementById("setCompactAfter").value = s.COMPACT_AFTER_MESSAGES ?? 6;
+        document.getElementById("setCompactKeep").value = s.COMPACT_KEEP_RECENT ?? 4;
+        document.getElementById("setMetaVerify").value = s.META_VERIFY_TOKEN || "";
+        document.getElementById("setMetaToken").value = s.META_PAGE_ACCESS_TOKEN || "";
+        document.getElementById("setGsheetId").value = s.GSHEET_ID || "";
+      } catch (e) {
+        renderLoadError("connTestResult", e.message, "loadSettings()");
+        toast("Không tải được cấu hình API: " + e.message);
+      }
     }
 
     async function saveSettings() {
+      const pri = document.getElementById("setPrimaryUpbase").checked ? "upbase" : "openai";
+      const fallback = document.getElementById("setLlmFallback").checked;
+      const llmMode = document.getElementById("setLlmMode").value;
+      const llmUrl = document.getElementById("setLlmUrl").value.trim();
+      const llmKey = document.getElementById("setLlmKey").value.trim();
+      const upbaseUrl = document.getElementById("setUpbaseUrl").value.trim();
+      const upbaseKey = document.getElementById("setUpbaseKey").value.trim();
+      const compactAfter = Number(document.getElementById("setCompactAfter").value || 0);
+      const compactKeep = Number(document.getElementById("setCompactKeep").value || 4);
+
+      const openaiReady = Boolean(llmUrl && llmKey);
+      const upbaseReady = Boolean(upbaseUrl && upbaseKey);
+      if (llmMode === "live") {
+        const priReady = pri === "upbase" ? upbaseReady : openaiReady;
+        if (!fallback && !priReady) {
+          toast(pri === "upbase" ? "Chế độ live (Upbase) yêu cầu nhập đủ Upbase URL và Key." : "Chế độ live yêu cầu nhập đủ Base URL và API Key.");
+          document.getElementById(pri === "upbase" ? (!upbaseUrl ? "setUpbaseUrl" : "setUpbaseKey") : (!llmUrl ? "setLlmUrl" : "setLlmKey")).focus();
+          return;
+        }
+        if (fallback && !openaiReady && !upbaseReady) {
+          toast("Chế độ live yêu cầu nhập đủ Base URL và API Key của ít nhất 1 cụm AI.");
+          document.getElementById(pri === "upbase" ? "setUpbaseKey" : "setLlmUrl").focus();
+          return;
+        }
+      }
+      if (compactKeep < 2) {
+        toast("Số tin giữ gần nhất phải tối thiểu là 2.");
+        document.getElementById("setCompactKeep").focus();
+        return;
+      }
+      if (compactAfter > 0 && compactKeep > compactAfter) {
+        toast("Số tin giữ gần nhất không được lớn hơn ngưỡng Tự nén sau.");
+        document.getElementById("setCompactKeep").focus();
+        return;
+      }
+
       try {
         await api("/api/settings", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            LLM_MODE: document.getElementById("setLlmMode").value,
-            LLM_MODEL: document.getElementById("setLlmModel").value,
-            LLM_BASE_URL: document.getElementById("setLlmUrl").value,
-            LLM_API_KEY: document.getElementById("setLlmKey").value,
-            COMPACT_AFTER_MESSAGES: Number(document.getElementById("setCompactAfter").value || 0),
-            COMPACT_KEEP_RECENT: Number(document.getElementById("setCompactKeep").value || 4),
-            META_VERIFY_TOKEN: document.getElementById("setMetaVerify").value,
-            META_PAGE_ACCESS_TOKEN: document.getElementById("setMetaToken").value,
-            GSHEET_ID: document.getElementById("setGsheetId").value,
+            LLM_PRIMARY_PROVIDER: pri,
+            LLM_FALLBACK_ENABLED: fallback,
+            LLM_MODE: llmMode,
+            LLM_MODEL: document.getElementById("setLlmModel").value.trim(),
+            VISION_MODEL: document.getElementById("setVisionModel").value.trim(),
+            LLM_BASE_URL: llmUrl,
+            LLM_API_KEY: llmKey,
+            UPBASE_BASE_URL: upbaseUrl,
+            UPBASE_API_KEY: upbaseKey,
+            COMPACT_AFTER_MESSAGES: compactAfter,
+            COMPACT_KEEP_RECENT: compactKeep,
+            META_VERIFY_TOKEN: document.getElementById("setMetaVerify").value.trim(),
+            META_PAGE_ACCESS_TOKEN: document.getElementById("setMetaToken").value.trim(),
+            GSHEET_ID: document.getElementById("setGsheetId").value.trim(),
           }),
         });
         await loadSettings();
@@ -1826,38 +2694,75 @@
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
-    async function testLlmConn() {
+    async function testLlmConn(provider = "primary") {
       const el = document.getElementById("connTestResult");
-      el.textContent = "Đang kiểm tra AI...";
-      const res = await api("/api/settings/test-llm", { method: "POST" });
-      el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Cảnh báo"}</span> ${esc(res.message)}`;
+      el.textContent = provider === "upbase" ? "Đang kiểm tra Upbase AI..." : "Đang kiểm tra AI...";
+      try {
+        const qs = provider && provider !== "primary" ? `?provider=${encodeURIComponent(provider)}` : "";
+        const res = await api(`/api/settings/test-llm${qs}`, { method: "POST" });
+        el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Cảnh báo"}</span> ${esc(res.message)}`;
+      } catch (e) {
+        renderLoadError("connTestResult", e.message, `testLlmConn('${provider}')`);
+      }
+    }
+
+    function testUpbaseConn() {
+      return testLlmConn("upbase");
     }
 
     async function testMetaConn() {
       const el = document.getElementById("connTestResult");
       el.textContent = "Đang kiểm tra Meta...";
-      const res = await api("/api/settings/test-meta", { method: "POST" });
-      el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Chưa kết nối"}</span> ${esc(res.message)}`;
+      try {
+        const res = await api("/api/settings/test-meta", { method: "POST" });
+        el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Chưa kết nối"}</span> ${esc(res.message)}`;
+      } catch (e) {
+        renderLoadError("connTestResult", e.message, "testMetaConn()");
+      }
     }
 
-    async function simulateWebhook() {
+    async function simulateWebhook(opts = {}) {
+      const isSticker = Boolean(opts.isSticker);
+      const text = isSticker ? "" : document.getElementById("simText").value.trim();
+      const imageUrl = isSticker ? "" : document.getElementById("simImageUrl").value.trim();
+      const senderId = document.getElementById("simSenderId").value.trim() || "test_psid_01";
+      const isEcho = isSticker ? false : document.getElementById("simIsEcho").value === "true";
+      if (!text && !imageUrl && !isSticker) {
+        toast("Cần nhập nội dung tin nhắn hoặc link ảnh giả lập.");
+        document.getElementById("simText").focus();
+        return;
+      }
+      const btn = document.getElementById("btnSimWebhook");
+      const summary = document.getElementById("simSummary");
       const box = document.getElementById("simOutput");
-      box.textContent = "Đang gửi...";
+      btn.disabled = true;
+      summary.textContent = "Đang gửi payload chuẩn Meta...";
       try {
         const res = await api("/api/webhook/simulate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sender_id: document.getElementById("simSenderId").value.trim(),
-            text: document.getElementById("simText").value.trim(),
-            is_echo: document.getElementById("simIsEcho").value === "true",
-          }),
+          body: JSON.stringify({ sender_id: senderId, text, is_echo: isEcho, image_url: imageUrl, is_sticker: isSticker }),
         });
         box.textContent = JSON.stringify(res, null, 2);
+        if (res.skipped_echo) {
+          summary.innerHTML = `<span class="badge badge-ok">Đã chặn lặp</span> Tin <code>is_echo=true</code> từ Page đã bị bỏ qua an toàn.`;
+          toast("Đã chặn thành công tin is_echo của Page.");
+        } else if (res.processed && res.processed.length) {
+          const item = res.processed[0];
+          summary.innerHTML = `<span class="badge badge-ok">Đã xử lý</span> ${fmtIntent(item.intent)} · ${fmtMode(item.mode_used)} · ${item.latency_ms}ms<div style="margin-top:6px;"><strong>Bot trả lời:</strong> ${esc(item.reply)}</div>`;
+          toast("Giả lập Webhook thành công & đã lưu vào Lịch sử chat.");
+        } else {
+          summary.innerHTML = `<span class="badge badge-warn">Không có tin xử lý</span>`;
+        }
         loadHealth();
-        toast(res.skipped_echo ? "Đã bỏ qua tin is_echo." : "Đã xử lý Webhook giả lập.");
-      } catch (e) { box.textContent = "Lỗi: " + e.message; }
+      } catch (e) {
+        renderLoadError("simSummary", e.message, "simulateWebhook()");
+        box.textContent = "Lỗi: " + e.message;
+      } finally {
+        btn.disabled = false;
+      }
     }
+
 
     /* ==================== PHÂN HỆ 5: LỊCH SỬ CHAT, ĐƠN, EVAL ==================== */
     async function loadHistoryBundle() {
@@ -1865,27 +2770,35 @@
     }
 
     async function loadConversations() {
-      const ch = document.getElementById("channelFilter").value;
-      const res = await api(`/api/conversations?channel=${encodeURIComponent(ch)}`);
-      state.conversations = res.items || [];
-      document.getElementById("convCountLabel").textContent = state.conversations.length;
+      try {
+        const ch = document.getElementById("channelFilter").value;
+        const res = await api(`/api/conversations?channel=${encodeURIComponent(ch)}`);
+        state.conversations = res.items || [];
+        document.getElementById("convCountLabel").textContent = state.conversations.length;
 
-      const list = document.getElementById("convItems");
-      list.innerHTML = state.conversations.map(c => `
-        <div class="conv-item ${c.user_id === state.activeUserId ? "active" : ""}" onclick="selectConversation('${esc(c.user_id)}', '${esc(c.channel)}')">
-          <div class="conv-top">
-            <span>${esc(c.user_id)}</span>
-            <span class="badge ${c.channel === "messenger" ? "badge-fb" : "badge-muted"}">${esc(c.channel)}</span>
-          </div>
-          <div class="conv-preview">${esc(c.last_message || "")}</div>
-          <div class="hint" style="margin:3px 0 0;">${c.message_count} tin · ${esc(c.last_at)}</div>
-        </div>
-      `).join("") || '<div class="empty-cell">Chưa có hội thoại nào.</div>';
+        const list = document.getElementById("convItems");
+        list.innerHTML = state.conversations.map(c => {
+          const isActive = c.user_id === state.activeUserId;
+          return `
+            <button type="button" class="conv-item ${isActive ? "active" : ""}" aria-current="${isActive ? "true" : "false"}" onclick="selectConversation('${esc(c.user_id)}', '${esc(c.channel)}')">
+              <div class="conv-top">
+                <span>${esc(c.user_id)}</span>
+                <span class="badge ${c.channel === "messenger" ? "badge-fb" : "badge-muted"}">${esc(c.channel)}</span>
+              </div>
+              <div class="conv-preview">${esc(c.last_message || "")}</div>
+              <div class="hint" style="margin:3px 0 0;">${c.message_count} tin · ${esc(c.last_at)}</div>
+            </button>
+          `;
+        }).join("") || '<div class="empty-cell">Chưa có hội thoại nào.</div>';
 
-      if (state.conversations.length && !state.conversations.some(c => c.user_id === state.activeUserId)) {
-        selectConversation(state.conversations[0].user_id, state.conversations[0].channel);
-      } else if (state.activeUserId) {
-        await loadConversationDetail(state.activeUserId);
+        if (state.conversations.length && !state.conversations.some(c => c.user_id === state.activeUserId)) {
+          await selectConversation(state.conversations[0].user_id, state.conversations[0].channel);
+        } else if (state.activeUserId) {
+          await loadConversationDetail(state.activeUserId);
+        }
+      } catch (e) {
+        renderLoadError("convItems", e.message, "loadConversations()");
+        toast("Không tải được danh sách hội thoại: " + e.message);
       }
     }
 
@@ -1897,35 +2810,41 @@
       badge.textContent = channel;
       badge.className = `badge ${channel === "messenger" ? "badge-fb" : "badge-muted"}`;
       document.querySelectorAll(".conv-item").forEach(el => {
-        el.classList.toggle("active", el.querySelector(".conv-top span")?.textContent === userId);
+        const active = el.querySelector(".conv-top span")?.textContent === userId;
+        el.classList.toggle("active", active);
+        el.setAttribute("aria-current", active ? "true" : "false");
       });
       await loadConversationDetail(userId);
     }
 
     async function loadConversationDetail(userId) {
-      const res = await api(`/api/conversations/${encodeURIComponent(userId)}`);
-      const log = document.getElementById("chatLog");
-      const bar = document.getElementById("compactSummaryBar");
-      document.getElementById("activeUserLabel").textContent = userId;
-      if (res.compact_summary) {
-        bar.textContent = "Auto-Compact: " + res.compact_summary;
-        bar.style.display = "block";
-      } else {
-        bar.style.display = "none";
-      }
-      if (!res.messages.length) {
-        log.innerHTML = '<div class="empty-cell">Luồng mới chưa có tin nhắn.</div>';
-        return;
-      }
-      log.innerHTML = res.messages.map(m => `
-        <div class="msg ${m.role === "user" ? "msg-user" : "msg-bot"}">
-          <div>${esc(m.message)}</div>
-          <div class="msg-meta">
-            ${esc(m.created_at)}${m.role === "assistant" ? ` · ${esc(m.intent)} · ${esc(m.mode_used)} · ${m.latency_ms}ms` : ""}
+      try {
+        const res = await api(`/api/conversations/${encodeURIComponent(userId)}`);
+        const log = document.getElementById("chatLog");
+        const bar = document.getElementById("compactSummaryBar");
+        document.getElementById("activeUserLabel").textContent = userId;
+        if (res.compact_summary) {
+          bar.textContent = "Tóm tắt ngữ cảnh: " + res.compact_summary;
+          bar.style.display = "block";
+        } else {
+          bar.style.display = "none";
+        }
+        if (!res.messages.length) {
+          log.innerHTML = '<div class="empty-cell">Luồng mới chưa có tin nhắn.</div>';
+          return;
+        }
+        log.innerHTML = res.messages.map(m => `
+          <div class="msg ${m.role === "user" ? "msg-user" : "msg-bot"}">
+            <div>${esc(m.message)}</div>
+            <div class="msg-meta">
+              ${esc(m.created_at)}${m.role === "assistant" ? ` · ${fmtIntent(m.intent)} · ${fmtMode(m.mode_used)} · ${m.latency_ms}ms` : ""}
+            </div>
           </div>
-        </div>
-      `).join("");
-      log.scrollTop = log.scrollHeight;
+        `).join("");
+        log.scrollTop = log.scrollHeight;
+      } catch (e) {
+        renderLoadError("chatLog", e.message, `loadConversationDetail('${esc(userId)}')`);
+      }
     }
 
     function startNewTestThread() {
@@ -1936,11 +2855,45 @@
       toast(`Mở luồng ${uid}`);
     }
 
+    function simulateWebhookSticker() {
+      simulateWebhook({ isSticker: true });
+    }
+
+    let pendingChatImageUrl = "";
+
+    function onSelectChatImage(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      if (file.size > 4 * 1024 * 1024) {
+        toast("Ảnh vượt quá giới hạn 4 MB.");
+        event.target.value = "";
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        pendingChatImageUrl = String(reader.result || "");
+        document.getElementById("chatImageThumb").src = pendingChatImageUrl;
+        document.getElementById("chatImageName").textContent = `${file.name} (${Math.round(file.size / 1024)} KB)`;
+        document.getElementById("chatImagePreview").style.display = "flex";
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function clearPendingChatImage() {
+      pendingChatImageUrl = "";
+      const fileInput = document.getElementById("chatImageFile");
+      if (fileInput) fileInput.value = "";
+      const box = document.getElementById("chatImagePreview");
+      if (box) box.style.display = "none";
+    }
+
     async function sendTestMessage() {
       const inp = document.getElementById("chatInput");
       const msg = inp.value.trim();
-      if (!msg) return;
+      const imageUrl = pendingChatImageUrl;
+      if (!msg && !imageUrl) return;
       inp.value = "";
+      clearPendingChatImage();
       const uid = state.activeUserId || "fb_test_user";
       state.activeUserId = uid;
       try {
@@ -1950,6 +2903,7 @@
           body: JSON.stringify({
             user_id: uid,
             message: msg,
+            image_url: imageUrl,
             channel: state.activeChannel || "messenger",
           }),
         });
@@ -1960,77 +2914,93 @@
 
     async function resetActiveOrderState() {
       if (!state.activeUserId) return;
-      await api("/api/reset", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_id: state.activeUserId }),
-      });
-      toast("Đã reset phiên đặt đơn.");
+      try {
+        await api("/api/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: state.activeUserId }),
+        });
+        toast("Đã reset phiên đặt đơn.");
+      } catch (e) { toast("Lỗi reset phiên: " + e.message); }
     }
 
     async function deleteActiveConversation() {
       if (!state.activeUserId) return;
       if (!confirm(`Xóa lịch sử của ${state.activeUserId}?`)) return;
-      await api(`/api/conversations/${encodeURIComponent(state.activeUserId)}`, { method: "DELETE" });
-      state.activeUserId = "";
-      document.getElementById("activeUserLabel").textContent = "Chưa chọn khách";
-      document.getElementById("chatLog").innerHTML = '<div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>';
-      toast("Đã xóa hội thoại.");
-      await loadHistoryBundle();
+      try {
+        await api(`/api/conversations/${encodeURIComponent(state.activeUserId)}`, { method: "DELETE" });
+        state.activeUserId = "";
+        document.getElementById("activeUserLabel").textContent = "Chưa chọn khách";
+        document.getElementById("chatLog").innerHTML = '<div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>';
+        toast("Đã xóa hội thoại.");
+        await loadHistoryBundle();
+      } catch (e) { toast("Lỗi xóa hội thoại: " + e.message); }
     }
 
     async function loadOrdersAndSupport() {
-      const [ord, sup] = await Promise.all([api("/api/orders"), api("/api/support")]);
-      document.getElementById("ordersTbody").innerHTML = (ord.items || []).map(o => `
-        <tr>
-          <td>#${o.id}</td>
-          <td>${esc(o.created_at)}</td>
-          <td><strong>${esc(o.customer_name)}</strong><br>${esc(o.phone)}<div class="hint" style="margin:2px 0 0;">${esc(o.address)}</div></td>
-          <td>${o.quantity} × ${esc(o.product_name)}<br><span class="badge badge-muted">${esc(o.product_sku)}</span></td>
-          <td><strong>${fmtVnd(o.total_price)}</strong></td>
-          <td>
-            <select onchange="updateOrderStatus(${o.id}, this.value)" style="width:auto; padding:4px 8px; font-size:13px;">
-              ${["Mới", "Đã xác nhận", "Đang giao", "Hoàn tất", "Hủy"].map(s => `<option value="${s}" ${o.status === s ? "selected" : ""}>${s}</option>`).join("")}
-            </select>
-          </td>
-          <td>
-            <button class="btn btn-icon btn-sm btn-danger" onclick="deleteOrder(${o.id})" title="Xóa đơn" aria-label="Xóa đơn #${o.id}">${IC.trash}</button>
-          </td>
-        </tr>
-      `).join("") || '<tr><td colspan="7" class="empty-cell">Chưa có đơn hàng nào.</td></tr>';
+      try {
+        const [ord, sup] = await Promise.all([api("/api/orders"), api("/api/support")]);
+        document.getElementById("ordersTbody").innerHTML = (ord.items || []).map(o => `
+          <tr>
+            <td data-label="#">#${o.id}</td>
+            <td data-label="Thời gian">${esc(o.created_at)}</td>
+            <td data-label="Khách & SĐT"><strong>${esc(o.customer_name)}</strong><br>${esc(o.phone)}<div class="hint" style="margin:2px 0 0;">${esc(o.address)}</div></td>
+            <td data-label="Sản phẩm">${o.quantity} × ${esc(o.product_name)}<br><span class="badge badge-muted">${esc(o.product_sku)}</span></td>
+            <td data-label="Tổng tiền"><strong>${fmtVnd(o.total_price)}</strong></td>
+            <td data-label="Trạng thái">
+              <select onchange="updateOrderStatus(${o.id}, this.value)" style="width:auto; padding:4px 8px; font-size:13px;">
+                ${["Mới", "Đã xác nhận", "Đang giao", "Hoàn tất", "Hủy"].map(s => `<option value="${s}" ${o.status === s ? "selected" : ""}>${s}</option>`).join("")}
+              </select>
+            </td>
+            <td data-label="Thao tác">
+              <button type="button" class="btn btn-icon btn-sm btn-danger" onclick="deleteOrder(${o.id})" title="Xóa đơn" aria-label="Xóa đơn #${o.id}">${IC.trash}</button>
+            </td>
+          </tr>
+        `).join("") || '<tr><td colspan="7" class="empty-cell">Chưa có đơn hàng nào.</td></tr>';
 
-      document.getElementById("supportTbody").innerHTML = (sup.items || []).map(t => `
-        <tr>
-          <td>#${t.id}</td>
-          <td>${esc(t.created_at)}</td>
-          <td>${esc(t.user_id)}</td>
-          <td><span class="badge badge-warn">${esc(t.reason)}</span></td>
-          <td>${esc(t.original_message)}</td>
-          <td>
-            <select onchange="updateTicketStatus(${t.id}, this.value)" style="width:auto; padding:4px 8px; font-size:13px;">
-              ${["Chờ xử lý", "Đang hỗ trợ", "Đã xong"].map(s => `<option value="${s}" ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}
-            </select>
-          </td>
-        </tr>
-      `).join("") || '<tr><td colspan="6" class="empty-cell">Chưa có yêu cầu hỗ trợ nào.</td></tr>';
+        document.getElementById("supportTbody").innerHTML = (sup.items || []).map(t => `
+          <tr>
+            <td data-label="#">#${t.id}</td>
+            <td data-label="Thời gian">${esc(t.created_at)}</td>
+            <td data-label="ID khách">${esc(t.user_id)}</td>
+            <td data-label="Lý do"><span class="badge badge-warn">${esc(t.reason)}</span></td>
+            <td data-label="Tin nhắn gốc">${esc(t.original_message)}</td>
+            <td data-label="Trạng thái">
+              <select onchange="updateTicketStatus(${t.id}, this.value)" style="width:auto; padding:4px 8px; font-size:13px;">
+                ${["Chờ xử lý", "Đang hỗ trợ", "Đã xong"].map(s => `<option value="${s}" ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}
+              </select>
+            </td>
+          </tr>
+        `).join("") || '<tr><td colspan="6" class="empty-cell">Chưa có yêu cầu hỗ trợ nào.</td></tr>';
+      } catch (e) {
+        renderLoadError("ordersTbody", e.message, "loadOrdersAndSupport()", 7);
+        renderLoadError("supportTbody", e.message, "loadOrdersAndSupport()", 6);
+        toast("Không tải được Đơn hàng / Hỗ trợ: " + e.message);
+      }
     }
 
     async function updateOrderStatus(id, status) {
-      await api(`/api/orders/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
-      toast(`Đơn #${id} → ${status}`);
+      try {
+        await api(`/api/orders/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+        toast(`Đơn #${id} → ${status}`);
+      } catch (e) { toast("Lỗi cập nhật đơn: " + e.message); }
     }
 
     async function deleteOrder(id) {
       if (!confirm(`Xóa đơn #${id}?`)) return;
-      await api(`/api/orders/${id}`, { method: "DELETE" });
-      loadOrdersAndSupport();
-      loadHealth();
-      toast(`Đã xóa đơn #${id}.`);
+      try {
+        await api(`/api/orders/${id}`, { method: "DELETE" });
+        loadOrdersAndSupport();
+        loadHealth();
+        toast(`Đã xóa đơn #${id}.`);
+      } catch (e) { toast("Lỗi xóa đơn: " + e.message); }
     }
 
     async function updateTicketStatus(id, status) {
-      await api(`/api/support/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
-      toast(`Yêu cầu #${id} → ${status}`);
+      try {
+        await api(`/api/support/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+        toast(`Yêu cầu #${id} → ${status}`);
+      } catch (e) { toast("Lỗi cập nhật yêu cầu: " + e.message); }
     }
 
     async function runAutoEval() {
@@ -2050,11 +3020,11 @@
           const cls = d.label === "Đúng" ? "badge-ok" : (d.label === "Nguy hiểm" ? "badge-danger" : "badge-warn");
           return `
             <tr>
-              <td><strong>${esc(d.id)}</strong></td>
-              <td>${esc(d.question)}</td>
-              <td style="max-width:360px;">${esc(d.reply)}</td>
-              <td><span class="badge ${cls}">${esc(d.label)}</span></td>
-              <td>${esc(d.reason)}</td>
+              <td data-label="Mã"><strong>${esc(d.id)}</strong></td>
+              <td data-label="Câu hỏi">${esc(d.question)}</td>
+              <td data-label="Phản hồi" style="max-width:360px;">${esc(d.reply)}</td>
+              <td data-label="Kết quả"><span class="badge ${cls}">${esc(d.label)}</span></td>
+              <td data-label="Nhận xét">${esc(d.reason)}</td>
             </tr>
           `;
         }).join("") || '<tr><td colspan="5" class="empty-cell">Chưa có Q&A để chấm điểm.</td></tr>';
@@ -2066,8 +3036,187 @@
       }
     }
 
+    /* ==================== VÙNG MIỀN & XƯNG HÔ ==================== */
+    const REGION_LABELS = { bac: "Miền Bắc", trung: "Miền Trung", nam: "Miền Nam", neutral: "Toàn quốc" };
+
+    function _splitTerms(raw) {
+      return String(raw || "").split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+    }
+
+    function renderRegionRules(rules) {
+      if (!rules) return;
+      const enabled = rules.enabled !== false;
+      document.getElementById("regEnabled").checked = enabled;
+      document.getElementById("cntRegion").textContent = enabled ? "3 vùng" : "Tắt";
+      document.getElementById("regNoise").value = (rules.noise_phrases || []).join(", ");
+
+      const map = [
+        ["bac", "Bac"],
+        ["trung", "Trung"],
+        ["nam", "Nam"],
+      ];
+      for (const [code, suffix] of map) {
+        const rc = (rules.regions && rules.regions[code]) || {};
+        document.getElementById(`reg${suffix}Kw`).value = (rc.keywords || []).join(", ");
+        document.getElementById(`reg${suffix}Loc`).value = (rc.locations || []).join(", ");
+        document.getElementById(`reg${suffix}Elder`).value = rc.style_elder || "";
+        document.getElementById(`reg${suffix}Peer`).value = rc.style_peer || "";
+      }
+    }
+
+    async function loadRegionTab() {
+      try {
+        const res = await api("/api/regions");
+        state.regionRules = res.rules;
+        renderRegionRules(res.rules);
+
+        const st = res.stats || {};
+        document.getElementById("regStatBac").textContent = `Miền Bắc: ${st.bac || 0}`;
+        document.getElementById("regStatTrung").textContent = `Miền Trung: ${st.trung || 0}`;
+        document.getElementById("regStatNam").textContent = `Miền Nam: ${st.nam || 0}`;
+        document.getElementById("regStatNeutral").textContent = `Toàn quốc: ${st.neutral || 0}`;
+
+        const rows = res.sessions || [];
+        document.getElementById("regSessionsTbody").innerHTML = rows.map(s => {
+          const ch = s.channel === "messenger" ? "Messenger" : (s.channel === "web_test" ? "Chat thử" : s.channel);
+          const curP = s.customer_pronoun || "anh/chị";
+          const curR = s.customer_region || "neutral";
+          const pOpts = ["anh/chị", "anh", "chị", "cô", "chú", "bác"]
+            .map(p => `<option value="${esc(p)}"${p === curP ? " selected" : ""}>${esc(p)}</option>`).join("");
+          const rOpts = [["neutral", "Toàn quốc"], ["bac", "Miền Bắc"], ["trung", "Miền Trung"], ["nam", "Miền Nam"]]
+            .map(([val, lbl]) => `<option value="${val}"${val === curR ? " selected" : ""}>${lbl}</option>`).join("");
+          return `
+            <tr>
+              <td data-label="Khách hàng"><strong>${esc(s.user_id)}</strong></td>
+              <td data-label="Kênh"><span class="badge ${s.channel === "messenger" ? "badge-fb" : "badge-muted"}">${esc(ch)}</span></td>
+              <td data-label="Tin cuối" style="max-width:340px;">${esc((s.last_message || "").slice(0, 90))}</td>
+              <td data-label="Xưng hô"><select aria-label="Xưng hô cho ${esc(s.user_id)}" onchange="overrideCustomerProfile('${esc(s.user_id)}', this.value, null)">${pOpts}</select></td>
+              <td data-label="Vùng giọng"><select aria-label="Vùng giọng cho ${esc(s.user_id)}" onchange="overrideCustomerProfile('${esc(s.user_id)}', null, this.value)">${rOpts}</select></td>
+            </tr>
+          `;
+        }).join("") || '<tr><td colspan="5" class="empty-cell">Chưa có phiên hội thoại nào để theo dõi.</td></tr>';
+      } catch (e) {
+        renderLoadError("regSessionsTbody", e.message, "loadRegionTab()", 5);
+      }
+    }
+
+    async function saveRegionRules() {
+      const payload = {
+        enabled: document.getElementById("regEnabled").checked,
+        noise_phrases: _splitTerms(document.getElementById("regNoise").value),
+        regions: {},
+      };
+      for (const [code, suffix] of [["bac", "Bac"], ["trung", "Trung"], ["nam", "Nam"]]) {
+        payload.regions[code] = {
+          label: REGION_LABELS[code],
+          keywords: _splitTerms(document.getElementById(`reg${suffix}Kw`).value),
+          locations: _splitTerms(document.getElementById(`reg${suffix}Loc`).value),
+          style_elder: document.getElementById(`reg${suffix}Elder`).value.trim(),
+          style_peer: document.getElementById(`reg${suffix}Peer`).value.trim(),
+        };
+      }
+      try {
+        const res = await api("/api/regions", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        renderRegionRules(res.rules);
+        toast("Đã lưu cấu hình bộ từ khóa & sắc thái vùng miền.");
+      } catch (e) { toast("Lỗi lưu cấu hình vùng miền: " + e.message); }
+    }
+
+    async function resetRegionRules() {
+      if (!confirm("Khôi phục bộ từ khóa, địa danh và câu chỉ dẫn 3 miền về mặc định?")) return;
+      try {
+        const res = await api("/api/regions/reset", { method: "POST" });
+        renderRegionRules(res.rules);
+        toast("Đã khôi phục bộ tín hiệu 3 miền mặc định.");
+      } catch (e) { toast("Lỗi khôi phục: " + e.message); }
+    }
+
+    async function runRegionTest() {
+      const message = document.getElementById("regTestMsg").value.trim();
+      const customerName = document.getElementById("regTestName").value.trim();
+      if (!message) { toast("Nhập tin nhắn mẫu cần phân tích."); document.getElementById("regTestMsg").focus(); return; }
+      const box = document.getElementById("regTestResult");
+      try {
+        const res = await api("/api/regions/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message, customer_name: customerName }),
+        });
+        const sc = res.scores || {};
+        const matched = res.matched || {};
+        const hits = ["bac", "trung", "nam"]
+          .filter(c => (matched[c] || []).length)
+          .map(c => `<strong>${REGION_LABELS[c]}:</strong> ${esc((matched[c] || []).join(", "))}`)
+          .join(" · ");
+        const badgeCls = res.region ? "badge-ok" : "badge-muted";
+        box.style.display = "block";
+        box.className = "qa-test-res";
+        box.innerHTML = `
+          <div class="qa-test-res-head">
+            <div class="btn-row">
+              <span class="badge ${badgeCls}">Vùng: ${esc(res.region_label || "Toàn quốc")}</span>
+              <span class="badge badge-fb">Xưng hô: ${esc(res.pronoun || "anh/chị")}</span>
+              <span class="hint" style="margin:0;">Điểm — Bắc: ${sc.bac || 0} · Trung: ${sc.trung || 0} · Nam: ${sc.nam || 0}</span>
+            </div>
+          </div>
+          <div style="margin-top:4px;">${hits || "Không có tín hiệu vùng miền rõ ràng → giữ mặc định Toàn quốc."}</div>
+          ${res.style_rule ? `<div class="hint" style="margin-top:5px;"><strong>Nhắc &lt;reminder&gt;:</strong> ${esc(res.style_rule)}</div>` : ""}
+        `;
+      } catch (e) { toast("Lỗi phân tích vùng miền: " + e.message); }
+    }
+
+    async function overrideCustomerProfile(userId, pronoun, region) {
+      const body = {};
+      if (pronoun !== null) body.customer_pronoun = pronoun;
+      if (region !== null) body.customer_region = region;
+      try {
+        await api(`/api/conversations/${encodeURIComponent(userId)}/profile`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        toast(`Đã cập nhật hồ sơ cho ${userId}.`);
+        loadRegionTab();
+      } catch (e) { toast("Lỗi cập nhật: " + e.message); }
+    }
+
+    /* ==================== SIDEBAR COLLAPSE ==================== */
+    function applySidebarState(collapsed) {
+      document.body.classList.toggle("sidebar-collapsed", collapsed);
+      const btn = document.getElementById("sidebarToggle");
+      if (btn) {
+        btn.setAttribute("aria-expanded", String(!collapsed));
+        const label = collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên";
+        btn.title = label;
+        btn.setAttribute("aria-label", label);
+      }
+    }
+
+    function toggleSidebar() {
+      const next = !document.body.classList.contains("sidebar-collapsed");
+      applySidebarState(next);
+      try { localStorage.setItem("admin_sidebar_collapsed", next ? "1" : "0"); } catch {}
+    }
+
+    try {
+      applySidebarState(localStorage.getItem("admin_sidebar_collapsed") === "1");
+    } catch {}
+
+    window.addEventListener("message", ev => {
+      if (ev.origin !== location.origin) return;
+      if (ev.data && ev.data.type === "nav_tab" && ev.data.tab) {
+        switchTab(ev.data.tab, ev.data.subtab || "");
+      }
+    });
+
     /* ==================== INIT ==================== */
     (async function init() {
+      const mHash = location.hash.match(/^#tab=([^:]+)(?::(.+))?$/);
+      if (mHash) switchTab(decodeURIComponent(mHash[1]), mHash[2] ? decodeURIComponent(mHash[2]) : "");
       try {
         await Promise.all([loadHealth(), loadContext(), loadSkus(), loadPromotions(), loadSettings()]);
       } catch (e) {

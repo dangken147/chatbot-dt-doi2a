@@ -1,0 +1,324 @@
+"""Phễu 3 tầng nhận diện xưng hô khách hàng đa nền tảng (0ms, 0 token AI, chống nhầm đồng âm)."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from app.config import load_region_rules
+
+VALID_PRONOUNS = {"anh", "chị", "cô", "chú", "bác"}
+VALID_REGIONS = {"bac", "trung", "nam"}
+
+# Cụm từ ngôi thứ 3 hoặc danh từ ghép gây nhiễu cần loại bỏ trước khi bắt tự xưng
+_NOISE_PHRASES_RE = re.compile(
+    r"\b(?:"
+    r"anh\s*/\s*chị|anh\s+chị\s+em|anh\s+chị|anh\s+em|"
+    r"anh\s+(?:trai|ấy|ta|kia|chồng|rể|cả|hai|ba|tư|hưởng|sáng)|"
+    r"chị\s+(?:gái|ấy|ta|kia|dâu|vợ|cả|hai|ba|em)|"
+    r"cô\s+(?:giáo|gái|bé|dâu|ấy|ta|bác|chú|bầu|độc)|"
+    r"chú\s+(?:ấy|ta|kia|bác|ý|thích|rể)|"
+    r"bác\s+(?:sĩ|sy|sỹ|ấy|ta|kia|gái|trai)|"
+    r"(?:tặng|biếu)\s+(?:cho\s+)?(?:anh|chị|cô|chú|bác)|"
+    r"tiếng\s+anh|nước\s+anh"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Ưu tiên 1: Khách chủ động đính chính cách xưng hô
+_EXPLICIT_CALL_RE = re.compile(
+    r"\b(?:gọi|xưng)\s+(?:em\s+|mình\s+|tôi\s+)?(?:là\s+)?(anh|chị|cô|chú|bác)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_MALE_RE = re.compile(
+    r"\b(?:mình|tôi|em|tớ)\s+là\s+(?:nam|con\s+trai|đàn\s+ông)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_FEMALE_RE = re.compile(
+    r"\b(?:mình|tôi|em|tớ)\s+là\s+(?:nữ|con\s+gái|phụ\s+nữ)\b",
+    re.IGNORECASE,
+)
+
+# Ưu tiên 2: Khớp tiếng Việt có dấu trong khung tự xưng (chống ảnh/chỉ/có/chủ/bắc)
+_SUBJ_ACCENTED_RE = re.compile(
+    r"(?:^|[\s,;.!?])(anh|chị|cô|chú|bác)\s+"
+    r"(?:muốn|cần|hỏi|đặt|lấy|mua|xem|tìm|chốt|nhận|ở|tên|dùng|uống|"
+    r"đang|sẽ|đã|chưa|thích|nhờ|xin|không|ko\b|có\s+thể)",
+    re.IGNORECASE,
+)
+_OBJ_ACCENTED_RE = re.compile(
+    r"\b(?:cho|giúp|tư\s+vấn|báo\s+giá|lên\s+đơn|chốt|ship|giao|nhắn|gọi)\s+"
+    r"(?:giúp\s+|cho\s+)?(anh|chị|cô|chú|bác)(?=$|[\s,;.!?])",
+    re.IGNORECASE,
+)
+_SEND_ACCENTED_RE = re.compile(
+    r"\bgửi\s+(?:(?:giúp\s+|cho\s+)(chị|cô|chú|bác)|cho\s+(anh))(?=$|[\s,;.!?])",
+    re.IGNORECASE,
+)
+
+# Fallback không dấu cực kỳ chặt (chỉ bắt các cụm không thể nhầm với địa chỉ / ảnh)
+_UNACCENTED_CHI_RE = re.compile(
+    r"(?:^|[\s,;.!?])(?:chi\s+(?:muon|dat|lay|hoi|mua)|(?:cho|giup|tu\s+van\s+giup|bao\s+gia\s+cho)\s+chi)(?=$|[\s,;.!?])",
+    re.IGNORECASE,
+)
+_UNACCENTED_ANH_RE = re.compile(
+    r"(?:^|[\s,;.!?])(?:anh\s+(?:muon|dat|lay|hoi|mua)|(?:cho|giup|tu\s+van\s+giup|bao\s+gia\s+cho)\s+anh)(?=$|[\s,;.!?])",
+    re.IGNORECASE,
+)
+
+# Tầng 2: Tên đệm tiếng Việt độ chắc >= 95% (tên trung tính tuyệt đối không đoán)
+_FEMALE_MIDDLE_TOKENS = {"thị", "thùy", "bích", "diễm", "tuyết", "cẩm", "kiều"}
+_MALE_MIDDLE_TOKENS = {"văn", "đức", "mạnh", "hữu", "đình", "trọng", "viết", "quang", "công"}
+_FEMALE_GIVEN_PAIRS = {
+    "hồng nhung",
+    "phương thảo",
+    "thu trang",
+    "kim ngân",
+    "mỹ linh",
+    "bích ngọc",
+    "quỳnh như",
+    "như quỳnh",
+    "ngọc trâm",
+    "thanh huyền",
+    "thảo vy",
+    "tuyết nhi",
+}
+_MALE_GIVEN_PAIRS = {
+    "hoàng nam",
+    "anh tuấn",
+    "minh quân",
+    "quốc bảo",
+    "xuân trường",
+    "tuấn anh",
+    "đức anh",
+}
+
+_PRONOUN_PLACEHOLDER_RE = re.compile(r"\banh\s*/\s*chị\b", re.IGNORECASE)
+
+
+def detect_pronoun_from_text(text: str) -> str:
+    """Tầng 1: Nhận diện đại từ tự xưng trong tin nhắn khách (độ chắc ~99%)."""
+    raw = (text or "").strip().lower()
+    if not raw:
+        return ""
+
+    if m := _EXPLICIT_CALL_RE.search(raw):
+        return m.group(1).lower()
+    if _EXPLICIT_MALE_RE.search(raw):
+        return "anh"
+    if _EXPLICIT_FEMALE_RE.search(raw):
+        return "chị"
+
+    cleaned = _NOISE_PHRASES_RE.sub(" ", raw)
+
+    for rx in (_SUBJ_ACCENTED_RE, _OBJ_ACCENTED_RE):
+        if m := rx.search(cleaned):
+            val = m.group(1).lower()
+            if val in VALID_PRONOUNS:
+                return val
+
+    if m := _SEND_ACCENTED_RE.search(cleaned):
+        val = (m.group(1) or m.group(2) or "").lower()
+        if val in VALID_PRONOUNS:
+            return val
+
+    # Chỉ chạy fallback không dấu khi chuỗi không chứa dấu tiếng Việt
+    if cleaned.isascii():
+        if _UNACCENTED_CHI_RE.search(cleaned):
+            return "chị"
+        if _UNACCENTED_ANH_RE.search(cleaned):
+            return "anh"
+
+    return ""
+
+
+def detect_pronoun_from_name(full_name: str) -> str:
+    """Tầng 2: Suy luận bảo thủ từ họ tên tiếng Việt thật (>= 2 từ, không đoán tên trung tính)."""
+    cleaned = re.sub(r"[^a-zA-ZÀ-ỹ\s]", " ", (full_name or "").strip().lower())
+    tokens = [t for t in cleaned.split() if t]
+    if len(tokens) < 2:
+        return ""
+
+    # Kiểm tra tên đệm khi có >= 3 từ (Họ + Đệm + Tên)
+    if len(tokens) >= 3:
+        middles = set(tokens[1:-1])
+        if middles & _FEMALE_MIDDLE_TOKENS:
+            return "chị"
+        if middles & _MALE_MIDDLE_TOKENS:
+            return "anh"
+
+    # Kiểm tra cặp 2 từ cuối (tên ghép đặc trưng rõ giới tính)
+    tail_pair = f"{tokens[-2]} {tokens[-1]}"
+    if tail_pair in _FEMALE_GIVEN_PAIRS:
+        return "chị"
+    if tail_pair in _MALE_GIVEN_PAIRS:
+        return "anh"
+
+    return ""
+
+
+def resolve_pronoun(current: str, text: str, full_name: str = "") -> str:
+    """Hợp nhất Phễu 3 tầng: Tầng 1 luôn ghi đè; Tầng 2 chỉ điền khi session chưa có."""
+    from_text = detect_pronoun_from_text(text)
+    if from_text:
+        return from_text
+    if current in VALID_PRONOUNS:
+        return current
+    return detect_pronoun_from_name(full_name)
+
+
+def apply_pronoun(reply: str, pronoun: str, region: str = "") -> str:
+    """Tầng 3: Thay 'anh/chị' sang đại từ đã chốt và đổi 'em' -> 'con'/'cháu' với khách lớn tuổi."""
+    p = (pronoun or "").strip().lower()
+    if p not in VALID_PRONOUNS or not reply:
+        return reply
+
+    def _repl(match: re.Match[str]) -> str:
+        orig = match.group(0)
+        return p[0].upper() + p[1:] if orig[0].isupper() else p
+
+    out = _PRONOUN_PLACEHOLDER_RE.sub(_repl, reply)
+    if p in {"cô", "chú", "bác"}:
+        self_ref = "cháu" if (region or "").strip().lower() == "bac" else "con"
+        cap_ref = self_ref[0].upper() + self_ref[1:]
+        out = re.sub(
+            r"(^|[.!?\n]\s+)Em\b(?=\s+(?:là|chào|hỗ trợ|gửi|kiểm tra|ghi nhận|lưu|tính|gợi ý|báo|xin|chưa|không|đã|sẽ|chọn|lên|cảm ơn))",
+            rf"\1{cap_ref}",
+            out,
+        )
+        out = re.sub(
+            r"(?<=\bDạ\s)em\b",
+            self_ref,
+            out,
+        )
+        out = re.sub(
+            r"\b(cho|giúp|bên|của|nhắn|gọi|để|với|hỏi)\s+em\b",
+            rf"\1 {self_ref}",
+            out,
+        )
+        out = re.sub(
+            r"\bem\s+(chào|là|hỗ trợ|gửi|kiểm tra|ghi nhận|lưu|tính|gợi ý|báo|xin|chưa|không|đã|sẽ|chọn|lên|cảm ơn)\b",
+            rf"{self_ref} \1",
+            out,
+        )
+    return out
+
+
+def _match_terms(text: str, terms: list[str]) -> list[str]:
+    hits: list[str] = []
+    seen: set[str] = set()
+    for term in terms or []:
+        t = str(term or "").strip().lower()
+        if not t or t in seen:
+            continue
+        seen.add(t)
+        if re.search(rf"(?<!\w){re.escape(t)}(?!\w)", text, re.IGNORECASE):
+            hits.append(t)
+    return hits
+
+
+def inspect_region_signals(
+    text: str, customer_name: str = "", rules: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Phân tích tín hiệu Bắc/Trung/Nam có chấm điểm và trả về chi tiết từ khóa/địa danh đã khớp."""
+    cfg = rules or load_region_rules()
+    enabled = bool(cfg.get("enabled", True))
+    pronoun = resolve_pronoun("", text, customer_name)
+    raw = (text or "").strip().lower()
+    region_cfgs = cfg.get("regions") or {}
+
+    matched: dict[str, list[str]] = {code: [] for code in VALID_REGIONS}
+    scores: dict[str, int] = {code: 0 for code in VALID_REGIONS}
+
+    if not enabled or not raw:
+        return {
+            "region": "",
+            "region_label": "Toàn quốc",
+            "scores": scores,
+            "matched": matched,
+            "pronoun": pronoun or "anh/chị",
+            "style_rule": "",
+            "enabled": enabled,
+        }
+
+    # Loại các cụm từ nhiễu trước khi quét
+    cleaned = raw
+    for noise in cfg.get("noise_phrases") or []:
+        n = str(noise or "").strip().lower()
+        if n:
+            cleaned = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", " ", cleaned, flags=re.IGNORECASE)
+
+    # Bước 1: Quét địa danh trước (+2 điểm/địa danh) và xóa khỏi bản sao quét từ khóa
+    kw_text = cleaned
+    matched_locations: list[str] = []
+    for code in ("bac", "trung", "nam"):
+        locs = _match_terms(cleaned, (region_cfgs.get(code) or {}).get("locations") or [])
+        for loc in locs:
+            matched[code].append(f"[+2 địa danh] {loc}")
+            scores[code] += 2
+            matched_locations.append(loc)
+
+    for loc in sorted(matched_locations, key=len, reverse=True):
+        kw_text = re.sub(rf"(?<!\w){re.escape(loc)}(?!\w)", " ", kw_text, flags=re.IGNORECASE)
+
+    # Bước 2: Quét từ khóa/tiểu từ (+1 điểm/từ khóa)
+    for code in ("bac", "trung", "nam"):
+        kws = _match_terms(kw_text, (region_cfgs.get(code) or {}).get("keywords") or [])
+        for kw in kws:
+            matched[code].append(f"[+1 từ khóa] {kw}")
+            scores[code] += 1
+
+    # Chốt vùng thắng nếu điểm cao nhất > 0 và không bị hòa
+    ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
+    top_code, top_score = ranked[0]
+    second_score = ranked[1][1] if len(ranked) > 1 else 0
+    region = top_code if (top_score > 0 and top_score > second_score) else ""
+    label = (
+        ((region_cfgs.get(region) or {}).get("label") or region)
+        if region
+        else "Toàn quốc"
+    )
+    style_rule = build_region_style_rule(region, pronoun, cfg) if region else ""
+
+    return {
+        "region": region,
+        "region_label": label,
+        "scores": scores,
+        "matched": matched,
+        "pronoun": pronoun or "anh/chị",
+        "style_rule": style_rule,
+        "enabled": enabled,
+    }
+
+
+def detect_region_from_text(text: str) -> str:
+    """Nhận diện tín hiệu giọng vùng miền Bắc/Trung/Nam (0ms, không đoán bừa khi hòa)."""
+    return inspect_region_signals(text)["region"]
+
+
+def resolve_region(current: str, text: str) -> str:
+    """Cập nhật vùng giọng khi có tín hiệu mới rõ ràng; ngược lại giữ vùng đã nhớ."""
+    cfg = load_region_rules()
+    if not cfg.get("enabled", True):
+        return ""
+    detected = inspect_region_signals(text, rules=cfg)["region"]
+    if detected:
+        return detected
+    return current if current in VALID_REGIONS else ""
+
+
+def build_region_style_rule(
+    region: str, pronoun: str = "", rules: dict[str, Any] | None = None
+) -> str:
+    """Sinh 1 dòng nhắc sắc thái (~25 token) cho <reminder> theo vùng miền đã chốt."""
+    reg = (region or "").strip().lower()
+    if reg not in VALID_REGIONS:
+        return ""
+    cfg = rules or load_region_rules()
+    rcfg = (cfg.get("regions") or {}).get(reg) or {}
+    p = (pronoun or "").strip().lower()
+    elder = p in {"cô", "chú", "bác"}
+    tpl = rcfg.get("style_elder") if elder else rcfg.get("style_peer")
+    if not tpl:
+        return ""
+    return str(tpl).replace("{pronoun}", p or "cô/chú/bác")

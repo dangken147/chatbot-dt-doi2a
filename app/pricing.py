@@ -75,27 +75,48 @@ def parse_cart_items(
         # 2) Khớp động theo tên sản phẩm và synonyms trong SQLite
         if not matched_sku:
             seg_no_qty = re.sub(
-                r"^\s*(?:tinh|lay|mua|dat|cho|them|tong|bao\s+nhieu|giup|minh|em|anh|chi|\d+\s*(?:hu|hop|khay|loc|goi|tui|cai|mon|sp)?)\b",
+                r"^(?:\s*(?:tinh|giup|cho|minh|em|anh|chi|co|chu|bac|lay|mua|dat|them|tong|bao\s+nhieu|len\s+don|\d{1,3}\s*(?:hu|hop(?!\s+qua)|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon)?)\b)+",
                 " ",
                 seg,
             ).strip()
             query_seg = seg_no_qty if len(seg_no_qty) >= 3 else seg
 
             best_score = 0.0
+            single_jar_intent = bool(re.search(r"\b\d{1,3}\s*hu\b", seg)) and not any(
+                k in seg for k in ("hop qua", "loc", "khay")
+            )
+            box_intent = bool(re.search(r"\b\d{1,3}\s*hop\b", seg))
+            prefer_plain_rong_nho = "rong nho" in seg and "thach" not in seg
+
             for p in products:
-                pool = [normalize_text(p.get("name", ""))] + [
+                p_name_norm = normalize_text(p.get("name", ""))
+                pool = [p_name_norm] + [
                     normalize_text(s) for s in (p.get("synonyms") or [])
                 ]
+                pack_adj = 0.0
+                for form_tok in ("hop qua", "loc", "khay", "chen", "tho"):
+                    if form_tok in seg:
+                        pack_adj += 8.0 if form_tok in p_name_norm else -12.0
+                if single_jar_intent and any(k in p_name_norm for k in ("hop qua", "loc", "khay")):
+                    pack_adj -= 8.0
+                if box_intent and "hop" in p_name_norm and "hop qua" not in p_name_norm:
+                    pack_adj += 5.0
+                if prefer_plain_rong_nho and "thach" in normalize_text(p.get("category", "")):
+                    pack_adj -= 15.0
+
                 for cand in pool:
                     if not cand or len(cand) < 3:
                         continue
-                    if cand in query_seg or (len(query_seg) >= 4 and query_seg in cand):
-                        score = 100.0 + min(len(cand), 40) * 0.2
+                    if cand in query_seg:
+                        base_score = 85.0 + 20.0 * (len(cand) / max(len(query_seg), 1))
+                    elif len(query_seg) >= 4 and query_seg in cand:
+                        base_score = 92.0 + 12.0 * (len(query_seg) / max(len(cand), 1))
                     else:
-                        score = max(
-                            fuzz.token_set_ratio(query_seg, cand),
-                            fuzz.partial_ratio(query_seg, cand) * 0.9,
+                        base_score = (
+                            0.28 * fuzz.token_sort_ratio(query_seg, cand)
+                            + 0.72 * fuzz.token_set_ratio(query_seg, cand)
                         )
+                    score = base_score + pack_adj
                     if score >= 80.0 and score > best_score:
                         best_score = score
                         matched_sku = p["sku"].upper()
@@ -275,8 +296,10 @@ def recommend_by_budget(
     min_budget: int | None = None,
     target_tag: str | None = None,
     limit: int = 3,
+    prefer_closest: bool = False,
 ) -> list[dict[str, Any]]:
     """Lọc gợi ý 1-3 sản phẩm đúng ngân sách & đối tượng từ bảng SQLite hiện hành."""
+    tag_norm = normalize_text((target_tag or "").replace("_", " "))
     candidates = []
     for p in products:
         price = int(p["retail_price"])
@@ -284,11 +307,13 @@ def recommend_by_budget(
             continue
         if min_budget is not None and price < min_budget:
             continue
-        if target_tag and target_tag not in (p.get("target_users") or []):
-            continue
+        if tag_norm:
+            p_tags = [normalize_text(str(t).replace("_", " ")) for t in (p.get("target_users") or [])]
+            if tag_norm not in p_tags:
+                continue
         candidates.append(p)
 
-    if target_tag == "qua_tang" and max_budget:
+    if max_budget and (tag_norm == "qua tang" or prefer_closest):
         candidates.sort(key=lambda x: (-int(x["retail_price"]), x.get("stt", 0)))
     else:
         candidates.sort(key=lambda x: (int(x["retail_price"]), x.get("stt", 0)))

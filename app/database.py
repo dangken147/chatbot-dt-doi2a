@@ -5,7 +5,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import sqlite3
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,38 @@ from app.config import settings
 
 def now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+QA_CSV_FIELDNAMES = [
+    "id",
+    "category",
+    "question",
+    "exact_keywords",
+    "expanded_keywords",
+    "related_tags",
+    "answer",
+    "is_trap",
+    "expected_behavior",
+]
+
+QA_CSV_HEADER_ALIASES: dict[str, set[str]] = {
+    "id": {"id", "ma", "ma_qa", "ma_q_a", "ma_cau_hoi", "code"},
+    "category": {"category", "cum", "chu_de", "nhom", "nhom_cau_hoi"},
+    "question": {"question", "cau_hoi", "cau_hoi_mau", "noi_dung_cau_hoi"},
+    "answer": {"answer", "cau_tra_loi", "cau_tra_loi_mau", "cau_tra_loi_chuan", "dap_an", "tra_loi"},
+    "exact_keywords": {"exact_keywords", "tu_khoa_cap_1", "tu_khoa_chinh_xac", "c1"},
+    "expanded_keywords": {"expanded_keywords", "tu_khoa_cap_2", "tu_khoa_mo_rong", "c2"},
+    "related_tags": {"related_tags", "tu_khoa_cap_3", "tu_khoa_lien_quan", "c3", "tags"},
+    "is_trap": {"is_trap", "cau_bay", "bay", "la_cau_bay"},
+    "expected_behavior": {"expected_behavior", "ky_vong", "ky_vong_auto_eval", "quy_tac_xu_ly"},
+}
+
+
+def _normalize_csv_header(name: str) -> str:
+    s = str(name or "").replace("\ufeff", "").strip().replace("đ", "d").replace("Đ", "D")
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
 
 
 class Database:
@@ -68,6 +102,8 @@ class Database:
                     order_state_json TEXT DEFAULT '{}',
                     last_products_json TEXT DEFAULT '[]',
                     compact_state_json TEXT DEFAULT '{}',
+                    customer_pronoun TEXT DEFAULT '',
+                    customer_region TEXT DEFAULT '',
                     updated_at TEXT
                 );
 
@@ -126,13 +162,21 @@ class Database:
                 );
                 """
             )
-            # Tự động migrate an toàn nếu DB cũ chưa có cột compact_state_json
+            # Tự động migrate an toàn nếu DB cũ chưa có cột mới
             cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()
             }
             if "compact_state_json" not in cols:
                 conn.execute(
                     "ALTER TABLE sessions ADD COLUMN compact_state_json TEXT DEFAULT '{}'"
+                )
+            if "customer_pronoun" not in cols:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN customer_pronoun TEXT DEFAULT ''"
+                )
+            if "customer_region" not in cols:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN customer_region TEXT DEFAULT ''"
                 )
 
     # =========================================================================
@@ -216,13 +260,20 @@ class Database:
     # =========================================================================
     def upsert_qa(self, item: dict[str, Any]) -> dict[str, Any]:
         qid = str(item.get("id") or "").strip().upper()
-        if not qid:
-            with self._connect() as conn:
-                count = conn.execute("SELECT COUNT(*) FROM knowledge_qa").fetchone()[0]
-            qid = f"Q{count + 1:02d}"
         is_trap_raw = item.get("is_trap", False)
         is_trap = 1 if str(is_trap_raw).strip().lower() in {"1", "true", "yes", "co", "có"} else 0
         with self._connect() as conn:
+            if not qid:
+                rows = conn.execute("SELECT id FROM knowledge_qa").fetchall()
+                max_num = max(
+                    (
+                        int(r[0][1:])
+                        for r in rows
+                        if r[0] and r[0].upper().startswith("Q") and r[0][1:].isdigit()
+                    ),
+                    default=0,
+                )
+                qid = f"Q{max_num + 1:02d}"
             conn.execute(
                 """
                 INSERT OR REPLACE INTO knowledge_qa (
@@ -252,45 +303,126 @@ class Database:
             cur = conn.execute("DELETE FROM knowledge_qa WHERE UPPER(id) = UPPER(?)", (qid.strip(),))
             return cur.rowcount > 0
 
-    def import_qa_csv(self, csv_text: str, replace: bool = True) -> dict[str, Any]:
-        """Nhập bộ câu hỏi từ CSV Google Sheet (Diệu/Lâm/Huy thao tác 1 click)."""
+    def import_qa_csv(self, csv_text: str, replace: bool = False) -> dict[str, Any]:
+        """Nhập bộ câu hỏi từ CSV Google Sheet/Excel (mặc định Gộp an toàn, hỗ trợ cột tiếng Việt)."""
         cleaned = csv_text.lstrip("\ufeff")
-        reader = csv.DictReader(io.StringIO(cleaned))
-        required = {"id", "category", "question", "answer"}
-        if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
+        first_line = next((ln for ln in cleaned.splitlines() if ln.strip()), "")
+        delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
+        reader = csv.DictReader(io.StringIO(cleaned), delimiter=delimiter)
+        if not reader.fieldnames:
+            raise ValueError("File CSV trống hoặc không có dòng tiêu đề.")
+
+        col_map: dict[str, str] = {}
+        for raw_col in reader.fieldnames:
+            norm = _normalize_csv_header(raw_col)
+            for canonical, aliases in QA_CSV_HEADER_ALIASES.items():
+                if norm in aliases and canonical not in col_map:
+                    col_map[canonical] = raw_col
+                    break
+
+        required = {"id", "question", "answer"}
+        missing = sorted(required - set(col_map))
+        if missing:
             raise ValueError(
-                "File CSV thiếu cột bắt buộc: id, category, question, answer"
+                "File CSV thiếu cột bắt buộc: "
+                + ", ".join(missing)
+                + " (hỗ trợ cả tiếng Việt: Mã, Câu hỏi mẫu, Câu trả lời mẫu)."
             )
 
-        rows_to_insert: list[tuple[Any, ...]] = []
+        parsed_rows: list[dict[str, Any]] = []
+        skipped = 0
+        has_trap_col = "is_trap" in col_map
         for row in reader:
-            qid = (row.get("id") or "").strip()
-            question = (row.get("question") or "").strip()
-            answer = (row.get("answer") or "").strip()
-            if not qid or not question or not answer:
+            question = (row.get(col_map["question"]) or "").strip()
+            answer = (row.get(col_map["answer"]) or "").strip()
+            if not question or not answer:
+                skipped += 1
                 continue
-            is_trap_raw = str(row.get("is_trap", "false")).strip().lower()
-            is_trap = 1 if is_trap_raw in {"1", "true", "yes", "co", "có"} else 0
-            rows_to_insert.append(
-                (
-                    qid,
-                    (row.get("category") or "khac").strip(),
-                    question,
-                    (row.get("exact_keywords") or "").strip(),
-                    (row.get("expanded_keywords") or "").strip(),
-                    (row.get("related_tags") or "").strip(),
-                    answer,
-                    is_trap,
-                    (row.get("expected_behavior") or "").strip(),
-                )
+            qid = (row.get(col_map["id"]) or "").strip().upper()
+            category = (
+                (row.get(col_map["category"]) or "").strip() if "category" in col_map else ""
+            ) or "khac"
+            if has_trap_col:
+                is_trap_raw = str(row.get(col_map["is_trap"]) or "").strip().lower()
+                is_trap = 1 if is_trap_raw in {"1", "true", "yes", "co", "có"} else 0
+            else:
+                cat_norm = _normalize_csv_header(category)
+                is_trap = 1 if ("cau_bay" in cat_norm or "bẫy" in category.lower()) else 0
+
+            parsed_rows.append(
+                {
+                    "id": qid,
+                    "category": category,
+                    "question": question,
+                    "exact_keywords": (
+                        (row.get(col_map["exact_keywords"]) or "").strip()
+                        if "exact_keywords" in col_map
+                        else ""
+                    ),
+                    "expanded_keywords": (
+                        (row.get(col_map["expanded_keywords"]) or "").strip()
+                        if "expanded_keywords" in col_map
+                        else ""
+                    ),
+                    "related_tags": (
+                        (row.get(col_map["related_tags"]) or "").strip()
+                        if "related_tags" in col_map
+                        else ""
+                    ),
+                    "answer": answer,
+                    "is_trap": is_trap,
+                    "expected_behavior": (
+                        (row.get(col_map["expected_behavior"]) or "").strip()
+                        if "expected_behavior" in col_map
+                        else ""
+                    ),
+                }
             )
 
-        if not rows_to_insert:
+        if not parsed_rows:
             raise ValueError("File CSV không có dòng dữ liệu hợp lệ nào.")
 
         with self._connect() as conn:
+            existing_rows = conn.execute("SELECT id FROM knowledge_qa").fetchall()
+            existing_ids = {r[0].upper() for r in existing_rows if r[0]}
+            known_ids = set(existing_ids) if not replace else set()
+            for r in parsed_rows:
+                if r["id"]:
+                    known_ids.add(r["id"])
+            max_q_num = max(
+                (int(k[1:]) for k in known_ids if k.startswith("Q") and k[1:].isdigit()),
+                default=0,
+            )
+
+            deduped: dict[str, tuple[Any, ...]] = {}
+            for r in parsed_rows:
+                qid = r["id"]
+                if not qid:
+                    max_q_num += 1
+                    qid = f"Q{max_q_num:02d}"
+                deduped[qid] = (
+                    qid,
+                    r["category"],
+                    r["question"],
+                    r["exact_keywords"],
+                    r["expanded_keywords"],
+                    r["related_tags"],
+                    r["answer"],
+                    r["is_trap"],
+                    r["expected_behavior"],
+                )
+
+            final_rows = list(deduped.values())
             if replace:
+                deleted_old = len(existing_ids)
+                inserted = len(final_rows)
+                updated = 0
                 conn.execute("DELETE FROM knowledge_qa")
+            else:
+                deleted_old = 0
+                updated = sum(1 for row_tuple in final_rows if row_tuple[0] in existing_ids)
+                inserted = len(final_rows) - updated
+
             conn.executemany(
                 """
                 INSERT OR REPLACE INTO knowledge_qa (
@@ -298,10 +430,17 @@ class Database:
                     related_tags, answer, is_trap, expected_behavior
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                rows_to_insert,
+                final_rows,
             )
 
-        return {"imported": len(rows_to_insert), "replace": replace}
+        return {
+            "imported": len(final_rows),
+            "inserted": inserted,
+            "updated": updated,
+            "deleted_old": deleted_old,
+            "skipped": skipped,
+            "replace": replace,
+        }
 
     def get_all_qa(self) -> list[dict[str, Any]]:
         with self._connect() as conn:
@@ -313,21 +452,27 @@ class Database:
             out.append(item)
         return out
 
+    def get_qa_by_id(self, qid: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            r = conn.execute(
+                "SELECT * FROM knowledge_qa WHERE UPPER(id) = UPPER(?)", (qid.strip(),)
+            ).fetchone()
+        if not r:
+            return None
+        item = dict(r)
+        item["is_trap"] = bool(item["is_trap"])
+        return item
+
+    def export_qa_template_csv(self) -> str:
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=QA_CSV_FIELDNAMES)
+        writer.writeheader()
+        return buf.getvalue()
+
     def export_qa_csv(self) -> str:
         items = self.get_all_qa()
         buf = io.StringIO()
-        fieldnames = [
-            "id",
-            "category",
-            "question",
-            "exact_keywords",
-            "expanded_keywords",
-            "related_tags",
-            "answer",
-            "is_trap",
-            "expected_behavior",
-        ]
-        writer = csv.DictWriter(buf, fieldnames=fieldnames)
+        writer = csv.DictWriter(buf, fieldnames=QA_CSV_FIELDNAMES)
         writer.writeheader()
         for item in items:
             row = dict(item)
@@ -350,6 +495,8 @@ class Database:
                 "order_state": {},
                 "last_products": [],
                 "compact_state": {},
+                "customer_pronoun": "",
+                "customer_region": "",
             }
         return {
             "user_id": user_id,
@@ -357,6 +504,8 @@ class Database:
             "order_state": json.loads(row["order_state_json"] or "{}"),
             "last_products": json.loads(row["last_products_json"] or "[]"),
             "compact_state": json.loads(row["compact_state_json"] or "{}"),
+            "customer_pronoun": (row["customer_pronoun"] or "").strip(),
+            "customer_region": (row["customer_region"] or "").strip(),
         }
 
     def save_session(
@@ -366,6 +515,8 @@ class Database:
         order_state: dict[str, Any],
         last_products: list[str] | None = None,
         compact_state: dict[str, Any] | None = None,
+        customer_pronoun: str = "",
+        customer_region: str = "",
     ) -> None:
         # Khi người dùng tắt Auto-Compact (threshold=0) vẫn chặn trần cứng 20 tin tránh phình vô hạn
         trimmed = history[-20:]
@@ -374,8 +525,8 @@ class Database:
                 """
                 INSERT OR REPLACE INTO sessions (
                     user_id, history_json, order_state_json, last_products_json,
-                    compact_state_json, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    compact_state_json, customer_pronoun, customer_region, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
@@ -383,6 +534,8 @@ class Database:
                     json.dumps(order_state, ensure_ascii=False),
                     json.dumps(last_products or [], ensure_ascii=False),
                     json.dumps(compact_state or {}, ensure_ascii=False),
+                    (customer_pronoun or "").strip(),
+                    (customer_region or "").strip(),
                     now_iso(),
                 ),
             )
@@ -440,7 +593,9 @@ class Database:
                 g.last_msg_id,
                 m.created_at AS last_at,
                 m.message AS last_message,
-                m.intent AS last_intent
+                m.intent AS last_intent,
+                COALESCE(s.customer_pronoun, '') AS customer_pronoun,
+                COALESCE(s.customer_region, '') AS customer_region
             FROM (
                 SELECT
                     user_id,
@@ -451,6 +606,7 @@ class Database:
                 GROUP BY user_id
             ) g
             JOIN chat_messages m ON m.id = g.last_msg_id
+            LEFT JOIN sessions s ON s.user_id = g.user_id
             ORDER BY g.last_msg_id DESC
             LIMIT ?
         """
@@ -470,6 +626,31 @@ class Database:
                 (user_id, limit),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def update_session_profile(
+        self,
+        user_id: str,
+        customer_pronoun: str | None = None,
+        customer_region: str | None = None,
+    ) -> dict[str, Any]:
+        """Cho phép Quản trị viên chỉnh tay xưng hô / vùng giọng của khách hàng."""
+        sess = self.get_session(user_id)
+        pronoun = sess["customer_pronoun"] if customer_pronoun is None else customer_pronoun.strip().lower()
+        region = sess["customer_region"] if customer_region is None else customer_region.strip().lower()
+        self.save_session(
+            user_id=user_id,
+            history=sess["history"],
+            order_state=sess["order_state"],
+            last_products=sess["last_products"],
+            compact_state=sess["compact_state"],
+            customer_pronoun=pronoun,
+            customer_region=region,
+        )
+        return {
+            "user_id": user_id,
+            "customer_pronoun": pronoun or "anh/chị",
+            "customer_region": region or "neutral",
+        }
 
     def delete_conversation(self, user_id: str) -> int:
         with self._connect() as conn:
