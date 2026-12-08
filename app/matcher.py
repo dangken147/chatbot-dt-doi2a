@@ -271,27 +271,46 @@ def match_products_3_levels(
     if exact_hits:
         return exact_hits[:limit], "exact"
 
-    # Mức 2: RapidFuzz trên tên sản phẩm & synonyms
-    scored: list[tuple[float, dict[str, Any]]] = []
+    # Mức 2: RapidFuzz trên tên sản phẩm & synonyms (tie-break theo token_sort_ratio để tên khớp đủ thắng tên ngắn)
+    _distinctive_phrases = (
+        "yen tuoi", "sua yen", "khay 4 hu", "khay mang co",
+        "tho 800g", "goi zip", "4 hu",
+    )
+    q_weights = re.findall(r"\b\d+(?:g|kg|ml)\b", norm)
+    scored: list[tuple[float, float, dict[str, Any]]] = []
     prefer_plain_rong_nho = "rong nho" in norm and "thach" not in norm
     for p in products:
-        pool = [normalize_text(p.get("name", ""))] + [
+        name_norm = normalize_text(p.get("name", ""))
+        pool = [name_norm] + [
             normalize_text(s) for s in (p.get("synonyms") or [])
         ]
         best = 0.0
+        best_sort = 0.0
         for cand in pool:
             if not cand or len(cand) < 3:
                 continue
             sc = max(fuzz.token_set_ratio(norm, cand), fuzz.partial_ratio(norm, cand) * 0.92)
-            if sc > best:
+            sort_sc = fuzz.token_sort_ratio(norm, cand)
+            if sc > best or (abs(sc - best) < 0.01 and sort_sc > best_sort):
                 best = sc
+                best_sort = sort_sc
+        if any(
+            re.search(rf"\b{re.escape(ph)}\b", norm) and re.search(rf"\b{re.escape(ph)}\b", name_norm)
+            for ph in _distinctive_phrases
+        ):
+            best = max(best, 90.0)
+            best_sort = max(best_sort, fuzz.token_sort_ratio(norm, name_norm) + 10.0)
+        if q_weights:
+            for w in q_weights:
+                if re.search(rf"\b{re.escape(w)}\b", name_norm):
+                    best += 8.0
         if prefer_plain_rong_nho and "thach" in normalize_text(p.get("category", "")):
             best -= 15.0
         if best >= 72.0:
-            scored.append((best, p))
+            scored.append((best, best_sort, p))
     if scored:
-        scored.sort(key=lambda x: (-x[0], x[1].get("stt", 0)))
-        return [p for _, p in scored[:limit]], "expanded"
+        scored.sort(key=lambda x: (-round(x[0], 1), -round(x[1], 1), x[2].get("stt", 0)))
+        return [p for _, _, p in scored[:limit]], "expanded"
 
     # Mức 3: Khớp động theo nhóm hàng, thương hiệu & target_users (gồm đồng nghĩa đối tượng, kiểm tra nguyên từ)
     inferred_audiences = {

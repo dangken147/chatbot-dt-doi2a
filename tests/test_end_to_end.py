@@ -1707,3 +1707,333 @@ def test_27_dual_provider_openai_upbase_failover_and_masking(isolated_env, monke
     assert p_all["results"]["openai"]["ok"] is True and p_all["results"]["upbase"]["ok"] is True
 
 
+def test_28_spec_pack_vat_barcode_and_followup_narrowing(isolated_env):
+    client, db, _ = isolated_env
+    db.upsert_products(
+        [
+            {
+                "sku": "CYRN",
+                "stt": 33,
+                "barcode": "8938548844676",
+                "name": "Chè Yến Rong nho (chén)",
+                "brand": "DTNest",
+                "category": "Chè yến",
+                "pack_spec": "45 Chén/Thùng",
+                "case_price": 4950000,
+                "retail_price": 110000,
+                "retail_price_no_vat": 101852,
+            },
+            {
+                "sku": "CYNV",
+                "stt": 34,
+                "barcode": "8938548844683",
+                "name": "Chè Yến Ngũ vị (chén)",
+                "brand": "DTNest",
+                "category": "Chè yến",
+                "pack_spec": "45 Chén/Thùng",
+                "case_price": 4950000,
+                "retail_price": 110000,
+                "retail_price_no_vat": 101852,
+            },
+            {
+                "sku": "HCYTT",
+                "stt": 35,
+                "barcode": "8938548844690",
+                "name": "Hộp chè yến cao cấp Premium (2 rong nho, 2 ngũ vị)",
+                "brand": "DTNest",
+                "category": "Chè yến",
+                "pack_spec": "6 Hộp/Thùng",
+                "case_price": 3600000,
+                "retail_price": 600000,
+                "retail_price_no_vat": 555556,
+            },
+            {
+                "sku": "CYH4",
+                "stt": 36,
+                "barcode": "8938548844690",
+                "name": "Hộp chè yến cao cấp (2 rong nho, 2 ngũ vị)",
+                "brand": "DTNest",
+                "category": "Chè yến",
+                "pack_spec": "6 Hộp/Thùng",
+                "case_price": 2880000,
+                "retail_price": 480000,
+                "retail_price_no_vat": 444444,
+            },
+            {
+                "sku": "CYH2",
+                "stt": 37,
+                "barcode": "8938548844669",
+                "name": "Hộp 2 chè yến cao cấp (1 rong nho, 1 ngũ vị)",
+                "brand": "DTNest",
+                "category": "Chè yến",
+                "pack_spec": "12 Hộp/Thùng",
+                "case_price": 3000000,
+                "retail_price": 250000,
+                "retail_price_no_vat": 231481,
+            },
+            {
+                "sku": "KN-YKC70L6",
+                "stt": 4,
+                "barcode": "8938548844195",
+                "name": "Khanest - Lốc yến chưng dành cho trẻ em Canxi",
+                "brand": "KhaNest",
+                "category": "Yến sào",
+                "pack_spec": "16 Lốc/Thùng",
+                "case_price": 3648000,
+                "retail_price": 228000,
+                "retail_price_no_vat": 211111,
+            },
+            {
+                "sku": "BJVDL",
+                "stt": 41,
+                "barcode": "8936244910015",
+                "name": "Baby Joy - Nước trái cây yến sào rong nho (vị dưa lưới)",
+                "brand": "Baby Joy",
+                "category": "Nước Baby Joy",
+                "pack_spec": "10 Hộp/Thùng",
+                "case_price": 3000000,
+                "retail_price": 300000,
+                "retail_price_no_vat": 277778,
+            },
+            {
+                "sku": "TTRN500",
+                "stt": 31,
+                "barcode": "",
+                "name": "Thạch thanh rong nho 500gr",
+                "brand": "DT Food",
+                "category": "Thạch rong nho",
+                "pack_spec": "",
+                "case_price": 0,
+                "retail_price": 60000,
+                "retail_price_no_vat": 55556,
+            },
+        ]
+    )
+    db.upsert_qa(
+        {
+            "id": "SP14",
+            "category": "cach_dung_bao_quan",
+            "question": "Mã barcode và quy cách thùng của Baby Joy vị dưa lưới là gì?",
+            "answer": "Dạ Baby Joy - Nước trái cây yến sào rong nho (vị dưa lưới) (Mã BJVDL), quy cách 10 Hộp/Thùng giá 3.000.000đ (lẻ 300.000đ/hộp) ạ.",
+            "is_trap": False,
+        }
+    )
+    client.put("/api/context/identity", json={"hotline": "0833 83 11 83"})
+
+    # 1. Hỏi giá lẻ bình thường -> KHÔNG lộ quy cách thùng / giá thùng (giữ nguyên P0.3)
+    r0 = client.post("/api/chat", json={"user_id": "spec_u1", "message": "giá CYH2 bao nhiêu"}).json()
+    assert "250.000đ" in r0["reply"]
+    assert "12 Hộp/Thùng" not in r0["reply"]
+    assert "3.000.000đ" not in r0["reply"]
+
+    # 2. Hỏi nối tiếp quy cách thùng -> recall CYH2 -> trả đủ 12 Hộp/Thùng & 3.000.000đ
+    r1 = client.post("/api/chat", json={"user_id": "spec_u1", "message": "có phải 12 hộp 1 thùng không"}).json()
+    assert "12 Hộp/Thùng" in r1["reply"]
+    assert "3.000.000đ" in r1["reply"]
+
+    # 3. Hỏi tên dài Hộp chè yến cao cấp (2 rong nho, 2 ngũ vị) -> không bị CYRN/CYNV hòa điểm vượt mặt, trả 6 Hộp/Thùng
+    r2 = client.post(
+        "/api/chat",
+        json={"user_id": "spec_u1", "message": "quy cách của Hộp chè yến cao cấp (2 rong nho, 2 ngũ vị)"},
+    ).json()
+    assert "HCYTT" in r2["reply"] and "CYH4" in r2["reply"]
+    assert "6 Hộp/Thùng" in r2["reply"]
+
+    # 4. Hỏi tiếp 'premium thì có mấy hộp trên 1 thùng' -> thu hẹp còn đúng HCYTT -> trả 6 Hộp/Thùng
+    r3 = client.post(
+        "/api/chat",
+        json={"user_id": "spec_u1", "message": "premium thì có mấy hộp trên 1 thùng"},
+    ).json()
+    assert "HCYTT" in r3["reply"]
+    assert "CYH4" not in r3["reply"]
+    assert "6 Hộp/Thùng" in r3["reply"]
+
+    # 5. Giá chưa VAT của KN-YKC70L6 -> trả đúng 211.111đ
+    r_vat = client.post("/api/chat", json={"user_id": "spec_u2", "message": "giá chưa VAT của KN-YKC70L6 là bao nhiêu"}).json()
+    assert "211.111đ" in r_vat["reply"]
+
+    # 6. Hỏi barcode BJVDL -> vượt qua SP14 thiếu barcode để trả đúng 8936244910015
+    r_bc = client.post("/api/chat", json={"user_id": "spec_u3", "message": "mã barcode của Baby Joy vị dưa lưới là gì"}).json()
+    assert "8936244910015" in r_bc["reply"]
+
+    # 7. SKU trống pack_spec (TTRN500) -> báo chưa có thông tin quy cách đóng thùng + Hotline
+    r_empty = client.post("/api/chat", json={"user_id": "spec_u4", "message": "TTRN500 quy cách thùng sao bạn"}).json()
+    assert "chưa ghi quy cách đóng thùng" in r_empty["reply"].lower()
+    assert "0833 83 11 83" in r_empty["reply"]
+
+
+def test_29_adversarial_6_bug_fixes(isolated_env):
+    client, db, _ = isolated_env
+    from app.llm_client import build_upbase_question
+
+    db.upsert_products(
+        [
+            {
+                "sku": "DT-YDP70",
+                "stt": 7,
+                "name": "DTNest - Yến chưng đường phèn 70ml",
+                "brand": "DTNest",
+                "category": "Yến sào",
+                "pack_spec": "60 Hũ/Thùng",
+                "case_price": 2700000,
+                "retail_price": 45000,
+            },
+            {
+                "sku": "DT-STK70",
+                "stt": 24,
+                "name": "DTNest - TPBS Sữa yến dành cho trẻ em 70ml",
+                "brand": "DTNest",
+                "category": "Yến sào",
+                "pack_spec": "60 Hũ/Thùng",
+                "case_price": 3600000,
+                "retail_price": 60000,
+                "target_users": ["trẻ em"],
+            },
+            {
+                "sku": "DT-STK70C4",
+                "stt": 25,
+                "name": "DTNest - Khay màng co TPBS Sữa yến dành cho trẻ em (4 hũ)",
+                "brand": "DTNest",
+                "category": "Yến sào",
+                "pack_spec": "27 Khay/Thùng",
+                "case_price": 6210000,
+                "retail_price": 230000,
+                "target_users": ["trẻ em"],
+            },
+            {
+                "sku": "DT-YT800",
+                "stt": 26,
+                "name": "DTNest - Yến tươi thố 800g",
+                "brand": "DTNest",
+                "category": "Yến sào",
+                "pack_spec": "18 Thố/Thùng",
+                "case_price": 21600000,
+                "retail_price": 1200000,
+            },
+            {
+                "sku": "DT-RH100",
+                "stt": 28,
+                "name": "Okinawa - Rong nho tách nước 100gr (Hộp 5 gói)",
+                "brand": "Okinawa",
+                "category": "Rong nho",
+                "pack_spec": "60 Hộp/Thùng",
+                "case_price": 5100000,
+                "retail_price": 85000,
+                "synonyms": ["rong nho tách nước"],
+            },
+            {
+                "sku": "DT-RH240",
+                "stt": 29,
+                "name": "Okinawa - Rong nho tách nước 240gr (Hộp 12 gói)",
+                "brand": "Okinawa",
+                "category": "Rong nho",
+                "pack_spec": "40 Hộp/Thùng",
+                "case_price": 7600000,
+                "retail_price": 190000,
+                "synonyms": ["rong nho tách nước"],
+            },
+            {
+                "sku": "TTRN",
+                "stt": 30,
+                "name": "Thạch thanh rong nho (15 cây/Hộp)",
+                "brand": "DT Food",
+                "category": "Thạch rong nho",
+                "retail_price": 70000,
+                "synonyms": ["thạch rong nho"],
+            },
+            {
+                "sku": "TTRN500",
+                "stt": 31,
+                "name": "Thạch thanh rong nho 500gr",
+                "brand": "DT Food",
+                "category": "Thạch rong nho",
+                "retail_price": 60000,
+                "synonyms": ["thạch rong nho"],
+            },
+            {
+                "sku": "BJVD",
+                "stt": 39,
+                "barcode": "8936244910039",
+                "name": "Baby Joy - Nước trái cây yến sào rong nho (vị dâu)",
+                "brand": "Baby Joy",
+                "category": "Nước Baby Joy",
+                "retail_price": 300000,
+                "retail_price_no_vat": 277778,
+                "synonyms": ["nước baby joy"],
+            },
+            {
+                "sku": "BJVDL",
+                "stt": 40,
+                "barcode": "8936244910015",
+                "name": "Baby Joy - Nước trái cây yến sào rong nho (vị dưa lưới)",
+                "brand": "Baby Joy",
+                "category": "Nước Baby Joy",
+                "retail_price": 300000,
+                "retail_price_no_vat": 277778,
+                "synonyms": ["nước baby joy"],
+            },
+            {
+                "sku": "BJVX",
+                "stt": 41,
+                "barcode": "8936244910046",
+                "name": "Baby Joy - Nước trái cây yến sào rong nho (vị xoài)",
+                "brand": "Baby Joy",
+                "category": "Nước Baby Joy",
+                "retail_price": 300000,
+                "retail_price_no_vat": 277778,
+                "synonyms": ["nước baby joy"],
+            },
+        ]
+    )
+    client.put("/api/context/identity", json={"brand_name": "DT Food", "hotline": "0833 83 11 83"})
+
+    # 1. [A2.3] Đổi vị cùng nhóm Baby Joy: liệt kê đủ vị gọn <= 450 ký tự -> hỏi xoài -> hỏi dâu không dính xoài
+    r_bj1 = client.post("/api/chat", json={"user_id": "adv_bj", "message": "Baby Joy có những vị nào"}).json()
+    assert len(r_bj1["reply"]) <= 450
+    assert "BJVD" in r_bj1["reply"] and "BJVX" in r_bj1["reply"]
+
+    r_bj2 = client.post("/api/chat", json={"user_id": "adv_bj", "message": "vị xoài giá chưa VAT bao nhiêu"}).json()
+    assert "BJVX" in r_bj2["reply"] and "277.778đ" in r_bj2["reply"]
+
+    r_bj3 = client.post("/api/chat", json={"user_id": "adv_bj", "message": "vị dâu mã vạch là gì"}).json()
+    assert "8936244910039" in r_bj3["reply"]
+    assert "BJVX" not in r_bj3["reply"]
+
+    # 2. [D1.1, A4.2, A4.3] Yến tươi -> DT-YT800; Sữa yến -> DT-STK70; Khay 4 hũ -> DT-STK70C4
+    r_yt = client.post("/api/chat", json={"user_id": "adv_spec", "message": "bên mình có bán yến tươi không"}).json()
+    assert "DT-YT800" in r_yt["reply"]
+    r_sy = client.post("/api/chat", json={"user_id": "adv_spec", "message": "sữa yến có mấy hũ 1 thùng"}).json()
+    assert "DT-STK70" in r_sy["reply"] and "60 Hũ/Thùng" in r_sy["reply"]
+    r_k4 = client.post("/api/chat", json={"user_id": "adv_spec", "message": "khay 4 hũ giá bao nhiêu"}).json()
+    assert "DT-STK70C4" in r_k4["reply"] and "230.000đ" in r_k4["reply"]
+
+    # 3. [C1.1, C2.1] Thuộc tính ngoài bảng giá (% yến, HSD) -> báo trung thực chưa có + nhãn bao bì + Hotline
+    r_pct = client.post("/api/chat", json={"user_id": "adv_u3", "message": "DT-YDP70 có bao nhiêu phần trăm yến sào"}).json()
+    assert "chưa ghi chi tiết" in r_pct["reply"] and "0833 83 11 83" in r_pct["reply"]
+    r_hsd = client.post("/api/chat", json={"user_id": "adv_u4", "message": "yến chưng DTNest hạn sử dụng bao lâu"}).json()
+    assert "hạn sử dụng" in r_hsd["reply"].lower() and "0833 83 11 83" in r_hsd["reply"]
+
+    # 4. [E4.1] Hỏi phí ship khi shipping_policy trống/'no' -> không trả 'chưa có dữ liệu khớp'; khi có note -> trả đúng note
+    client.put("/api/promotions", json={"currency": "VNĐ", "allow_stacking": False, "shipping_policy": {"status": "active", "note": "no"}})
+    r_ship1 = client.post("/api/chat", json={"user_id": "adv_ship", "message": "giao hàng tới Sài Gòn phí ship bao nhiêu"}).json()
+    assert r_ship1["intent"] == "giao_hang_doi_tra"
+    assert "khu vực" in r_ship1["reply"].lower() and "0833 83 11 83" in r_ship1["reply"]
+
+    client.put("/api/promotions", json={"currency": "VNĐ", "allow_stacking": False, "shipping_policy": {"status": "active", "note": "Đồng giá ship 25.000đ toàn quốc"}})
+    r_ship2 = client.post("/api/chat", json={"user_id": "adv_ship", "message": "giao hàng tới Sài Gòn phí ship bao nhiêu"}).json()
+    assert "25.000đ" in r_ship2["reply"]
+
+    # 5. [E2.1, A3.2] Chuẩn hóa gr->g: 500g ưu tiên TTRN500; 240g thu hẹp DT-RH240
+    r_500 = client.post("/api/chat", json={"user_id": "adv_rn", "message": "thach rong nho 500g gia bn"}).json()
+    assert r_500["cards"][0]["sku"] == "TTRN500"
+    client.post("/api/chat", json={"user_id": "adv_rn", "message": "rong nho tách nước có mấy loại"})
+    r_240 = client.post("/api/chat", json={"user_id": "adv_rn", "message": "loại 240g quy cách thùng sao"}).json()
+    assert "DT-RH240" in r_240["reply"] and "40 Hộp/Thùng" in r_240["reply"]
+
+    # 6. build_upbase_question giữ đủ 5 SKU (không bị cắt tại ký tự 350/550)
+    long_ctx = "\n".join(f"SKU M{i} | Sản phẩm mẫu số {i} tên hơi dài chút | Giá lẻ: 100.000đ" for i in range(1, 6))
+    long_draft = "Dạ gợi ý: " + ", ".join(f"Sản phẩm {i} (M{i} — 100.000đ)" for i in range(1, 6)) + " END_SKU5"
+    q_up = build_upbase_question("gợi ý", long_ctx, long_draft)
+    assert "SKU M5" in q_up and "END_SKU5" in q_up
+
+

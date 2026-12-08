@@ -18,6 +18,7 @@ def normalize_text(text: str) -> str:
     stripped = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
     stripped = stripped.lower()
     stripped = re.sub(r"[^a-z0-9\-\+\s]", " ", stripped)
+    stripped = re.sub(r"\b(\d+)\s*gr\b", r"\1g", stripped)
     return re.sub(r"\s+", " ", stripped).strip()
 
 

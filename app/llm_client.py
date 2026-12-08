@@ -172,14 +172,14 @@ def build_upbase_question(
     customer_pronoun: str = "",
     customer_region: str = "",
 ) -> str:
-    """Đóng gói ngữ cảnh kiểm chứng thành chuỗi question gọn (<= 1400 ký tự) cho ai.upbase.vn."""
+    """Đóng gói ngữ cảnh kiểm chứng thành chuỗi question gọn (<= 2000 ký tự) cho ai.upbase.vn."""
     parts = [f"Câu hỏi khách: {user_message.strip()}"]
     if session_summary:
         parts.append(f"[Ngữ cảnh trước]: {session_summary.strip()[:220]}")
     if context_block:
-        parts.append(f"[Dữ liệu kiểm chứng]: {context_block.strip()[:550]}")
+        parts.append(f"[Dữ liệu kiểm chứng]: {context_block.strip()[:900]}")
     if draft_answer:
-        parts.append(f"[Gợi ý chuẩn]: {draft_answer.strip()[:350]}")
+        parts.append(f"[Gợi ý chuẩn]: {draft_answer.strip()[:650]}")
     rules = [
         "Trả lời tối đa 3 câu ngắn gọn, giữ nguyên 100% số giá/SKU, không bịa khuyến mãi hay chữa bệnh."
     ]
@@ -189,7 +189,7 @@ def build_upbase_question(
     if region_rule:
         rules.append(region_rule)
     parts.append("[Yêu cầu]: " + " ".join(rules))
-    return "\n".join(parts)[:1400]
+    return "\n".join(parts)[:2000]
 
 
 async def _call_openai_chat(messages: list[dict[str, str]]) -> str | None:
