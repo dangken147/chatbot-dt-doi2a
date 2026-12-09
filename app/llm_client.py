@@ -12,6 +12,7 @@ from app.pricing import normalize_text
 from app.pronoun import build_region_style_rule
 
 MAX_LLM_REPLY_CHARS = 450
+SKU_TOKEN_RE = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)*\d[A-Z0-9]*\b|\b[A-Z]+\d+[A-Z0-9]*\b")
 
 _REASONING_MODEL_HINTS = ("gpt-oss", "deepseek-r1", "qwq", "thinking", "/o1", "/o3")
 
@@ -106,13 +107,16 @@ def _extract_canonical_numbers(text: str) -> set[str]:
     return nums
 
 
-def verify_llm_output(candidate: str, allowed_source: str) -> tuple[bool, str]:
+def verify_llm_output(
+    candidate: str, allowed_source: str, extra_sku_source: str = ""
+) -> tuple[bool, str]:
     """
     Hậu kiểm câu trả lời của Model 4B trước khi gửi cho khách:
     1. Không rỗng và không dài lan man (> 450 ký tự).
     2. Không chứa cam kết y tế nguy hiểm ở dạng khẳng định.
     3. Không tự bịa ưu đãi/freeship không có trong nguồn.
     4. 100% con số định lượng trong câu trả lời phải tồn tại trong nguồn cho phép.
+    5. Mọi mã SKU/sản phẩm in hoa kèm số phải tồn tại trong nguồn hoặc tin nhắn khách gửi.
     """
     text = (candidate or "").strip()
     if not text:
@@ -149,6 +153,11 @@ def verify_llm_output(candidate: str, allowed_source: str) -> tuple[bool, str]:
             in_long = len(num) >= 6 and any(num == tok or num in tok for tok in src_long_tokens)
             if num not in src_nums and not in_long:
                 return False, f"unverified_number:{num}"
+
+    sku_src = f"{allowed_source}\n{extra_sku_source}".replace("\u2011", "-").upper()
+    for tok in SKU_TOKEN_RE.findall(text.replace("\u2011", "-")):
+        if tok.upper() not in sku_src:
+            return False, f"unverified_sku:{tok}"
 
     return True, "ok"
 
@@ -398,7 +407,7 @@ async def generate_llm_reply(
         if not text:
             continue
 
-        ok, _ = verify_llm_output(text, allowed)
+        ok, _ = verify_llm_output(text, allowed, extra_sku_source=user_message)
         if ok:
             if idx > 0:
                 return text, "live_llm_fallback"

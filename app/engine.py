@@ -223,35 +223,169 @@ class ChatEngine:
         if not products:
             return None
         norm = normalize_text(text)
+        low = (text or "").lower()
+        has_diacritics = bool(re.search(r"[à-ỹÀ-Ỹ]", text or ""))
         hotline = (identity.get("hotline") or "").strip()
         contact = f" hoặc gọi Hotline {hotline}" if hotline else ""
         catalog_hay = " ".join(normalize_text(p.get("name", "")) for p in products)
 
         checks = (
-            ("rong nho tuoi", "rong nho tươi"),
-            ("my pham", "mỹ phẩm"),
-            ("rong bien say", "rong biển sấy"),
+            ("rong nho tuoi", "rong nho tuoi", "rong nho tươi", False),
+            ("snack rong nho", "snack rong nho", "snack rong nho", False),
+            ("rong bien say", "rong bien say", "rong biển sấy", False),
+            ("my pham", "my pham", "mỹ phẩm", False),
+            ("to yen tinh che", "yen tinh che", "tổ yến tinh chế", False),
+            ("yen tinh che", "yen tinh che", "yến tinh chế", False),
+            ("chan yen", "chan yen", "chân yến", False),
+            ("yen rut long", "yen rut long", "yến rút lông", False),
+            ("yen chung tuoi", "yen chung tuoi", "yến chưng tươi", False),
+            ("saffron", "saffron", "yến chưng saffron", True),
+            ("hat chia", "hat chia", "yến chưng hạt chia", True),
+            ("tao do", "tao do", "yến chưng táo đỏ", True),
+            ("nhan sam", "nhan sam", "yến nhân sâm", True),
+            ("hong sam", "hong sam", "yến hồng sâm", True),
         )
-        missing = [
-            label
-            for slug, label in checks
-            if slug in norm and slug not in catalog_hay
-        ]
+        has_yen_word = bool(re.search(r"\byen\b", norm))
+        missing: list[str] = []
+        for q_slug, cat_slug, label, need_yen in checks:
+            if need_yen and not has_yen_word:
+                continue
+            if re.search(rf"\b{re.escape(q_slug)}\b", norm) and not re.search(rf"\b{re.escape(cat_slug)}\b", catalog_hay):
+                if q_slug == "yen tinh che" and "tổ yến tinh chế" in missing:
+                    continue
+                if label not in missing:
+                    missing.append(label)
+
+        # Kiểm tra yến khô / yến thô có xét dấu để không đụng "yến không đường", "yến khó uống" hoặc "yến thố 800g"
+        if not re.search(r"\byen kho\b", catalog_hay):
+            is_dry_nest = (
+                bool(re.search(r"(?<![a-zà-ỹ])(?:tổ\s+)?yến\s+khô(?![a-zà-ỹ])", low))
+                if has_diacritics
+                else (bool(re.search(r"\b(?:to\s+)?yen\s+kho\b", norm)) and "kho uong" not in norm)
+            )
+            if is_dry_nest and "yến khô" not in missing:
+                missing.append("yến khô")
+        if not re.search(r"\byen tho\b", catalog_hay):
+            is_raw_nest = (
+                bool(re.search(r"(?<![a-zà-ỹ])(?:tổ\s+)?yến\s+thô(?![a-zà-ỹ])", low))
+                if has_diacritics
+                else (bool(re.search(r"\b(?:to\s+)?yen\s+tho\b", norm)) and "800" not in norm and "tuoi" not in norm)
+            )
+            if is_raw_nest and "yến thô" not in missing:
+                missing.append("yến thô")
+
         if not missing:
             return None
 
         alt_note = ""
-        if "rong nho tuoi" in norm:
+        if any(k in norm for k in ("rong nho tuoi", "snack rong nho", "rong bien say")):
             alt = next(
                 (p for p in products if "rong nho" in normalize_text(p.get("category", ""))),
                 None,
             )
             if alt:
                 alt_note = f" Hiện kho bán lẻ có sẵn {alt['name']} ({format_vnd(alt['retail_price'])}) ạ."
+        else:
+            has_jar = any("yen chung" in normalize_text(p.get("name", "")) for p in products)
+            fresh_tub = next((p for p in products if "yen tuoi" in normalize_text(p.get("name", ""))), None)
+            avail_parts: list[str] = []
+            if has_jar:
+                avail_parts.append("các dòng yến chưng sẵn hũ/lốc/hộp quà 70ml")
+            if fresh_tub:
+                avail_parts.append(f"{fresh_tub['name']} ({format_vnd(fresh_tub['retail_price'])})")
+            if avail_parts:
+                alt_note = f" Hiện bảng giá bán lẻ bên em có sẵn {' và '.join(avail_parts)} ạ."
+
         return (
             f"Dạ các dòng {', '.join(missing)} hiện chưa có trong bảng giá bán lẻ này ạ.{alt_note} "
             f"Anh/chị để lại SĐT{contact} để nhân viên kiểm tra nguồn hàng hỗ trợ mình nhé!"
         )
+
+    def _detect_non_price_concern_query(
+        self,
+        text: str,
+        norm: str,
+        identity: dict[str, Any],
+        promotions: dict[str, Any],
+        wants_spec: bool = False,
+        show_sku: bool = False,
+    ) -> tuple[str, str] | None:
+        """Nhận diện câu hỏi an toàn/hư mốc/vận chuyển bể vỡ/giao hàng tận nơi để không trả nhầm giá 1 SKU."""
+        is_direct_price_q = (
+            any(k in norm for k in ("gia bao nhieu", "gia sao", "gia bn", "bao nhieu tien", "bang gia"))
+            and not self._is_shipping_query(norm)
+        )
+        if is_direct_price_q or wants_spec or show_sku:
+            return None
+
+        low = (text or "").lower()
+        has_diacritics = bool(re.search(r"[à-ỹÀ-Ỹ]", text or ""))
+        hot = (identity.get("hotline") or "0833 83 11 83").strip() or "0833 83 11 83"
+
+        if any(
+            k in norm
+            for k in (
+                "dau bung", "di ung", "tieu chay", "buon non",
+                "ngo doc", "tac dung phu", "phan ung phu", "man ngua",
+            )
+        ):
+            return (
+                "company_qa",
+                "Dạ các sản phẩm của bên em được sản xuất tại nhà máy đạt chuẩn an toàn thực phẩm (ISO, HACCP). "
+                "Tuy nhiên nếu người dùng có cơ địa mẫn cảm, tiền sử dị ứng hoặc gặp triệu chứng như đau bụng, "
+                f"anh/chị nên tạm ngưng dùng, kiểm tra kỹ thành phần trên bao bì và hỏi ý kiến bác sĩ hoặc gọi Hotline {hot} để nhân viên hỗ trợ ngay nhé!",
+            )
+
+        is_spoilage = (
+            any(
+                k in norm
+                for k in (
+                    "bi moc", "nam moc", "mui la", "bi chua", "bi thiu",
+                    "hu hong", "van duc", "sui bot", "phong nap", "ngoai troi", "ngoai nang",
+                )
+            )
+            or ("bi hu" in norm and "bé hư" not in low)
+            or (
+                "de ngoai" in norm
+                and any(w in norm for w in ("bao lau", "may tieng", "may ngay", "co sao", "duoc khong", "co hu"))
+            )
+        )
+        if is_spoilage:
+            return (
+                "cach_dung_bao_quan",
+                "Dạ sản phẩm cần bảo quản nơi khô ráo, thoáng mát, tránh nắng nóng trực tiếp (và bảo quản lạnh, dùng sớm ngay sau khi mở nắp/ngâm nở theo hướng dẫn trên nhãn bao bì). "
+                f"Nếu sản phẩm có dấu hiệu ẩm mốc, phồng nắp, vẩn đục hoặc mùi vị lạ thì không nên sử dụng và anh/chị gọi Hotline {hot} để nhân viên kiểm tra hỗ trợ nhé!",
+            )
+
+        breakage_cues = (
+            ("bị bể", "sợ bể", "sợ bị bể", "bể vỡ", "bị vỡ", "sợ vỡ", "vỡ hũ", "bể hũ", "chống sốc", "vận chuyển đi xa")
+            if has_diacritics
+            else ("bi be", "so be", "so bi be", "be vo", "bi vo", "so vo", "vo hu", "be hu", "chong soc", "van chuyen di xa")
+        )
+        hay_break = low if has_diacritics else norm
+        if any(k in hay_break for k in breakage_cues):
+            return (
+                "giao_hang_doi_tra",
+                "Dạ khi gửi hàng đi xa bên em đều đóng hộp/thùng và chèn bọc chống sốc kỹ để bảo vệ hũ thủy tinh ạ. "
+                f"Khi nhận hàng anh/chị được kiểm tra cùng bưu tá, nếu có nứt vỡ do vận chuyển cứ báo ngay Hotline {hot} để bên em xử lý hỗ trợ mình nhé!",
+            )
+
+        if self._is_shipping_query(norm) or any(
+            k in norm
+            for k in (
+                "dua hang tan nha", "giao tan nha", "giao tan noi",
+                "ship tan nha", "ship tan noi", "co giao hang khong", "co ship khong",
+            )
+        ):
+            ship_note = ((promotions.get("shipping_policy") or {}).get("note") or "").strip()
+            if len(ship_note) >= 6 and ship_note.lower() not in {"no", "none", "chua co", "khong"}:
+                return ("giao_hang_doi_tra", f"Dạ bên em có hỗ trợ giao hàng tận nơi ạ. Về giao hàng và phí ship: {ship_note}")
+            return (
+                "giao_hang_doi_tra",
+                "Dạ bên em có hỗ trợ giao hàng tận nơi; hiện phí giao hàng được tính theo khu vực và đơn vị vận chuyển thực tế ạ. "
+                f"Anh/chị nhắn địa chỉ nhận hàng hoặc gọi Hotline {hot} để nhân viên báo phí chính xác nhé!",
+            )
+        return None
 
     def _format_cart_reply(self, cart_calc: dict[str, Any], show_sku: bool = False) -> str:
         parts = [
@@ -1106,16 +1240,11 @@ class ChatEngine:
                                 customer_region=customer_region, show_sku=show_sku,
                             )
                     elif out_of_cat_ans := self._detect_out_of_catalog_query(text, products, identity):
+                        matched_prods = []
                         intent = "product_price_recommend"
                         matched_level = "none"
-                        reply, mode_used = await generate_llm_reply(
-                            text,
-                            self._build_context_block([], None, identity, company_profile, scope="general", show_sku=show_sku),
-                            history,
-                            out_of_cat_ans,
-                            session_summary=session_summary, customer_pronoun=customer_pronoun,
-                            customer_region=customer_region, show_sku=show_sku,
-                        )
+                        reply = out_of_cat_ans
+                        mode_used = "deterministic_guardrail"
                     elif budget_res := self._detect_budget_query(text, products, show_sku=show_sku):
                         draft, matched_prods = budget_res
                         cards = self._build_product_cards(matched_prods)
@@ -1129,6 +1258,15 @@ class ChatEngine:
                             session_summary=session_summary, customer_pronoun=customer_pronoun,
                             customer_region=customer_region, show_sku=show_sku,
                         )
+                    elif concern_res := self._detect_non_price_concern_query(
+                        text, norm, identity, promotions, wants_spec=wants_spec, show_sku=show_sku
+                    ):
+                        intent, draft = concern_res
+                        matched_level = "none"
+                        matched_prods = []
+                        cards = []
+                        reply = draft
+                        mode_used = "deterministic_guardrail"
                     elif matched_prods or (
                         last_products
                         and (
@@ -1385,13 +1523,8 @@ class ChatEngine:
                                 f"Dạ em là Trợ lý AI{brand_part}. Hiện em chưa có dữ liệu khớp với câu hỏi này, "
                                 f"anh/chị nhắn rõ tên/mã sản phẩm hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
                             )
-                        reply, mode_used = await generate_llm_reply(
-                            text,
-                            self._build_context_block([], None, identity, company_profile, scope="general"),
-                            history,
-                            draft,
-                            session_summary=session_summary, customer_pronoun=customer_pronoun, customer_region=customer_region,
-                        )
+                        reply = draft
+                        mode_used = "deterministic_fallback"
 
                 if matched_prods:
                     last_products = [p["sku"] for p in matched_prods[:6]]

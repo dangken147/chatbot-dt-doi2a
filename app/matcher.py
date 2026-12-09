@@ -220,8 +220,24 @@ def match_qa_3_levels(
         for cand in kw_candidates:
             if not cand or len(cand) < 3:
                 continue
-            s_token = fuzz.token_set_ratio(norm, cand)
-            s_partial = fuzz.partial_ratio(norm, cand) if len(cand) >= 6 else 0
+            cand_words = cand.split()
+            if len(cand_words) >= 5:
+                s_token = (
+                    0.45 * fuzz.token_sort_ratio(norm, cand)
+                    + 0.55 * fuzz.token_set_ratio(norm, cand)
+                )
+                s_partial = (
+                    fuzz.partial_ratio(norm, cand)
+                    if (len(cand) >= 6 and len(norm) >= int(len(cand) * 0.75))
+                    else 0.0
+                )
+            else:
+                s_token = fuzz.token_set_ratio(norm, cand)
+                s_partial = (
+                    fuzz.partial_ratio(norm, cand)
+                    if (len(cand_words) >= 4 and len(cand) >= 14)
+                    else 0.0
+                )
             score = max(s_token, s_partial * 0.94)
             if score >= 76.0 and (not best_expanded or score > best_expanded[1]):
                 best_expanded = (qa, score)
@@ -236,7 +252,10 @@ def match_qa_3_levels(
             for t in (qa.get("related_tags") or "").split("|")
             if t.strip()
         ]
-        overlap = sum(1 for tag in qa_tags if tag and len(tag) >= 3 and tag in norm)
+        overlap = sum(
+            1 for tag in qa_tags
+            if tag and len(tag) >= 3 and re.search(rf"\b{re.escape(tag)}\b", norm)
+        )
         if overlap > 0 and (not best_related or overlap > best_related[1]):
             best_related = (qa, overlap)
     if best_related:
@@ -280,8 +299,15 @@ def match_products_3_levels(
     q_weights = re.findall(r"\b\d+(?:g|kg|ml)\b", norm)
     scored: list[tuple[float, float, dict[str, Any]]] = []
     prefer_plain_rong_nho = "rong nho" in norm and "thach" not in norm
+    has_diacritics = bool(re.search(r"[à-ỹÀ-Ỹ]", text or ""))
+    low = (text or "").lower()
+    wants_sugar_free = any(
+        k in norm
+        for k in ("khong duong", "ko duong", "kieng duong", "an kieng", "tieu duong", "it ngot")
+    )
     for p in products:
         name_norm = normalize_text(p.get("name", ""))
+        cat_norm = normalize_text(p.get("category", ""))
         pool = [name_norm] + [
             normalize_text(s) for s in (p.get("synonyms") or [])
         ]
@@ -290,23 +316,50 @@ def match_products_3_levels(
         for cand in pool:
             if not cand or len(cand) < 3:
                 continue
-            sc = max(fuzz.token_set_ratio(norm, cand), fuzz.partial_ratio(norm, cand) * 0.92)
+            if (
+                "khong duong" in cand
+                and not wants_sugar_free
+                and not ("hop qua" in cand and re.search(r"\bhop qua\b", norm))
+            ):
+                continue
+            cand_words = cand.split()
+            if len(cand_words) <= 2:
+                # Synonym <= 2 từ (như 'hộp quà', 'chè yến') phải khớp đủ nguyên từ để tránh partial_ratio khớp bừa
+                if all(re.search(rf"\b{re.escape(w)}\b", norm) for w in cand_words):
+                    sc = 100.0
+                else:
+                    continue
+            else:
+                ts = fuzz.token_set_ratio(norm, cand)
+                pr = (
+                    fuzz.partial_ratio(norm, cand) * 0.92
+                    if (len(cand) >= 12 and len(norm) >= 6)
+                    else 0.0
+                )
+                sc = max(ts, pr)
             sort_sc = fuzz.token_sort_ratio(norm, cand)
             if sc > best or (abs(sc - best) < 0.01 and sort_sc > best_sort):
                 best = sc
                 best_sort = sort_sc
-        if any(
-            re.search(rf"\b{re.escape(ph)}\b", norm) and re.search(rf"\b{re.escape(ph)}\b", name_norm)
-            for ph in _distinctive_phrases
-        ):
-            best = max(best, 90.0)
-            best_sort = max(best_sort, fuzz.token_sort_ratio(norm, name_norm) + 10.0)
+        for ph in _distinctive_phrases:
+            if ph == "yen tuoi" and has_diacritics and "tuổi" in low and "tươi" not in low:
+                continue
+            if re.search(rf"\b{re.escape(ph)}\b", norm) and re.search(rf"\b{re.escape(ph)}\b", name_norm):
+                best = max(best, 90.0)
+                best_sort = max(best_sort, fuzz.token_sort_ratio(norm, name_norm) + 10.0)
         if q_weights:
             for w in q_weights:
                 if re.search(rf"\b{re.escape(w)}\b", name_norm):
                     best += 8.0
-        if prefer_plain_rong_nho and "thach" in normalize_text(p.get("category", "")):
+        if prefer_plain_rong_nho and "thach" in cat_norm:
             best -= 15.0
+        if has_diacritics:
+            if ("che yen" in cat_norm or "che yen" in name_norm) and "chè" not in low:
+                best -= 35.0
+            if "vi dau" in name_norm and ("đau" in low or "đâu" in low) and "dâu" not in low:
+                best -= 35.0
+            if "yen tuoi" in name_norm and "tuổi" in low and "tươi" not in low:
+                best -= 35.0
         if best >= 72.0:
             scored.append((best, best_sort, p))
     if scored:

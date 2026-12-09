@@ -953,8 +953,9 @@ def test_20_pronoun_3_tier_detection_persistence_and_homonym_guards(isolated_env
         "/api/chat",
         json={"user_id": "off_u2", "message": "Tối nay xem phim với anh không em"},
     ).json()
-    assert len(cap_off) == 1
-    assert "Bám sát ý chính và giọng điệu tự nhiên" in cap_off[0]["json"]["messages"][-1]["content"]
+    # Không khớp Q&A nào -> fallback trả thẳng câu chuẩn, không gọi LLM (chống bịa)
+    assert r_var_off["mode_used"] == "deterministic_fallback"
+    assert len(cap_off) == 0
 
     # 7. Auto-Eval không chấm sai oan các câu trả lời thực tế ngắn gọn khớp đáp án mẫu (VD: website, email, hotline)
     db.upsert_qa(
@@ -1673,7 +1674,7 @@ def test_27_dual_provider_openai_upbase_failover_and_masking(isolated_env, monke
     assert extract_upbase_reply({"data": {"reply": "Dạ có sẵn ạ"}}) == "Dạ có sẵn ạ"
 
     # Mock Dual-Provider theo URL
-    state = {"up_status": 200, "up_body": {"answer": "Dạ DT-YDP70 giá 45.000đ/hũ ạ."}, "open_body": {"choices": [{"message": {"content": "Dạ DT-YDP70 giá 45.000đ/hũ từ OpenAI ạ."}}]}}
+    state = {"up_status": 200, "up_body": {"answer": "Dạ yến chưng đường phèn 70ml giá 45.000đ/hũ ạ."}, "open_body": {"choices": [{"message": {"content": "Dạ yến chưng đường phèn 70ml giá 45.000đ/hũ từ OpenAI ạ."}}]}}
     seen_calls: list[tuple[str, dict]] = []
 
     async def fake_post(self, url, *args, **kwargs):
@@ -1701,8 +1702,8 @@ def test_27_dual_provider_openai_upbase_failover_and_masking(isolated_env, monke
     # 6. Primary = openai bịa giá 999.000đ bị Verifier chặn -> tự chuyển Upbase cứu -> mode_used == "live_llm_fallback"
     client.put("/api/settings", json={"LLM_PRIMARY_PROVIDER": "openai", "LLM_FALLBACK_ENABLED": True})
     state["up_status"] = 200
-    state["up_body"] = {"data": {"reply": "Dạ DT-YDP70 bên em đang bán lẻ 45.000đ/hũ ạ."}}
-    state["open_body"] = {"choices": [{"message": {"content": "Dạ DT-YDP70 giá 999.000đ/hũ ạ."}}]}
+    state["up_body"] = {"data": {"reply": "Dạ yến chưng đường phèn 70ml bên em đang bán lẻ 45.000đ/hũ ạ."}}
+    state["open_body"] = {"choices": [{"message": {"content": "Dạ yến chưng đường phèn 70ml giá 999.000đ/hũ ạ."}}]}
     r_fb2 = client.post("/api/chat", json={"user_id": "dual_u3", "message": "tư vấn yến đường phèn 70ml"}).json()
     assert r_fb2["mode_used"] == "live_llm_fallback"
     assert "45.000đ" in r_fb2["reply"]
@@ -2199,6 +2200,175 @@ def test_31_hide_sku_by_default_and_price_override_guards(isolated_env, monkeypa
         "240.000đ - 380.000đ | Hotline: 0833 83 11 83 | Barcode: 8936244910039",
     )
     assert ok_valid
+
+
+def test_32_accent_collision_short_synonym_out_of_catalog_and_non_price_guards(isolated_env):
+    client, db, _ = isolated_env
+    db.upsert_products(
+        [
+            {"sku": "KN-YDP70HQ", "stt": 3, "name": "KhaNest - Hộp quà yến chưng đường phèn (6 hũ)", "brand": "KhaNest", "category": "Yến sào", "retail_price": 240000, "target_users": ["qua_tang"], "synonyms": ["hộp quà"]},
+            {"sku": "DT-YDP70HQ", "stt": 11, "name": "DTNest - Hộp quà yến chưng đường phèn (6 hũ)", "brand": "DTNest", "category": "Yến sào", "retail_price": 290000, "target_users": ["qua_tang"], "synonyms": ["hộp quà"]},
+            {"sku": "DT-YK70", "stt": 12, "name": "DTNest - Yến chưng dành cho trẻ em 70ml", "brand": "DTNest", "category": "Yến sào", "retail_price": 46000, "target_users": ["tre_em"]},
+            {"sku": "DT-YKD70", "stt": 16, "name": "DTNest - Yến chưng không đường 70ml", "brand": "DTNest", "category": "Yến sào", "retail_price": 45000, "target_users": ["nguoi_an_kieng"], "synonyms": ["yến không đường"]},
+            {"sku": "DT-YT800", "stt": 26, "name": "DTNest - Yến tươi thố 800g", "brand": "DTNest", "category": "Yến sào", "retail_price": 1200000, "synonyms": ["yến tươi thố 800g", "thố yến tươi"]},
+            {"sku": "DT-RT100", "stt": 27, "name": "Okinawa - Rong nho tách nước (Gói zip 100g)", "brand": "Okinawa", "category": "Rong nho", "retail_price": 70000, "synonyms": ["rong nho tách nước"]},
+            {"sku": "CYRN", "stt": 33, "name": "Chè Yến Rong nho (chén)", "brand": "DTNest", "category": "Chè yến", "retail_price": 110000, "synonyms": ["chè yến"]},
+            {"sku": "CYNV", "stt": 34, "name": "Chè Yến Ngũ vị (chén)", "brand": "DTNest", "category": "Chè yến", "retail_price": 110000, "synonyms": ["chè yến"]},
+            {"sku": "HCYTT", "stt": 35, "name": "Hộp chè yến cao cấp Premium (2 rong nho, 2 ngũ vị)", "brand": "DTNest", "category": "Chè yến", "retail_price": 600000, "synonyms": ["chè yến"]},
+            {"sku": "BJVD", "stt": 39, "name": "Baby Joy - Nước trái cây yến sào rong nho (vị dâu)", "brand": "Baby Joy", "category": "Nước Baby Joy", "retail_price": 300000, "target_users": ["tre_em"], "synonyms": ["nước baby joy"]},
+        ]
+    )
+    db.upsert_qa(
+        {
+            "id": "SP16",
+            "category": "cach_dung_bao_quan",
+            "question": "Bé 2 tuổi ăn yến chưng sẵn liều lượng thế nào và ăn lúc nào tốt nhất?",
+            "exact_keywords": "bé 2 tuổi|liều lượng cho bé|bé ăn lúc nào tốt nhất",
+            "expanded_keywords": "trẻ 2 tuổi ăn yến liều lượng thế nào|cho bé ăn yến giờ nào tốt nhất|liều lượng yến cho bé nhỏ",
+            "related_tags": "lieu_luong_yen_cho_be",
+            "answer": "Dạ với bé trên 1 tuổi, bên em có các dòng yến chưng sẵn và sữa yến dành riêng cho trẻ em 70ml rất tiện dùng ạ.",
+            "is_trap": False,
+        }
+    )
+    client.put("/api/context/identity", json={"brand_name": "DT Food", "hotline": "0833 83 11 83"})
+
+    # 1. Xung đột dấu "chế" vs "chè", "tuổi" vs "tươi" + chiều thuận chè yến không bị SP16 cướp
+    r_tc = client.post("/api/chat", json={"user_id": "g_tc", "message": "yến tinh chế và yến chưng tươi khác nhau thế nào"}).json()
+    assert "chè yến" not in r_tc["reply"].lower()
+    assert "yến tinh chế" in r_tc["reply"].lower() and "0833 83 11 83" in r_tc["reply"]
+
+    for q_che_trap in ("yến chế biến sẵn có những loại nào", "chế độ bảo quản yến sau khi mở nắp"):
+        r_trap = client.post("/api/chat", json={"user_id": "g_che_trap", "message": q_che_trap}).json()
+        assert "chè yến" not in r_trap["reply"].lower()
+
+    r_kid = client.post("/api/chat", json={"user_id": "g_kid", "message": "bé 3 tuổi uống yến gì"}).json()
+    assert "DT-YT800" not in str(r_kid.get("cards")) and "Yến tươi thố 800g" not in r_kid["reply"]
+    assert any(w in r_kid["reply"].lower() for w in ("trẻ em", "baby joy"))
+
+    for q_che_ok in ("chè yến giá bao nhiêu", "che yen gia sao"):
+        r_che = client.post("/api/chat", json={"user_id": "g_che_ok", "message": q_che_ok}).json()
+        assert "Chè Yến" in r_che["reply"] and "110.000đ" in r_che["reply"]
+
+    # 2. "không" cuối câu / "yến khô" không khớp DT-YKD70; chiều thuận "yến không đường" vẫn khớp chuẩn
+    r_pain = client.post("/api/chat", json={"user_id": "g_pain", "message": "uống nước yến có bị đau bụng không"}).json()
+    assert "45.000đ" not in r_pain["reply"] and "vị dâu" not in r_pain["reply"].lower()
+    assert "tạm ngưng" in r_pain["reply"].lower() and "0833 83 11 83" in r_pain["reply"]
+
+    r_dry = client.post("/api/chat", json={"user_id": "g_dry", "message": "yến khô để ngoài được bao lâu"}).json()
+    assert "yến khô" in r_dry["reply"].lower() and "45.000đ" not in r_dry["reply"]
+
+    for q_kd_ok in ("yến không đường giá bao nhiêu", "yen ko duong gia bn"):
+        r_kd = client.post("/api/chat", json={"user_id": "g_kd_ok", "message": q_kd_ok}).json()
+        assert "Yến chưng không đường 70ml" in r_kd["reply"] and "45.000đ" in r_kd["reply"]
+
+    # 3. Synonym ngắn "hộp quà" không khớp "shop đưa..."; chiều thuận hộp quà vẫn khớp chuẩn
+    r_nt = client.post("/api/chat", json={"user_id": "g_nt", "message": "shop đưa hàng tận nhà ở Nha Trang không"}).json()
+    assert r_nt["intent"] == "giao_hang_doi_tra"
+    assert "240.000đ" not in r_nt["reply"] and "giao hàng tận nơi" in r_nt["reply"].lower()
+
+    for q_hq_ok in ("hộp quà yến giá sao", "hop qua gia sao"):
+        r_hq = client.post("/api/chat", json={"user_id": "g_hq_ok", "message": q_hq_ok}).json()
+        assert "Hộp quà" in r_hq["reply"] and "240.000đ" in r_hq["reply"]
+
+    # 4. Hàng ngoài bảng giá + câu hỏi bể vỡ / mốc hỏng
+    r_raw = client.post("/api/chat", json={"user_id": "g_raw", "message": "shop có bán yến thô không"}).json()
+    assert "yến thô" in r_raw["reply"].lower() and "chưa có trong bảng giá" in r_raw["reply"].lower()
+
+    r_fresh = client.post("/api/chat", json={"user_id": "g_fresh", "message": "yến tươi thố 800g giá sao"}).json()
+    assert "Yến tươi thố 800g" in r_fresh["reply"] and "1.200.000đ" in r_fresh["reply"]
+
+    r_snack = client.post("/api/chat", json={"user_id": "g_snack", "message": "bên mình có snack rong nho không"}).json()
+    assert "snack rong nho" in r_snack["reply"].lower() and "Rong nho tách nước" in r_snack["reply"]
+
+    r_brk = client.post("/api/chat", json={"user_id": "g_brk", "message": "hũ yến vận chuyển đi xa có sợ bị bể không"}).json()
+    assert r_brk["intent"] == "giao_hang_doi_tra"
+    assert "45.000đ" not in r_brk["reply"] and "chống sốc" in r_brk["reply"].lower() and "0833 83 11 83" in r_brk["reply"]
+
+    r_mold = client.post("/api/chat", json={"user_id": "g_mold", "message": "rong nho bị mốc hay có mùi lạ thì sao"}).json()
+    assert r_mold["intent"] == "cach_dung_bao_quan"
+    assert "70.000đ" not in r_mold["reply"] and "không nên sử dụng" in r_mold["reply"].lower() and "0833 83 11 83" in r_mold["reply"]
+
+
+def test_33_no_llm_on_empty_context_sku_verifier_and_vegetarian_qa(isolated_env, monkeypatch):
+    client, db, _ = isolated_env
+    from app.llm_client import verify_llm_output
+
+    db.upsert_products(
+        [
+            {"sku": "TM4V", "stt": 38, "name": "Thạch mềm rong nho 4 vị", "brand": "Okinawa", "category": "Thạch rong nho", "retail_price": 216000},
+            {"sku": "TTRN1000", "stt": 32, "name": "Thạch thanh rong nho 1000gr", "brand": "Okinawa", "category": "Thạch rong nho", "retail_price": 120000},
+            {"sku": "DT-RT100", "stt": 27, "name": "Okinawa - Rong nho tách nước (Gói zip 100g)", "brand": "Okinawa", "category": "Rong nho", "retail_price": 70000},
+        ]
+    )
+    client.put("/api/context/identity", json={"brand_name": "DT Food", "hotline": "0833 83 11 83"})
+
+    # 1. Không có SP17 -> rơi fallback rỗng sản phẩm: KHÔNG gọi LLM, không bịa TM4V/bánh quy
+    captured: list[dict] = []
+    hallucinated = (
+        "Dạ anh, em xin giới thiệu:\n"
+        "- TM4V (bánh quy hạt dẻ, không chứa thành phần động vật)\n"
+        "- TTRN1000 (kẹo dẻo trái cây)\n"
+        "- DT‑RT100 (bánh gạo rang)"
+    )
+    _patch_mock_4b(monkeypatch, hallucinated, captured)
+    r_fb = client.post(
+        "/api/chat",
+        json={"user_id": "veg_fb", "message": "Người ăn chay thì dùng được sản phẩm nào"},
+    ).json()
+    assert r_fb["mode_used"] == "deterministic_fallback"
+    assert len(captured) == 0
+    assert "TM4V" not in r_fb["reply"] and "bánh quy" not in r_fb["reply"].lower()
+    assert "0833 83 11 83" in r_fb["reply"]
+
+    # 2. Nhánh out-of-catalog cũng không gọi LLM
+    r_ooc = client.post(
+        "/api/chat",
+        json={"user_id": "veg_ooc", "message": "shop có bán yến thô không"},
+    ).json()
+    assert r_ooc["mode_used"] == "deterministic_guardrail"
+    assert len(captured) == 0
+
+    # 3. Unit checks cho SKU-token verifier (kể cả gạch nối non-breaking U+2011)
+    assert verify_llm_output("Dạ có TM4V ạ", "Giá 216.000đ") == (False, "unverified_sku:TM4V")
+    ok_nb, reason_nb = verify_llm_output("Dạ có DT\u2011RT100 ạ", "Giá 70.000đ")
+    assert not ok_nb and reason_nb == "unverified_sku:DT-RT100"
+    assert verify_llm_output("Dạ mẫu TM4V giá 216.000đ", "SKU TM4V | Giá 216.000đ")[0]
+    assert verify_llm_output("Dạ nhà máy đạt chuẩn ISO, HACCP ạ", "")[0]
+    assert verify_llm_output("Dạ TM4V giá 216.000đ", "Giá 216.000đ", extra_sku_source="TM4V giá sao")[0]
+
+    # 4. Nạp SP17 -> khớp chính xác ăn chay, và KHÔNG cướp nhầm câu "sản phẩm bán chạy"
+    db.upsert_qa(
+        {
+            "id": "SP17",
+            "category": "cach_dung_bao_quan",
+            "question": "Người ăn chay thì dùng được sản phẩm nào?",
+            "exact_keywords": "người ăn chay|thuần chay|ăn chay trường|đồ chay",
+            "expanded_keywords": "người ăn chay dùng được sản phẩm nào|ăn chay trường có dùng được không",
+            "related_tags": "an_chay",
+            "answer": (
+                "Dạ dòng Rong nho tách nước Okinawa là rong biển tự nhiên nên phù hợp người ăn chay ạ. "
+                "Các dòng yến sào, chè yến và nước Baby Joy có thành phần từ tổ yến nên người ăn chay trường cân nhắc. "
+                "Thạch rong nho anh/chị xem thêm thành phần trên nhãn hoặc gọi Hotline 0833 83 11 83 để nhân viên xác nhận nhé!"
+            ),
+            "is_trap": False,
+        }
+    )
+    r_veg = client.post(
+        "/api/chat",
+        json={"user_id": "veg_ok", "message": "Người ăn chay thì dùng được sản phẩm nào"},
+    ).json()
+    assert r_veg["mode_used"] == "deterministic_exact_qa"
+    assert "Rong nho tách nước Okinawa" in r_veg["reply"]
+    assert len(captured) == 0
+
+    for q_best in ("sản phẩm bán chạy", "sản phẩm bán chạy là gì"):
+        r_best = client.post(
+            "/api/chat",
+            json={"user_id": "veg_bestseller", "message": q_best},
+        ).json()
+        assert "ăn chay" not in r_best["reply"].lower()
+
+
 
 
 
