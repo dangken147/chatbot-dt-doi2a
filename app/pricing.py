@@ -9,8 +9,32 @@ from typing import Any
 from rapidfuzz import fuzz
 
 
+_TEENCODE_TOKEN_MAP = {
+    "ko": "khong",
+    "k": "khong",
+    "nc": "nuoc",
+    "bn": "bao nhieu",
+    "bnhiu": "bao nhieu",
+    "dc": "duoc",
+    "dk": "duoc",
+    "sp": "san pham",
+    "nhiu": "nhieu",
+    "ctay": "chia tay",
+    "ngiu": "nguoi yeu",
+    "ngy": "nguoi yeu",
+    "ny": "nguoi yeu",
+    "iu": "yeu",
+    "ntn": "nhu the nao",
+    "trl": "tra loi",
+    "kbt": "khong biet",
+    "sdt": "so dien thoai",
+    "ngta": "nguoi ta",
+    "mng": "moi nguoi",
+}
+
+
 def normalize_text(text: str) -> str:
-    """Chuyển chữ thường, khử dấu tiếng Việt và gom khoảng trắng."""
+    """Chuyển chữ thường, khử dấu tiếng Việt, gom khoảng trắng và chuẩn hóa teencode phổ biến."""
     if not text:
         return ""
     text = text.replace("đ", "d").replace("Đ", "D")
@@ -19,7 +43,26 @@ def normalize_text(text: str) -> str:
     stripped = stripped.lower()
     stripped = re.sub(r"[^a-z0-9\-\+\s]", " ", stripped)
     stripped = re.sub(r"\b(\d+)\s*gr\b", r"\1g", stripped)
-    return re.sub(r"\s+", " ", stripped).strip()
+    stripped = re.sub(r"\s+", " ", stripped).strip()
+    if stripped:
+        stripped = " ".join(_TEENCODE_TOKEN_MAP.get(tok, tok) for tok in stripped.split(" "))
+    return stripped
+
+
+_PACK_SPEC_RE = re.compile(
+    r"\b(?:hop|loc|log|thung|khay|tui|goi|hu|chen)\s+\d+\s+"
+    r"(?:goi|hu|chai|lon|loc|log|khay|chen|tho|cai|tui)\b"
+)
+
+
+def strip_pack_spec_phrases(norm_text: str) -> str:
+    """Bỏ cụm quy cách đóng gói (vd 'hop 5 goi', 'loc 6 hu', 'thung 20 loc') khỏi văn bản đã chuẩn hóa.
+
+    Các cụm này mô tả cấu tạo của 1 đơn vị sản phẩm, không phải số lượng đặt hàng.
+    """
+    if not norm_text:
+        return norm_text or ""
+    return re.sub(r"\s+", " ", _PACK_SPEC_RE.sub(" ", norm_text)).strip()
 
 
 def format_vnd(amount: int) -> str:
@@ -28,9 +71,10 @@ def format_vnd(amount: int) -> str:
 
 
 def _extract_qty(segment: str, matched_sku: str) -> int:
-    """Bóc số lượng ở đầu vế câu, bỏ qua con số thuộc mã SKU hoặc dung tích/trọng lượng."""
+    """Bóc số lượng ở đầu vế câu, bỏ qua con số thuộc mã SKU, dung tích/trọng lượng và quy cách đóng gói."""
     cleaned = re.sub(rf"\b{re.escape(matched_sku.lower())}\b", " ", segment)
     cleaned = re.sub(r"\b\d+\s*(?:ml|g|gr|kg|l)\b", " ", cleaned)
+    cleaned = strip_pack_spec_phrases(cleaned)
     m = re.search(
         r"\b(\d{1,3})\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon|x)?\b",
         cleaned,

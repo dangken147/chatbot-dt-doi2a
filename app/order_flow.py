@@ -7,7 +7,7 @@ from typing import Any
 
 from app.config import load_bot_identity
 from app.database import Database
-from app.pricing import format_vnd, normalize_text, parse_cart_items
+from app.pricing import format_vnd, normalize_text, parse_cart_items, strip_pack_spec_phrases
 from app.sheets_sync import sync_order_to_sheet
 
 PHONE_REGEX = re.compile(r"^0\d{9}$")
@@ -48,17 +48,161 @@ def validate_vn_phone(raw: str) -> tuple[bool, str]:
     return False, cleaned
 
 
+_CHANGE_LEAD_RE = re.compile(
+    r"^(?:à|a|thôi|thoi|ờ|o|đổi\s*ý|doi\s*y|mình|minh|muốn|muon|lấy|lay|chọn|chon|thay|đổi|doi)\b[\s,:\-]*",
+    flags=re.IGNORECASE,
+)
+
+
+_QTY_UNIT_TOKENS = {
+    "hu", "hop", "khay", "loc", "log", "goi", "tui", "chen", "tho", "cai",
+    "mon", "sp", "chai", "lon", "lo", "ml", "g", "gr", "kg", "l", "x",
+    "san", "pham", "lay", "chon", "doi", "qua", "thanh", "thay", "bang",
+    "muon", "minh", "em", "anh", "chi", "cho", "voi", "cung", "va", "mot", "hai",
+}
+
+
+def _content_tokens(norm_text: str) -> set[str]:
+    toks = set(re.findall(r"[a-z0-9]+", norm_text or ""))
+    return {
+        t
+        for t in toks
+        if t not in _QTY_UNIT_TOKENS
+        and not t.isdigit()
+        and not re.fullmatch(r"\d+(?:ml|g|l|kg)", t)
+    }
+
+
+def _cart_has_product_tokens(segment: str, cart: list[dict[str, Any]]) -> bool:
+    """True chỉ khi vế câu chứa token định danh sản phẩm thật (tên/thương hiệu/synonym).
+
+    Chặn cụm trơ như \u201c5 hộp\u201d/\u201c-5 hộp\u201d bị fuzzy-match sang SKU không liên quan.
+    """
+    seg_toks = _content_tokens(normalize_text(segment))
+    if not seg_toks:
+        return False
+    for item in cart:
+        p = item.get("product") or {}
+        pool = [p.get("name", "")] + list(p.get("synonyms") or [])
+        for cand in pool:
+            if seg_toks & _content_tokens(normalize_text(str(cand))):
+                return True
+    return False
+
+
+def pick_cart_by_brand(
+    text: str, cart: list[dict[str, Any]], products: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Khóa thương hiệu khi khách ghi rõ đúng 1 thương hiệu (DTNest/KhaNest/Okinawa...)."""
+    if not cart:
+        return cart
+    norm = normalize_text(text)
+    brands = {normalize_text(p.get("brand") or "") for p in products if p.get("brand")}
+    mentioned = [
+        b for b in brands if b and re.search(rf"\b{re.escape(b)}\b", norm)
+    ]
+    if len(mentioned) != 1:
+        return cart
+    brand = mentioned[0]
+    preferred = [
+        c for c in cart if normalize_text((c.get("product") or {}).get("brand") or "") == brand
+    ]
+    if not preferred:
+        # Cart parser chọn nhầm thương hiệu khác: bóc lại trong tập con đúng thương hiệu.
+        subset = [p for p in products if normalize_text(p.get("brand") or "") == brand]
+        reparsed = parse_cart_items(text, subset)
+        if reparsed:
+            return reparsed
+        return cart
+    first = preferred[0]
+    if cart[0] is first:
+        return cart
+    return [first] + [c for c in cart if c is not first]
+
+
+def _items_from_cart(cart: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for c in cart:
+        p = c["product"]
+        items.append(
+            {
+                "sku": p["sku"],
+                "name": p["name"],
+                "unit_price": int(p["retail_price"]),
+                "quantity": int(c.get("qty") or 1),
+            }
+        )
+    return items
+
+
+def _state_total(state: dict[str, Any]) -> int:
+    items = state.get("items") or []
+    if items:
+        return sum(int(i["quantity"]) * int(i["unit_price"]) for i in items)
+    return int(state.get("quantity") or 1) * int(state.get("unit_price") or 0)
+
+
+def _apply_cart_to_state(state: dict[str, Any], cart: list[dict[str, Any]]) -> None:
+    """Ghi cart vào state: giữ khóa cũ của item đầu + 'items' đầy đủ khi đặt nhiều món."""
+    if not cart:
+        return
+    items = _items_from_cart(cart)
+    if len(items) > 1:
+        state["items"] = items
+    else:
+        state.pop("items", None)
+    first = items[0]
+    state["product_sku"] = first["sku"]
+    state["product_name"] = first["name"]
+    state["unit_price"] = first["unit_price"]
+    state["quantity"] = first["quantity"]
+    state["total_price"] = _state_total(state)
+
+
+def cart_display_name(state: dict[str, Any]) -> str:
+    """Tên hiển thị đơn hàng: giữ nguyên tên SP khi 1 món, liệt kê đủ món khi nhiều món."""
+    items = state.get("items") or []
+    if len(items) > 1:
+        return "; ".join(f"{i['quantity']} × {i['name']}" for i in items)
+    return str(state.get("product_name") or "")
+
+
+def parse_product_change(text: str, products: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Bóc sản phẩm khi khách đổi ý giữa chừng, kể cả khi cùng tin nhắn có SĐT/địa chỉ."""
+    segment = re.split(
+        r"\b(?:sđt|sdt|phone|điện\s*thoại|dien\s*thoai|địa\s*chỉ|dia\s*chi|dc)\b",
+        text or "",
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
+    while True:
+        cleaned = _CHANGE_LEAD_RE.sub("", segment).strip(" ,.-")
+        if cleaned == segment:
+            break
+        segment = cleaned
+    cart = parse_cart_items(segment, products)
+    if cart and not _cart_has_product_tokens(segment, cart):
+        return []
+    return cart
+
+
 def _format_confirm_message(state: dict[str, Any]) -> str:
-    qty = int(state["quantity"])
-    unit = int(state["unit_price"])
-    total = qty * unit
+    items = state.get("items") or []
+    total = _state_total(state)
     state["total_price"] = total
+    if len(items) > 1:
+        product_lines = "\n".join(
+            f"- Sản phẩm: {i['quantity']} × {i['name']}" for i in items
+        )
+    else:
+        qty = int(state["quantity"])
+        product_lines = f"- Sản phẩm: {qty} × {state['product_name']}"
     return (
         "Dạ em xin đọc lại thông tin đơn hàng trước khi lưu:\n"
         f"- Người nhận: {state['customer_name']}\n"
         f"- SĐT: {state['phone']}\n"
         f"- Địa chỉ: {state['address']}\n"
-        f"- Sản phẩm: {qty} × {state['product_name']}\n"
+        f"{product_lines}\n"
         f"- Tổng tiền hàng: {format_vnd(total)}\n"
         "Anh/chị xác nhận đặt đơn này nhé? (Nhắn 'Xác nhận' để chốt hoặc 'Hủy' để bỏ qua)"
     )
@@ -71,56 +215,231 @@ def _sample_sku_hint(products: list[dict[str, Any]]) -> str:
     return f" (ví dụ: {examples})"
 
 
+def _extract_qty_from_text(text: str) -> int | None:
+    norm = strip_pack_spec_phrases(normalize_text(text))
+    qty_m = re.search(
+        r"\b(\d{1,3})\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon|lo|hũ|hộp)\b",
+        norm,
+    )
+    if qty_m:
+        qty_val = int(qty_m.group(1))
+        if 1 <= qty_val <= 500:
+            return qty_val
+    return None
+
+
+def _has_pronoun_ref(norm: str) -> bool:
+    return bool(re.search(r"\b(cai do|cai nay|mau do|mau tren|mau nay|loai do|loai nay|san pham do|mon do|no|nay)\b", norm))
+
+
 def start_order_flow(
     text: str,
     products: list[dict[str, Any]],
     last_products: list[str] | None = None,
     show_sku: bool = False,
+    prefer_sku: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Khởi tạo luồng đặt đơn 6 bước; tự điền sẵn sản phẩm & số lượng nếu khách đã nêu."""
     state: dict[str, Any] = {"active": True, "step": "name"}
     cart = parse_cart_items(text, products)
+    norm = normalize_text(text)
+    by_sku = {p["sku"]: p for p in products}
+    wants_each_type = bool(re.search(r"\bmoi loai\b|\bmoi mau\b|\bca hai\b", norm))
+
+    if wants_each_type and len(cart) < 2 and last_products and len(last_products) >= 2:
+        # "lấy mỗi loại 1 hộp" ngay sau khi so sánh 2 mẫu: chốt đúng 2 mẫu vừa nhắc.
+        pair = [by_sku[s] for s in last_products[:2] if s in by_sku]
+        if len(pair) == 2:
+            qty_each = _extract_qty_from_text(text) or 1
+            cart = [{"product": p, "qty": qty_each} for p in pair]
 
     if cart:
-        p = cart[0]["product"]
-        state["product_sku"] = p["sku"]
-        state["product_name"] = p["name"]
-        state["unit_price"] = int(p["retail_price"])
-        state["quantity"] = int(cart[0]["qty"])
+        cart = pick_cart_by_brand(text, cart, products)
+        # Brand disambiguation: "hộp quà ... DTNest" must not fall back to KhaNest just because
+        # the cart parser saw the shared product-name synonyms first.
+        if prefer_sku:
+            pref = next((x for x in products if x.get("sku") == prefer_sku), None)
+            if pref and normalize_text(pref.get("brand") or "") != normalize_text(
+                cart[0]["product"].get("brand") or ""
+            ):
+                rest = [c for c in cart[1:] if c["product"]["sku"] != pref["sku"]]
+                cart = [{"product": pref, "qty": cart[0]["qty"]}] + rest
+        _apply_cart_to_state(state, cart)
     elif last_products:
-        by_sku = {p["sku"]: p for p in products}
-        if last_products[0] in by_sku:
+        # resolve pronoun reference ("cái đó/mẫu trên...") or fallback to last mentioned product
+        use_last = _has_pronoun_ref(norm) or not cart
+        if use_last and last_products[0] in by_sku:
             p = by_sku[last_products[0]]
             state["product_sku"] = p["sku"]
             state["product_name"] = p["name"]
             state["unit_price"] = int(p["retail_price"])
-            qty_m = re.search(
-                r"\b(\d{1,3})\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon)\b",
-                normalize_text(text),
-            )
-            if qty_m:
-                qty_val = int(qty_m.group(1))
-                if 1 <= qty_val <= 500:
-                    state["quantity"] = qty_val
-
+            qty_val = _extract_qty_from_text(text)
+            if qty_val:
+                state["quantity"] = qty_val
+            state["total_price"] = _state_total(state)
     if "product_sku" in state:
-        extra_note = ""
-        if len(cart) > 1:
-            rest = ", ".join(f"{c['qty']} × {c['product']['name']}" for c in cart[1:])
-            extra_note = f" (nhân viên sẽ gộp thêm {rest} khi gọi xác nhận) "
-        price_part = (
-            f"({state['product_sku']} — {format_vnd(state['unit_price'])})"
-            if show_sku
-            else f"({format_vnd(state['unit_price'])})"
-        )
-        intro = (
-            f"Dạ em hỗ trợ lên đơn {state.get('quantity', 1)} × {state['product_name']} "
-            f"{price_part} ạ.{extra_note} "
-        )
+        items = state.get("items") or []
+        if len(items) > 1:
+            items_str = ", ".join(
+                f"{i['quantity']} × {i['name']} ({format_vnd(i['unit_price'])})" for i in items
+            )
+            intro = (
+                f"Dạ em hỗ trợ lên đơn gồm {items_str} ạ. "
+                f"Tổng tiền hàng {format_vnd(_state_total(state))}. "
+            )
+        else:
+            price_part = (
+                f"({state['product_sku']} — {format_vnd(state['unit_price'])})"
+                if show_sku
+                else f"({format_vnd(state['unit_price'])})"
+            )
+            intro = (
+                f"Dạ em hỗ trợ lên đơn {state.get('quantity', 1)} × {state['product_name']} "
+                f"{price_part} ạ. "
+            )
     else:
         intro = "Dạ em hỗ trợ lên đơn giao hàng tận nơi cho anh/chị ạ. "
 
     return state, intro + "Bước 1/6: Anh/chị cho em xin họ tên người nhận ạ?"
+
+
+def _extract_phone(text: str) -> str | None:
+    m = re.search(r"(?<!\d)(0\d{9})(?!\d)", re.sub(r"[\s\.\-\(\)]", "", text))
+    return m.group(1) if m else None
+
+
+_CONFIRM_AS_NAME_BLOCK = {
+    "ok",
+    "yes",
+    "chot",
+    "chot don",
+    "xac nhan",
+    "dong y",
+    "dat luon",
+    "huy",
+    "huy don",
+    "thoi",
+    "cancel",
+    "co",
+    "duoc",
+}
+
+
+def _looks_like_name(text: str) -> bool:
+    """Kiểm tra chuỗi có giống họ tên thật hay không.
+
+    Không chặn theo substring thô: tên chứa \u201cGia\u201d/\u201cHuy\u201d vẫn hợp lệ.
+    Chỉ chặn khi cả câu là lệnh xác nhận/điều khiển, là câu hỏi, hoặc có intent hỏi giá rõ ràng.
+    """
+    t = text.strip()
+    if len(t) < 2 or len(t) > 60:
+        return False
+    if re.search(r"\d", t):
+        return False
+    if "?" in t:
+        return False
+    norm = normalize_text(t)
+    if not norm or norm in _CONFIRM_AS_NAME_BLOCK:
+        return False
+    if re.search(r"\b(xac nhan|dong y|dat luon|chot don|dat hang|dia chi|huy don)\b", norm):
+        return False
+    if re.search(r"\bmua\b", norm):
+        return False
+    if re.search(r"\bshop\b", norm) or norm.startswith(("khoan ", "khoan da", "cho hoi", "hoi ")):
+        return False
+    # Chỉ coi là hỏi giá khi \u201cgia\u201d đi kèm ngữ cảnh hỏi giá, không chặn mọi tên chứa \u201cGia\u201d
+    # (kể cả tên bắt đầu bằng Gia như \u201cGia Huy\u201d).
+    if re.search(r"\bgia\b", norm) and re.search(r"\b(bao nhieu|bao nhieu tien)\b", norm):
+        return False
+    if re.search(r"\bbao nhieu\b", norm):
+        return False
+    return True
+
+
+_SIDE_QUESTION_LEADS = ("khoan", "khoan da", "cho hoi", "hoi chut", "ne shop")
+
+
+def is_side_question(text: str, norm: str | None = None) -> bool:
+    """Nhận diện tin nhắn hỏi ngang/rẽ nhánh khi đang đặt dở (câu hỏi hoặc mở đầu bằng từ dẫn hỏi)."""
+    raw = text or ""
+    n = normalize_text(raw) if norm is None else norm
+    if n in STRICT_CONFIRM_EXACT or n in CANCEL_WORDS:
+        return False
+    if any(n.startswith(p) for p in _SIDE_QUESTION_LEADS):
+        return True
+    return "?" in raw
+
+
+def has_contact_payload(text: str) -> bool:
+    """True khi tin nhắn chứa sẵn dữ liệu liên hệ có nhãn (SĐT/họ tên/địa chỉ) — không phải câu hỏi ngang."""
+    raw = text or ""
+    if _extract_phone(raw):
+        return True
+    norm = normalize_text(raw)
+    return any(
+        k in norm
+        for k in ("ho ten", "sdt", "dien thoai", "dia chi")
+    ) and not (
+        "?" in raw and not _extract_phone(raw) and "ho ten" not in norm and "dia chi" not in norm
+    )
+
+
+def side_question_reminder(state: dict[str, Any]) -> str:
+    """Câu nhắc quay lại đúng bước đặt hàng đang dở sau khi trả lời câu hỏi ngang."""
+    step = state.get("step", "name")
+    prompts = {
+        "name": "Bước 1/6: Anh/chị cho em xin họ tên người nhận ạ?",
+        "phone": "Bước 2/6: Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) ạ?",
+        "address": "Bước 3/6: Anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) ạ?",
+        "product": "Bước 4/6: Anh/chị muốn đặt sản phẩm nào ạ?",
+        "confirm": "Mình quay lại đơn nhé: anh/chị nhắn 'Xác nhận' để chốt đơn (hoặc 'Hủy' nếu muốn bỏ qua) ạ!",
+    }
+    if step == "quantity":
+        prod = state.get("product_name") or "sản phẩm này"
+        return f"Bước 5/6: Anh/chị muốn đặt số lượng bao nhiêu cho {prod} ạ?"
+    return prompts.get(step, prompts["name"])
+
+
+def _extract_name_and_address(text: str) -> tuple[str | None, str | None]:
+    """Try to parse 'Tên ... sđt ... địa chỉ ...' or 'Họ tên: ..., sdt ..., địa chỉ ...' in one message."""
+    raw = text.strip()
+    # phone
+    phone = _extract_phone(raw)
+    # address after keywords
+    addr = None
+    m_addr = re.search(r"(?:địa\s*chỉ|dia\s*chi|dc|đ/c)\s*[:\-]?\s*(.+)$", raw, flags=re.IGNORECASE)
+    if m_addr:
+        addr = m_addr.group(1).strip(" .,-")
+        # cut phone from addr
+        if phone:
+            addr = re.sub(r"(?<!\d)" + re.escape(phone) + r"(?!\d)", "", addr).strip(" ,.-")
+        # cut leading name fragment if glued
+    # name
+    name = None
+    m_name = re.search(r"(?:họ\s*tên|ho\s*ten|tên|ten)\s*[:\-]?\s*([A-Za-zÀ-ỹĐđ\s]{2,60})", raw, flags=re.IGNORECASE)
+    if m_name:
+        cand = m_name.group(1).strip(" ,.-")
+        # stop at phone/address keywords
+        cand = re.split(r"\b(?:sđt|sdt|phone|điện\s*thoại|dien\s*thoai|địa\s*chỉ|dia\s*chi|dc)\b", cand, maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,.-")
+        cand = re.sub(r"^(?:mình|minh|em|tôi|toi|anh|chị|chi)\s*(?:là|la)\s*", "", cand, flags=re.IGNORECASE).strip(" ,.-")
+        if _looks_like_name(cand):
+            name = cand
+    if not name and "?" not in raw:
+        # first segment before comma/phone (chỉ khi không phải câu hỏi ngang)
+        first = re.split(r"[,|\n]", raw)[0].strip()
+        first = re.split(r"\b(?:sđt|sdt|phone|điện\s*thoại|dien\s*thoai)\b", first, maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,.-")
+        if _looks_like_name(first) and len(first.split()) >= 2:
+            name = first
+    # if no explicit addr marker but there is a comma-separated chunk that looks like address
+    if not addr:
+        # try to take text after phone as address
+        if phone:
+            after = raw
+            after = re.sub(r".*?" + re.escape(phone), "", after, count=1, flags=re.IGNORECASE).strip(" ,.-")
+            after = re.sub(r"^(?:địa\s*chỉ|dia\s*chi|dc|đ/c)\s*[:\-]?\s*", "", after, flags=re.IGNORECASE).strip(" ,.-")
+            if len(after) >= 8:
+                addr = after
+    return name, addr
 
 
 def handle_order_step(
@@ -137,11 +456,76 @@ def handle_order_step(
     if norm in CANCEL_WORDS or any(w in norm for w in CANCEL_SUBSTRINGS):
         return {}, "Dạ em đã hủy thao tác đặt đơn ạ. Anh/chị cần hỗ trợ thêm cứ nhắn em nhé!", None
 
+    # Allow changing product mid-flow while keeping collected customer info.
+    # parse_product_change đã chặn cụm trơ kiểu "5 hộp"/"-5 hộp" (không token sản phẩm)
+    # để khi nhập số lượng không bị tự ý đổi sang SKU khác.
+    cart = parse_product_change(text, products)
+    change_intent = bool(re.search(r"\b(doi y|doi san pham|doi lai|thoi lay|lay|chon|doi qua|doi thanh)\b", norm))
+    product_changed_this_turn = False
+    if cart and (change_intent or state.get("step") in {"product", "quantity", "confirm"}):
+        cart = pick_cart_by_brand(text, cart, products)
+        _apply_cart_to_state(state, cart)
+        product_changed_this_turn = True
+        # if message also contains address/phone/name, capture them below by falling through
+
+    # Multi-field capture at any step (name + phone + address in one message)
+    name_guess, addr_guess = _extract_name_and_address(text)
+    phone_guess = _extract_phone(text)
+    has_new_contact = bool(
+        phone_guess
+        or addr_guess
+        or (name_guess and not state.get("customer_name"))
+        or (state.get("step") == "name" and _looks_like_name(text.strip()) and not phone_guess)
+    )
+    if state.get("step") in {"name", "phone", "address"} and has_new_contact:
+        # fill name
+        if not state.get("customer_name"):
+            if name_guess:
+                state["customer_name"] = name_guess
+            elif state.get("step") == "name" and _looks_like_name(text.strip()) and not phone_guess and not addr_guess:
+                state["customer_name"] = text.strip()
+        # fill phone
+        if not state.get("phone") and phone_guess:
+            ok, cleaned = validate_vn_phone(phone_guess)
+            if ok:
+                state["phone"] = cleaned
+        # fill address
+        if not state.get("address") and addr_guess and len(addr_guess) >= 5:
+            state["address"] = addr_guess
+        # if user sent only phone while at name step
+        if not state.get("customer_name") and not state.get("address") and phone_guess and state.get("step") == "name":
+            # ask for name but keep phone
+            state["step"] = "name"
+            return state, f"Dạ em đã ghi nhận SĐT {phone_guess} ạ. Anh/chị cho em xin họ tên người nhận để em lên đơn đủ thông tin nhé?", None
+        # decide next missing step
+        if not state.get("customer_name"):
+            state["step"] = "name"
+            return state, "Dạ anh/chị cho em xin họ tên người nhận ạ?", None
+        if not state.get("phone"):
+            state["step"] = "phone"
+            return state, f"Dạ em ghi nhận tên {state['customer_name']} ạ. Bước 2/6: Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) ạ?", None
+        if not state.get("address"):
+            state["step"] = "address"
+            return state, "Dạ em đã lưu SĐT ạ. Bước 3/6: Anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) ạ?", None
+        # all contact fields present
+        if state.get("product_sku") and state.get("quantity"):
+            state["step"] = "confirm"
+            # if this message also asked to change product, mention it
+            if cart and change_intent:
+                return state, "Dạ em đã cập nhật sản phẩm theo ý anh/chị và giữ lại thông tin nhận hàng đã có.\n" + _format_confirm_message(state), None
+            return state, _format_confirm_message(state), None
+        if state.get("product_sku"):
+            state["step"] = "quantity"
+            return state, f"Bước 5/6: Anh/chị muốn đặt số lượng bao nhiêu cho {state['product_name']} ({format_vnd(state['unit_price'])}) ạ?", None
+        state["step"] = "product"
+        hint = _sample_sku_hint(products)
+        return state, f"Bước 4/6: Anh/chị muốn đặt sản phẩm nào ạ{hint}?", None
+
     step = state.get("step", "name")
 
     if step == "name":
         name = text.strip()
-        if len(name) < 2 or name.isdigit():
+        if not _looks_like_name(name):
             return state, "Dạ anh/chị vui lòng nhập lại họ tên người nhận giúp em nhé (ví dụ: Nguyễn Văn A).", None
         state["customer_name"] = name
         state["step"] = "phone"
@@ -150,9 +534,14 @@ def handle_order_step(
     if step == "phone":
         ok, cleaned = validate_vn_phone(text)
         if not ok:
+            # try extract
+            pg = _extract_phone(text)
+            if pg:
+                ok, cleaned = validate_vn_phone(pg)
+        if not ok:
             return (
                 state,
-                f"Dạ số '{text.strip()}' chưa hợp lệ (phải đúng 10 chữ số bắt đầu bằng số 0, không chứa chữ cái). Anh/chị nhập lại SĐT giúp em nhé!",
+                f"Dạ số '{text.strip()}' chưa hợp lệ (phải đủ 10 chữ số bắt đầu bằng số 0). Anh/chị nhập lại SĐT giúp em nhé!",
                 None,
             )
         state["phone"] = cleaned
@@ -161,6 +550,8 @@ def handle_order_step(
 
     if step == "address":
         addr = text.strip()
+        if addr_guess and len(addr_guess) >= 5:
+            addr = addr_guess
         if len(addr) < 5:
             return state, "Dạ địa chỉ hơi ngắn, anh/chị ghi rõ hơn giúp bên giao hàng dễ tìm nhé!", None
         state["address"] = addr
@@ -177,7 +568,6 @@ def handle_order_step(
         state["step"] = "product"
         hint = _sample_sku_hint(products)
         return state, f"Bước 4/6: Anh/chị muốn đặt sản phẩm nào ạ{hint}?", None
-
     if step == "product":
         cart = parse_cart_items(text, products)
         if not cart:
@@ -187,11 +577,11 @@ def handle_order_step(
                 f"Dạ em chưa tìm thấy sản phẩm khớp trong danh sách hiện có{hint}. Anh/chị nhập lại tên sản phẩm giúp em nhé!",
                 None,
             )
+        cart = pick_cart_by_brand(text, cart, products)
         p = cart[0]["product"]
-        state["product_sku"] = p["sku"]
-        state["product_name"] = p["name"]
-        state["unit_price"] = int(p["retail_price"])
+        _apply_cart_to_state(state, cart)
         text_no_parens = normalize_text(re.sub(r"\([^)]*\)", " ", text))
+        text_no_parens = strip_pack_spec_phrases(text_no_parens)
         explicit_unit_qty = bool(
             re.search(
                 r"\b\d{1,3}\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon|x)\b",
@@ -199,7 +589,6 @@ def handle_order_step(
             )
         )
         if explicit_unit_qty and cart[0]["qty"] >= 1:
-            state["quantity"] = int(cart[0]["qty"])
             state["step"] = "confirm"
             return state, _format_confirm_message(state), None
         state["step"] = "quantity"
@@ -210,10 +599,22 @@ def handle_order_step(
         )
 
     if step == "quantity":
-        m = re.search(r"\b(\d{1,3})\b", norm)
-        if not m or int(m.group(1)) <= 0:
-            return state, "Dạ anh/chị nhập số lượng bằng số nguyên lớn hơn 0 giúp em nhé (ví dụ: 1, 2, 3).", None
+        qty_prompt = "Dạ anh/chị nhập số lượng bằng số nguyên lớn hơn 0 giúp em nhé (ví dụ: 1, 2, 3)."
+        if product_changed_this_turn:
+            # Vừa đổi sản phẩm trong cùng tin nhắn: chưa chốt số lượng, hỏi lại số lượng của món mới.
+            state["step"] = "quantity"
+            return state, qty_prompt, None
+        if re.search(r"-\s*\d", text or ""):
+            # Số âm (vd '-5 hộp'): từ chối như số 0, giữ nguyên sản phẩm đang chọn.
+            return state, qty_prompt, None
+        m = re.search(r"\b(\d{1,4})\b", norm)
+        if not m or int(m.group(1)) <= 0 or int(m.group(1)) > 999:
+            return state, qty_prompt, None
         state["quantity"] = int(m.group(1))
+        items = state.get("items") or []
+        if items:
+            items[0]["quantity"] = int(m.group(1))
+            state["items"] = items
         state["step"] = "confirm"
         return state, _format_confirm_message(state), None
 
@@ -224,18 +625,36 @@ def handle_order_step(
             or bool(re.search(r"\b(?:xac nhan|dong y|chot don|dat luon)\b", norm))
         )
         if is_confirmed:
-            order_payload = {
-                "user_id": user_id,
-                "customer_name": state["customer_name"],
-                "phone": state["phone"],
-                "address": state["address"],
-                "product_sku": state["product_sku"],
-                "product_name": state["product_name"],
-                "quantity": int(state["quantity"]),
-                "unit_price": int(state["unit_price"]),
-                "total_price": int(state["quantity"]) * int(state["unit_price"]),
-                "status": "Mới",
-            }
+            items = state.get("items") or []
+            if len(items) > 1:
+                total_price = _state_total(state)
+                order_payload = {
+                    "user_id": user_id,
+                    "customer_name": state["customer_name"],
+                    "phone": state["phone"],
+                    "address": state["address"],
+                    # Schema orders chỉ có 1 cột SKU: lưu item đầu làm khóa, liệt kê đủ danh sách trong product_name + items.
+                    "product_sku": items[0]["sku"],
+                    "product_name": cart_display_name(state),
+                    "quantity": sum(int(i["quantity"]) for i in items),
+                    "unit_price": int(items[0]["unit_price"]),
+                    "total_price": total_price,
+                    "items": items,
+                    "status": "Mới",
+                }
+            else:
+                order_payload = {
+                    "user_id": user_id,
+                    "customer_name": state["customer_name"],
+                    "phone": state["phone"],
+                    "address": state["address"],
+                    "product_sku": state["product_sku"],
+                    "product_name": state["product_name"],
+                    "quantity": int(state["quantity"]),
+                    "unit_price": int(state["unit_price"]),
+                    "total_price": int(state["quantity"]) * int(state["unit_price"]),
+                    "status": "Mới",
+                }
             if dry_run:
                 return {}, "Dạ em đã ghi nhận đơn hàng (chế độ test) thành công ạ!", order_payload
 

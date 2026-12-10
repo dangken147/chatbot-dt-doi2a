@@ -11,7 +11,15 @@ from app.config import load_bot_identity, load_company_profile, load_promotions,
 from app.database import Database
 from app.llm_client import generate_llm_reply, strip_markdown
 from app.matcher import match_products_with_scores, route_message
-from app.order_flow import handle_order_step, start_order_flow
+from app.order_flow import (
+    handle_order_step,
+    has_contact_payload,
+    is_side_question,
+    parse_product_change,
+    pick_cart_by_brand,
+    side_question_reminder,
+    start_order_flow,
+)
 from app.pricing import (
     calculate_cart,
     detect_and_solve_promo_trap,
@@ -23,6 +31,8 @@ from app.pricing import (
 from app.pronoun import apply_pronoun, resolve_pronoun, resolve_region
 from app.sheets_sync import sync_support_to_sheet
 from app.vision import extract_product_from_image
+
+SKU_CODE_RE = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)*\d[A-Z0-9]*\b|\b[A-Z]+\d+[A-Z0-9]*\b")
 
 
 def _flatten_company_profile(profile: dict[str, Any]) -> list[tuple[str, str]]:
@@ -464,6 +474,11 @@ class ChatEngine:
         "dai dien phap luat",
         "gio lam viec",
         "mo cua",
+        "dien tich",
+        "san luong",
+        "dt group",
+        "xuat khau",
+        "ky luc",
     )
     _PROFILE_STOPWORDS = {
         "cong", "cua", "cho", "nhu", "nao", "ban", "con", "hon", "khong",
@@ -559,6 +574,101 @@ class ChatEngine:
                 return True
         return False
 
+    def _extract_sku_codes(self, text: str) -> list[str]:
+        return [m.group(0).upper() for m in SKU_CODE_RE.finditer((text or "").upper())]
+
+    def _has_pronoun_ref(self, norm: str) -> bool:
+        return bool(re.search(r"\b(cai do|cai nay|mau do|mau tren|mau nay|loai do|loai nay|san pham do|mon do|no|nay|cai kia|mau kia)\b", norm))
+
+    def _resolve_pronoun_query(self, text: str, norm: str, last_products: list[str], products: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+        if not last_products or not self._has_pronoun_ref(norm):
+            return text, []
+        by_sku = {p.get("sku", ""): p for p in products}
+        recalled = [by_sku[s] for s in last_products if s in by_sku]
+        if not recalled:
+            return text, []
+        # If user says "mẫu trên" after a list, keep up to 3; if singular pronoun, focus first
+        focus = recalled[:3]
+        # append product names/skus to help matcher/LLM grounding
+        hint = " ".join(f"{p.get('name','')} {p.get('sku','')}" for p in focus)
+        return f"{text} {hint}".strip(), focus
+
+    def _is_cert_question(self, norm: str) -> bool:
+        return any(k in norm for k in ("fda", "halal", "iso", "haccp", "chung nhan", "giay chung nhan", "cert", "attp"))
+
+    def _answer_cert_question(self, norm: str, company_profile: dict[str, Any]) -> str:
+        certs = company_profile.get("chung_nhan_con_hieu_luc") or []
+        cert_text = " ".join(str(c) for c in certs).lower()
+        asked = []
+        mapping = [("fda","FDA"),("halal","Halal"),("iso","ISO"),("haccp","HACCP"),("attp","ATTP"),("huu co","Hữu cơ")]
+        for key,label in mapping:
+            if key in norm:
+                asked.append((key,label))
+        if not asked:
+            # generic cert question
+            if certs:
+                items = "; ".join(str(c) for c in certs)
+                return f"Dạ theo hồ sơ công ty hiện có, các chứng nhận còn hiệu lực gồm: {items}."
+            return "Dạ hiện em chưa có thông tin chứng nhận trong hồ sơ công ty."
+        found = []
+        missing = []
+        for key,label in asked:
+            if key in cert_text:
+                # include matching cert lines
+                for c in certs:
+                    if key in str(c).lower() and str(c) not in found:
+                        found.append(str(c))
+                if not any(key in str(c).lower() for c in certs):
+                    pass
+            else:
+                missing.append(label)
+        parts = []
+        if found:
+            parts.append("Dạ theo hồ sơ công ty hiện có, các chứng nhận liên quan em tìm thấy: " + "; ".join(found) + ".")
+        if missing:
+            parts.append("Hiện hồ sơ chưa có thông tin về: " + ", ".join(missing) + ". Anh/chị vui lòng liên hệ hotline để được xác nhận chính xác nhất ạ.")
+        if not parts:
+            return "Dạ hiện em chưa có thông tin chứng nhận này trong hồ sơ công ty. Anh/chị vui lòng liên hệ hotline để được xác nhận chính xác nhất ạ."
+        return " ".join(parts)
+
+    def _is_promo_claim_question(self, norm: str) -> bool:
+        return any(k in norm for k in ("mua 1 tang 1", "mua mot tang mot", "freeship", "free ship", "mien phi ship", "khuyen mai", "uu dai", "giam gia", "toan quoc"))
+
+    def _answer_promo_claim(self, norm: str, promotions: dict[str, Any], identity: dict[str, Any]) -> str:
+        promo = (promotions or {}).get("promo_rules_demo") or {}
+        bogo = promo.get("buy_x_get_y") or {}
+        threshold = promo.get("order_threshold_discount") or {}
+        ship = (promotions or {}).get("shipping_policy") or {}
+        lines = []
+        asks_bogo = any(k in norm for k in ("mua 1 tang 1","mua mot tang mot","mua 1 tặng 1"))
+        asks_freeship = any(k in norm for k in ("freeship","free ship","mien phi ship"))
+        asks_ship_nation = "toan quoc" in norm
+        if asks_bogo:
+            if bogo.get("enabled") and int(bogo.get("buy_qty") or 0) > 0:
+                lines.append(f"Dạ hiện có chương trình: {bogo.get('description','mua X tặng Y')} (theo cấu hình hiện tại).")
+            else:
+                lines.append("Dạ hiện em chưa có chương trình 'mua 1 tặng 1' đang áp dụng trong hệ thống.")
+        if asks_freeship or asks_ship_nation:
+            note = str(ship.get("note") or "").strip()
+            if "freeship toàn quốc" in note.lower() or "mien phi ship toan quoc" in normalize_text(note):
+                lines.append("Dạ " + note)
+            else:
+                lines.append("Dạ hiện chưa có chương trình freeship toàn quốc mặc định. " + (note if note else "Phí giao hàng tính theo khu vực và đơn vị vận chuyển thực tế."))
+        if not lines:
+            # generic promo question
+            active = []
+            if bogo.get("enabled") and int(bogo.get("buy_qty") or 0) > 0:
+                active.append(bogo.get("description","mua X tặng Y"))
+            if threshold.get("enabled"):
+                active.append(threshold.get("description","ưu đãi theo ngưỡng đơn"))
+            if active:
+                lines.append("Dạ chương trình đang áp dụng: " + "; ".join(active) + ".")
+            else:
+                lines.append("Dạ hiện em chưa thấy chương trình khuyến mãi/freeship toàn quốc đang áp dụng trong hồ sơ. Anh/chị cho em xin khu vực nhận hàng để em kiểm tra phí ship thực tế nhé.")
+        hot = identity.get("hotline") or "0833 83 11 83"
+        lines.append(f"Anh/chị cần em kiểm tra thêm theo khu vực nhận hàng thì nhắn địa chỉ hoặc gọi {hot} giúp em nhé.")
+        return " ".join(lines)
+
     @staticmethod
     def _detect_price_override_and_bulk(
         text: str, norm: str, matched_prods: list[dict[str, Any]]
@@ -643,6 +753,41 @@ class ChatEngine:
         return f"{p['name']} — {format_vnd(p['retail_price'])}"
 
     @staticmethod
+    def _has_commerce_or_domain_intent(raw_text: str, norm: str) -> bool:
+        """Phân biệt câu hỏi thiếu dữ liệu ngành hàng/mua bán (giữ deterministic) với tán gẫu thuần ngoài đời."""
+        low = (raw_text or "").lower()
+        has_diacritics = bool(re.search(r"[à-ỹÀ-Ỹ]", raw_text or ""))
+
+        unambiguous_norm = (
+            "yen", "to yen", "rong nho", "thach", "baby joy", "hop qua", "khay",
+            "tinh che", "dong trung", "saffron", "duong phen", "hat chia",
+            "tao do", "nhan sam", "hong sam", "canxi", "thanh phan", "nguyen lieu",
+            "bao quan", "han su dung", "hsd", "date", "bao nhieu", "ship", "giao hang",
+            "van chuyen", "freeship", "khuyen mai", "uu dai", "dai ly", "sku",
+            "barcode", "ma vach", "hoa don", "vat", "doi tra", "hoan tien",
+            "dia chi", "chi nhanh", "nha may", "cong ty", "chung nhan", "iso",
+            "haccp", "tich diem", "thanh vien", "voucher", "san pham", "trong kho",
+            "mua hang", "ban hang", "dat hang", "dat don", "len don", "bang gia",
+            "shop co", "ben minh co", "co ban", "gia sao", "gia bn",
+        )
+        if any(re.search(rf"\b{re.escape(kw)}\b", norm) for kw in unambiguous_norm):
+            return True
+
+        if has_diacritics:
+            diacritic_commerce = (
+                "giá", "bán", "mua", "đặt", "đơn hàng", "lên đơn", "mua sỉ", "giá sỉ",
+                "bán sỉ", "quà biếu", "tặng quà", "hộp quà", "sữa yến", "chè yến",
+                "hũ", "thố", "lốc", "ăn chay", "thuần chay", "khuyến mãi", "giảm giá",
+            )
+            if any(re.search(rf"(?<![a-zà-ỹ]){re.escape(w)}(?![a-zà-ỹ])", low) for w in diacritic_commerce):
+                return True
+        else:
+            ascii_commerce = ("gia", "ban", "mua", "dat", "don hang", "sua yen", "che yen", "hu", "tho", "loc", "an chay")
+            if any(re.search(rf"\b{re.escape(w)}\b", norm) for w in ascii_commerce):
+                return True
+        return False
+
+    @staticmethod
     def _detect_unknown_attr_query(norm: str, raw_text: str = "") -> str | None:
         """Nhận diện câu hỏi về thuộc tính không có trong bảng giá 43 SKU để tránh đánh trống lảng."""
         if any(
@@ -692,6 +837,156 @@ class ChatEngine:
             ("giao hang" in norm or "ship" in norm)
             and any(k in norm for k in ("bao nhieu", "bn", "phi", "mien phi"))
         )
+
+    def _answer_side_question(
+        self,
+        text: str,
+        norm: str,
+        products: list[dict[str, Any]],
+        promotions: dict[str, Any],
+        identity: dict[str, Any],
+        order_state: dict[str, Any],
+    ) -> str:
+        """Trả lời câu hỏi ngang khi khách đang đặt dở, không đụng vào order_state."""
+        hotline = (identity.get("hotline") or "").strip()
+        if self._is_shipping_query(norm) or "ship" in norm or "giao hang" in norm:
+            ship_note = ((promotions.get("shipping_policy") or {}).get("note") or "").strip()
+            if len(ship_note) >= 6 and ship_note.lower() not in {"no", "none", "chua co", "khong"}:
+                return f"Dạ về giao hàng và phí ship: {ship_note}"
+            hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
+            return (
+                "Dạ bên em có hỗ trợ giao hàng tận nơi ạ; hiện phí giao hàng được tính theo khu vực "
+                f"và đơn vị vận chuyển thực tế{hot_part} để nhân viên báo phí chính xác nhé!"
+            )
+        if any(k in norm for k in ("co ban", "ban khong")) or "tra sua" in norm or "ca phe" in norm:
+            ooc = self._detect_out_of_catalog_query(text, products, identity)
+            if ooc:
+                return ooc
+            return (
+                "Dạ bên em không bán món đó ạ. Bên em có yến chưng, rong nho tách nước, "
+                "thạch rong nho và nước Baby Joy — anh/chị muốn xem dòng nào em gửi giá nhé!"
+            )
+        ooc = self._detect_out_of_catalog_query(text, products, identity)
+        if ooc:
+            return ooc
+        if any(k in norm for k in ("bao quan", "de duoc bao lau", "han dung", "hsd")):
+            prod = order_state.get("product_name") or "sản phẩm này"
+            return (
+                f"Dạ {prod} nên bảo quản nơi khô ráo, thoáng mát, tránh ánh nắng trực tiếp và nhiệt độ cao ạ. "
+                "Thời hạn sử dụng cụ thể được in trên nhãn bao bì, anh/chị xem trực tiếp giúp em nhé!"
+            )
+        if re.search(r"\b(gia|bao nhieu|bn)\b", norm):
+            cart = parse_cart_items(text, products)
+            if cart:
+                p = cart[0]["product"]
+                return f"Dạ, {p['name']} hiện có giá {format_vnd(int(p['retail_price']))} ạ."
+        return "Dạ anh/chị cứ hỏi thoải mái ạ, em trả lời ngay rồi mình quay lại đơn đang đặt dở nhé!"
+
+    @staticmethod
+    def _is_wholesale_context(norm: str) -> bool:
+        """Câu hỏi về sỉ/đại lý/chiết khấu -> điều hướng Phòng Kinh Doanh (PKD)."""
+        return any(
+            k in norm
+            for k in (
+                "dai ly",
+                "chiet khau",
+                "mua si",
+                "gia si",
+                "nhap si",
+                "nha phan phoi",
+                "cong tac vien",
+            )
+        )
+
+    @staticmethod
+    def _detect_compare_products(
+        text: str, norm: str, products: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], str] | None:
+        """\u201cSo sánh A với B\u201d: chốt đúng các mẫu khách nêu tên (bóc theo từng vế), trả lời deterministic."""
+        if "so sanh" not in norm:
+            return None
+        seen: dict[str, dict[str, Any]] = {}
+        segments = re.split(r"\bvoi\b|\bvs\b", normalize_text(text))
+        for seg in segments:
+            seg = seg.strip(" ,")
+            if not seg:
+                continue
+            seg_cart = parse_cart_items(seg, products)
+            if not seg_cart:
+                continue
+            seg_cart = pick_cart_by_brand(seg, seg_cart, products)
+            p = seg_cart[0]["product"]
+            seen.setdefault(p["sku"], p)
+        if len(seen) < 2:
+            for c in parse_cart_items(text, products):
+                seen.setdefault(c["product"]["sku"], c["product"])
+        prods = list(seen.values())
+        if len(prods) < 2:
+            return None
+        parts = "; ".join(
+            f"{p['name']} giá {format_vnd(int(p['retail_price']))}" for p in prods
+        )
+        prices = [(int(p["retail_price"]), p) for p in prods]
+        cheapest_price, cheapest = min(prices, key=lambda x: x[0])
+        priciest_price, _ = max(prices, key=lambda x: x[0])
+        if priciest_price > cheapest_price:
+            reply = (
+                f"Dạ em so sánh các mẫu anh/chị nhắc:\n- {parts}. "
+                f"{cheapest['name']} rẻ hơn {format_vnd(priciest_price - cheapest_price)} ạ."
+            )
+        else:
+            reply = f"Dạ em so sánh các mẫu anh/chị nhắc:\n- {parts}. Các mẫu này bằng giá nhau ạ."
+        return prods, reply
+
+    @staticmethod
+    def _detect_price_diff(
+        norm: str, last_products: list[str], products: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], str] | None:
+        """Hỏi chênh lệch giá (\u201crẻ hơn bao nhiêu\u201d) giữa các mẫu vừa nhắc trong last_products."""
+        if not re.search(r"\b(re hon|dat hon|thap hon)\b", norm):
+            return None
+        if not (
+            re.search(r"\bbao nhieu\b", norm)
+            or "chenh lech" in norm
+            or "khac nhau bao nhieu" in norm
+        ):
+            return None
+        by_sku = {p["sku"]: p for p in products}
+        cands = [by_sku[s] for s in (last_products or []) if s in by_sku]
+        if len(cands) < 2:
+            return None
+        stop = {
+            "re", "hon", "dat", "thap", "bao", "nhieu", "tien", "gia", "shop",
+            "vay", "khac", "nhau", "chenh", "lech", "cac", "mau", "loai",
+            "nay", "do", "kia", "tren", "duoi", "nhu", "the", "nao", "co",
+        }
+        q_toks = {
+            t
+            for t in re.findall(r"[a-z0-9]+", norm)
+            if t not in stop and not t.isdigit() and not re.fullmatch(r"\d+(?:ml|g|l|kg)", t)
+        }
+
+        def _score(p: dict[str, Any]) -> int:
+            name_toks = set(re.findall(r"[a-z0-9]+", normalize_text(p.get("name", ""))))
+            return len(q_toks & name_toks)
+
+        scored = [(p, _score(p)) for p in cands]
+        picked = [p for p, s in sorted(scored, key=lambda x: -x[1]) if s > 0][:2]
+        if len(picked) < 2:
+            return None
+        # Giữ đúng 2 mẫu khách đang đối chiếu; không kéo thêm SKU ngoài last_products.
+        a, b = picked[0], picked[1]
+        pa, pb = int(a["retail_price"]), int(b["retail_price"])
+        if pa == pb:
+            reply = f"Dạ, {a['name']} giá {format_vnd(pa)} và {b['name']} giá {format_vnd(pb)} — hai mẫu bằng giá nhau ạ."
+        else:
+            cheaper, pricier = (a, b) if pa < pb else (b, a)
+            diff = abs(pa - pb)
+            reply = (
+                f"Dạ, {a['name']} giá {format_vnd(pa)}, {b['name']} giá {format_vnd(pb)}. "
+                f"{cheaper['name']} rẻ hơn {format_vnd(diff)} ạ."
+            )
+        return picked, reply
 
     @staticmethod
     def _format_compact_list(
@@ -964,11 +1259,51 @@ class ChatEngine:
                     support_saved = ticket
 
         # 1. Nếu khách đang điền dở đơn hàng 6 bước -> ưu tiên máy trạng thái
+        # 1. Nếu khách đang điền dở đơn hàng 6 bước -> ưu tiên máy trạng thái
         elif order_state.get("active"):
-            new_state, reply, order_saved = handle_order_step(
-                user_id, text, order_state, products, self.db, dry_run=dry_run
-            )
-            order_state = new_state
+            norm_order = normalize_text(text)
+            cancel_now = norm_order in {"huy", "huy don", "thoi", "cancel"} or any(w in norm_order for w in ("huy don", "khong dat nua", "khong mua nua", "thoi khong dat", "huy nha"))
+            # Detect explicit product-change intent while keeping collected info
+            cart_change = parse_product_change(text, products)
+            change_kw = bool(re.search(r"\b(doi y|doi san pham|doi lai|thoi lay|lay|chon|doi qua|doi thanh|thay bang)\b", norm_order))
+            if cancel_now:
+                new_state, reply, order_saved = handle_order_step(
+                    user_id, text, order_state, products, self.db, dry_run=dry_run
+                )
+                order_state = new_state
+            elif cart_change and change_kw:
+                # Keep collected info and switch product
+                p = cart_change[0]["product"]
+                order_state["product_sku"] = p["sku"]
+                order_state["product_name"] = p["name"]
+                order_state["unit_price"] = int(p["retail_price"])
+                if cart_change[0].get("qty"):
+                    order_state["quantity"] = int(cart_change[0]["qty"])
+                # Also capture any contact fields present in same message
+                new_state, reply, order_saved = handle_order_step(
+                    user_id, text, order_state, products, self.db, dry_run=dry_run
+                )
+                order_state = new_state
+                if "đã cập nhật sản phẩm" not in (reply or "").lower():
+                    # ensure we progressed
+                    pass
+            elif (
+                is_side_question(text, norm_order) or self._is_shipping_query(norm_order)
+            ) and not has_contact_payload(text):
+                # Hỏi ngang/rẽ nhánh khi đơn đang dở: trả lời câu hỏi, giữ nguyên order_state,
+                # rồi nhắc quay lại đúng bước đang dở — không ghi câu hỏi vào name/phone.
+                reply = self._answer_side_question(
+                    text, norm_order, products, promotions, identity, order_state
+                )
+                reply = reply + " " + side_question_reminder(order_state)
+                intent = "order_flow"
+                matched_level = "related"
+                mode_used = "deterministic_guardrail"
+            else:
+                new_state, reply, order_saved = handle_order_step(
+                    user_id, text, order_state, products, self.db, dry_run=dry_run
+                )
+                order_state = new_state
             customer_pronoun = resolve_pronoun(
                 customer_pronoun,
                 "",
@@ -996,18 +1331,122 @@ class ChatEngine:
                 matched_level = "exact"
                 mode_used = "deterministic_pricing"
             else:
-                route = route_message(text, qa_list, products)
+                norm_query_raw = normalize_text(text)
+                resolved_text, pronoun_products = self._resolve_pronoun_query(text, norm_query_raw, last_products, products)
+                route = route_message(resolved_text, qa_list, products)
                 intent = route["branch"]
                 matched_level = route["matched_level"]
                 qa_match = route.get("qa_match")
                 matched_prods = route.get("products", [])
                 sub_intent = route.get("sub_intent", "")
-                norm_query = normalize_text(text)
+                norm_query = normalize_text(resolved_text)
                 show_sku = self._customer_wants_sku(text, norm_query, products)
 
+                # SKU code asked but not found in DB
+                asked_codes = self._extract_sku_codes(text)
+                known = {str(p.get("sku","")).upper() for p in products}
+                missing_codes = [c for c in asked_codes if c not in known]
+                if missing_codes and not matched_prods and not qa_match:
+                    reply = f"Dạ em không tìm thấy mã sản phẩm {' ,'.join(missing_codes)} trong danh mục hiện có. Anh/chị kiểm tra lại mã hoặc gửi tên sản phẩm để em hỗ trợ chính xác hơn nhé."
+                    intent = "product_not_found"
+                    matched_level = "none"
+                    mode_used = "deterministic_not_found"
+                    cards = []
+                    # short-circuit by setting a flag
+                    _short_circuit = True
+                else:
+                    _short_circuit = False
+
+                # Promo/freeship claim verification
+                if not _short_circuit and self._is_promo_claim_question(norm_query_raw) and not order_state.get("active"):
+                    # if it's a claim-like question (mua 1 tặng 1 / freeship / toàn quốc), answer deterministically
+                    if any(k in norm_query_raw for k in ("mua 1 tang 1","mua mot tang mot","freeship","free ship","mien phi ship","toan quoc")):
+                        reply = self._answer_promo_claim(norm_query_raw, promotions, identity)
+                        intent = "promo_policy"
+                        matched_level = "exact"
+                        mode_used = "deterministic_guardrail"
+                        cards = []
+                        matched_prods = []
+                        _short_circuit = True
+
+                # Certification question priority (even if product name appears)
+                if not _short_circuit and self._is_cert_question(norm_query_raw):
+                    reply = self._answer_cert_question(norm_query_raw, company_profile)
+                    intent = "company_policy"
+                    matched_level = "exact"
+                    mode_used = "deterministic_profile"
+                    cards = []
+                    _short_circuit = True
+
+                # If pronoun resolved to a specific product and router didn't pick it, use recalled
+                if not _short_circuit and pronoun_products and not matched_prods:
+                    matched_prods = pronoun_products
+                    if intent in {"company_qa", "general", "fallback"}:
+                        intent = "product_price_recommend"
+                        matched_level = "related"
+
+                # Storage/shelf-life question resolved from pronoun/product context -> deterministic, fast.
+                if not _short_circuit and pronoun_products and any(
+                    k in norm_query_raw for k in ("bao quan", "de duoc bao lau", "han su dung", "hsd", "dung duoc bao lau")
+                ):
+                    p = pronoun_products[0]
+                    hotline_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
+                    reply = (
+                        f"Dạ, {p['name']} nên được bảo quản nơi khô ráo, thoáng mát, tránh ánh nắng trực tiếp và nhiệt độ cao. "
+                        f"Thời hạn sử dụng cụ thể được in trên nhãn bao bì; anh/chị xem trực tiếp{hotline_part} để được kiểm tra chính xác nhé!"
+                    )
+                    intent = "product_storage"
+                    matched_level = "related"
+                    mode_used = "deterministic_guardrail"
+                    cards = self._build_product_cards(pronoun_products)
+                    matched_prods = pronoun_products
+                    _short_circuit = True
+
+                # avoid exact QA blocking when user also asked price/spec or used pronoun needing product context
+                spec_flags = self._detect_spec_flags(norm_query, text)
+                wants_spec = any(spec_flags.values())
+                asks_price = bool(re.search(r"\b(gia|bao nhieu tien)\b", norm_query)) or (
+                    bool(re.search(r"\b(bao nhieu|bn)\b", norm_query))
+                    and not any(
+                        m in norm_query
+                        for m in (
+                            "dien tich", "vung nuoi", "san luong", "nha may",
+                            "nhan su", "nhan vien", "nam nao", "bao nhieu ha",
+                            "bao nhieu tan", "bao nhieu m2", "rong bao nhieu",
+                        )
+                    )
+                )
+                is_company_or_trap_qa = bool(
+                    qa_match
+                    and (
+                        qa_match.get("category") in {"thong_tin_cong_ty", "cau_bay", "mua_si_ngoai_43_sku"}
+                        or qa_match.get("is_trap")
+                    )
+                )
+                if (
+                    not _short_circuit
+                    and qa_match
+                    and not is_company_or_trap_qa
+                    and matched_prods
+                    and (wants_spec or asks_price or self._has_pronoun_ref(norm_query_raw))
+                ):
+                    # When the customer asks about a specific product context, prefer product detail over generic exact QA.
+                    qa_match = None
+
+
                 # 3. Nhánh khởi tạo đặt hàng 6 bước
-                if intent == "order_flow":
-                    order_state, reply = start_order_flow(text, products, last_products, show_sku=show_sku)
+                # 3. Khoi tao dat hang 6 buoc
+                if locals().get("_short_circuit"):
+                    pass
+                elif intent == "order_flow":
+                    prefer_sku = None
+                    if matched_prods:
+                        top_brand = normalize_text(matched_prods[0].get("brand") or "")
+                        if top_brand and top_brand in norm_query:
+                            prefer_sku = matched_prods[0]["sku"]
+                    order_state, reply = start_order_flow(
+                        text, products, last_products, show_sku=show_sku, prefer_sku=prefer_sku
+                    )
                     mode_used = "deterministic_state_machine"
                     cards = self._build_product_cards(matched_prods)
 
@@ -1023,6 +1462,15 @@ class ChatEngine:
                             f"Anh/chị có thể để lại SĐT{contact_part} để nhân viên liên hệ trực tiếp nhé!"
                         )
                     )
+                    if self._is_wholesale_context(norm_query_raw):
+                        # Mọi câu hỏi sỉ/đại lý/chiết khấu đều dẫn về PKD như luồng sỉ chuẩn,
+                        # không tự báo % chiết khấu.
+                        pkd = str((company_profile.get("lien_he") or {}).get("pkd_si") or "").strip() or "0833.41.6868"
+                        if re.sub(r"\D+", "", pkd) not in re.sub(r"\D+", "", draft):
+                            draft = (
+                                "Dạ giá sỉ và chiết khấu đại lý sẽ do Phòng Kinh Doanh (PKD) tính trực tiếp theo số lượng ạ. "
+                                f"Anh/chị để lại SĐT với khu vực hoặc gọi thẳng PKD {pkd} để bên em báo mức tốt nhất nhé!"
+                            )
                     if not dry_run:
                         phone_m = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", text))
                         ticket = self.db.create_support_ticket(
@@ -1155,7 +1603,120 @@ class ChatEngine:
                         if matched_prods
                         else None
                     )
-                    if override_info:
+                    single_cart = parse_cart_items(text, products)
+                    cart_p = single_cart[0]["product"] if len(single_cart) == 1 else None
+                    size_tokens = re.findall(r"\b\d+\s*(?:kg|gr|gram|g|ml)\b", norm_query)
+                    price_target = None
+                    if matched_prods:
+                        if size_tokens:
+                            exact_sized = [
+                                cand for cand in matched_prods[:5]
+                                if all(
+                                    re.search(rf"\b{re.escape(tok)}\b", normalize_text(cand.get("name", "")))
+                                    for tok in size_tokens
+                                )
+                            ]
+                            if len(exact_sized) == 1:
+                                price_target = exact_sized[0]
+                            elif exact_sized and cart_p and cart_p["sku"] in {cand["sku"] for cand in exact_sized}:
+                                price_target = cart_p
+                            elif not exact_sized and all(
+                                tok in normalize_text(matched_prods[0].get("name", "")) for tok in size_tokens
+                            ):
+                                price_target = matched_prods[0]
+                        elif cart_p and cart_p["sku"] == matched_prods[0]["sku"]:
+                            price_target = cart_p
+                        elif cart_p:
+                            top_brand = normalize_text(matched_prods[0].get("brand") or "")
+                            cart_brand = normalize_text(cart_p.get("brand") or "")
+                            if top_brand and top_brand in norm_query and cart_brand and cart_brand != top_brand:
+                                price_target = matched_prods[0]
+                            elif (
+                                cart_p["sku"] in {c["sku"] for c in matched_prods[:3]}
+                                and not (top_brand and top_brand in norm_query)
+                            ):
+                                # Không khóa thương hiệu rõ ràng trong câu: tin cart parser
+                                # (vd teencode 'yen chung ko duong' đã chuẩn hóa -> đúng mẫu).
+                                price_target = cart_p
+                    simple_price_hit = (
+                        override_info is None
+                        and not show_sku
+                        and not unknown_attr
+                        and not is_multi_or_calc
+                        and not any(spec_flags.values())
+                        and price_target is not None
+                        and bool(re.search(r"\b(gia|bao nhieu|bn)\b", norm_query))
+                    )
+                    # Fast-path deterministic: so sánh 2 mẫu / chênh lệch giá theo last_products / giá nguyên thùng.
+                    compare_res = None
+                    diff_res = None
+                    case_res: tuple[dict[str, Any], str] | None = None
+                    if override_info is None and not is_multi_or_calc:
+                        compare_res = self._detect_compare_products(text, norm_query, products)
+                        if compare_res is None:
+                            diff_res = self._detect_price_diff(norm_query, last_products, products)
+                    if compare_res is None and diff_res is None and override_info is None and not is_multi_or_calc:
+                        case_target = None
+                        if cart_p is not None:
+                            case_target = cart_p
+                        elif matched_prods:
+                            case_target = matched_prods[0]
+                        if (
+                            case_target is not None
+                            and re.search(r"\b(gia thung|nguyen thung|mua thung|ca thung)\b", norm_query)
+                            and int(case_target.get("case_price") or 0) > 0
+                            and (case_target.get("pack_spec") or "").strip()
+                        ):
+                            case_reply = (
+                                f"Dạ, {case_target['name']} quy cách {(case_target.get('pack_spec') or '').strip()}, "
+                                f"giá nguyên thùng {format_vnd(int(case_target['case_price']))} ạ. "
+                                f"(Giá lẻ {format_vnd(int(case_target['retail_price']))}/đơn vị)"
+                            )
+                            case_res = (case_target, case_reply)
+                    if compare_res is not None:
+                        compare_prods, compare_reply = compare_res
+                        reply = compare_reply
+                        cards = self._build_product_cards(compare_prods)
+                        matched_prods = compare_prods
+                        intent = "product_price_recommend"
+                        matched_level = "exact"
+                        mode_used = "deterministic_pricing"
+                    elif diff_res is not None:
+                        diff_prods, diff_reply = diff_res
+                        reply = diff_reply
+                        cards = self._build_product_cards(diff_prods)
+                        matched_prods = diff_prods
+                        intent = "product_price_recommend"
+                        matched_level = "exact"
+                        mode_used = "deterministic_pricing"
+                    elif case_res is not None:
+                        case_target, case_reply = case_res
+                        reply = case_reply
+                        cards = self._build_product_cards([case_target])
+                        matched_prods = [case_target]
+                        intent = "product_price_recommend"
+                        matched_level = "exact"
+                        mode_used = "deterministic_pricing"
+                    elif simple_price_hit:
+                        p = price_target
+                        qty = int(single_cart[0].get("qty") or 1) if cart_p and cart_p["sku"] == p["sku"] else 1
+                        if qty > 1:
+                            total = qty * int(p["retail_price"])
+                            reply = (
+                                f"Dạ, {p['name']} hiện có giá {format_vnd(p['retail_price'])}/sản phẩm. "
+                                f"{qty} sản phẩm là {format_vnd(total)} ạ. Anh/chị muốn em lên đơn không ạ?"
+                            )
+                        else:
+                            reply = (
+                                f"Dạ, {p['name']} hiện có giá {format_vnd(p['retail_price'])} ạ. "
+                                "Anh/chị muốn đặt mua không ạ?"
+                            )
+                        cards = self._build_product_cards([p])
+                        matched_prods = [p]
+                        intent = "product_price_recommend"
+                        matched_level = matched_level or "expanded"
+                        mode_used = "deterministic_pricing"
+                    elif override_info:
                         prices = [int(p["retail_price"]) for p in matched_prods]
                         min_p, max_p = min(prices), max(prices)
                         hot = identity.get("hotline") or "0833 83 11 83"
@@ -1221,7 +1782,11 @@ class ChatEngine:
                         mode_used = "deterministic_pricing"
                     elif qa_match:
                         draft = self._apply_brand(qa_match["answer"], identity)
-                        cards = self._build_product_cards(matched_prods)
+                        cards = (
+                            []
+                            if qa_match.get("category") in {"thong_tin_cong_ty", "mua_si_ngoai_43_sku"}
+                            else self._build_product_cards(matched_prods)
+                        )
                         # Khóa cứng câu chuẩn khi khớp Exact (mức 1) hoặc câu bẫy -> 0% rủi ro model 4B sửa bậy
                         if matched_level == "exact" or qa_match.get("is_trap"):
                             reply = draft
@@ -1267,6 +1832,37 @@ class ChatEngine:
                         cards = []
                         reply = draft
                         mode_used = "deterministic_guardrail"
+                    elif (
+                        any(
+                            h in norm
+                            for h in (
+                                "vung nuoi", "dien tich", "san luong", "nha may",
+                                "tru so", "lanh dao", "chu tich", "giam doc",
+                                "mst", "ma so thue", "ky luc", "quacert", "dt group",
+                            )
+                        )
+                        and not (
+                            re.search(r"\b(gia le|gia thung|bao nhieu tien|barcode|vat)\b", norm)
+                            or (
+                                bool(re.search(r"(?<![a-zà-ỹ])(?:giá|mua|đặt)(?![a-zà-ỹ])", text.lower()))
+                                if re.search(r"[à-ỹÀ-Ỹ]", text or "")
+                                else bool(re.search(r"\b(gia|mua|dat)\b", norm))
+                            )
+                        )
+                        and not wants_spec
+                        and (company_ans := self._lookup_company_profile_answer(text, company_profile))
+                    ):
+                        intent = "company_profile"
+                        matched_level = "related"
+                        matched_prods = []
+                        cards = []
+                        reply, mode_used = await generate_llm_reply(
+                            text,
+                            self._build_context_block([], None, identity, company_profile, scope="company"),
+                            history,
+                            company_ans,
+                            session_summary=session_summary, customer_pronoun=customer_pronoun, customer_region=customer_region,
+                        )
                     elif matched_prods or (
                         last_products
                         and (
@@ -1459,14 +2055,20 @@ class ChatEngine:
                             matched_prods, None, identity, company_profile, scope="product", spec_flags=spec_flags, show_sku=show_sku
                         )
                         if unknown_attr and not wants_spec:
-                            ctx_blk += f"\nLưu ý quan trọng: Hệ thống KHÔNG có dữ liệu về {unknown_attr}; tuyệt đối không tự đoán con số."
-                        reply, mode_used = await generate_llm_reply(
-                            text,
-                            ctx_blk,
-                            history,
-                            draft,
-                            session_summary=session_summary, customer_pronoun=customer_pronoun, customer_region=customer_region, show_sku=show_sku,
-                        )
+                            # Guardrail thuộc tính không có dữ liệu: trả draft deterministic ngay,
+                            # không qua LLM (tránh trễ >5s và nguy cơ bịa thông số).
+                            reply = draft
+                            mode_used = "deterministic_guardrail"
+                        else:
+                            if unknown_attr and not wants_spec:
+                                ctx_blk += f"\nLưu ý quan trọng: Hệ thống KHÔNG có dữ liệu về {unknown_attr}; tuyệt đối không tự đoán con số."
+                            reply, mode_used = await generate_llm_reply(
+                                text,
+                                ctx_blk,
+                                history,
+                                draft,
+                                session_summary=session_summary, customer_pronoun=customer_pronoun, customer_region=customer_region, show_sku=show_sku,
+                            )
                     elif unknown_attr:
                         intent = "company_qa"
                         matched_level = "none"
@@ -1475,13 +2077,8 @@ class ChatEngine:
                             f"Dạ hiện bảng thông số sản phẩm trên hệ thống chưa ghi chi tiết về {unknown_attr} ạ. "
                             f"Anh/chị xem trực tiếp trên nhãn bao bì sản phẩm hoặc gọi Hotline {hot} để nhân viên kiểm tra chính xác cho mình nhé!"
                         )
-                        reply, mode_used = await generate_llm_reply(
-                            text,
-                            self._build_context_block([], None, identity, company_profile, scope="general"),
-                            history,
-                            draft,
-                            session_summary=session_summary, customer_pronoun=customer_pronoun, customer_region=customer_region,
-                        )
+                        reply = draft
+                        mode_used = "deterministic_guardrail"
                     elif self._is_shipping_query(norm):
                         intent = "giao_hang_doi_tra"
                         matched_level = "none"
@@ -1512,19 +2109,43 @@ class ChatEngine:
                             session_summary=session_summary, customer_pronoun=customer_pronoun, customer_region=customer_region,
                         )
                     else:
-                        brand_part = f" của {brand_name}" if brand_name else ""
-                        if hotline:
-                            draft = (
-                                f"Dạ em là Trợ lý AI{brand_part}. Hiện em chưa có dữ liệu khớp với câu hỏi này, "
-                                f"anh/chị gọi trực tiếp Hotline {hotline} hoặc nhắn rõ tên/mã sản phẩm để em hỗ trợ ngay nhé!"
-                            )
+                        if self._has_commerce_or_domain_intent(text, norm):
+                            brand_part = f" của {brand_name}" if brand_name else ""
+                            if hotline:
+                                draft = (
+                                    f"Dạ em là Trợ lý AI{brand_part}. Hiện em chưa có dữ liệu khớp với câu hỏi này, "
+                                    f"anh/chị gọi trực tiếp Hotline {hotline} hoặc nhắn rõ tên/mã sản phẩm để em hỗ trợ ngay nhé!"
+                                )
+                            else:
+                                draft = (
+                                    f"Dạ em là Trợ lý AI{brand_part}. Hiện em chưa có dữ liệu khớp với câu hỏi này, "
+                                    f"anh/chị nhắn rõ tên/mã sản phẩm hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
+                                )
+                            reply = draft
+                            mode_used = "deterministic_fallback"
                         else:
-                            draft = (
-                                f"Dạ em là Trợ lý AI{brand_part}. Hiện em chưa có dữ liệu khớp với câu hỏi này, "
-                                f"anh/chị nhắn rõ tên/mã sản phẩm hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
+                            brand_lbl = brand_name or "cửa hàng"
+                            contact_lbl = f" | Hotline: {hotline}" if hotline else ""
+                            chitchat_ctx = (
+                                f"Thương hiệu: {brand_lbl}{contact_lbl}\n"
+                                "Ngữ cảnh: Khách đang tâm sự hoặc tán gẫu ngoài phạm vi bán hàng. "
+                                "Chỉ đáp 1-2 câu đồng cảm tự nhiên và gợi nhẹ giữ sức khỏe; "
+                                "TUYỆT ĐỐI KHÔNG nhắc tên sản phẩm cụ thể, KHÔNG nêu giá tiền, KHÔNG nêu mã SKU/mã hàng."
                             )
-                        reply = draft
-                        mode_used = "deterministic_fallback"
+                            draft = (
+                                f"Dạ nghe cũng thương anh/chị ghê, mình nghỉ ngơi chút cho đỡ mệt nhé! "
+                                f"Khi nào cần xem sản phẩm của {brand_lbl} bồi bổ thì nhắn em nha."
+                            )
+                            reply, mode_used = await generate_llm_reply(
+                                text,
+                                chitchat_ctx,
+                                history,
+                                draft,
+                                session_summary="",
+                                customer_pronoun=customer_pronoun,
+                                customer_region=customer_region,
+                                show_sku=False,
+                            )
 
                 if matched_prods:
                     last_products = [p["sku"] for p in matched_prods[:6]]

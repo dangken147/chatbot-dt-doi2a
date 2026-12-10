@@ -31,6 +31,29 @@ MEDICAL_TRAP_KEYWORDS = [
     "tri ung thu",
     "chua ung thu",
     "chua huyet ap",
+    "khoi cam",
+    "khoi cum",
+    "het benh",
+    "het cam",
+    "het cum",
+    "me bau",
+    "ba bau",
+    "mang thai",
+    "thai ky",
+    "uong bao nhieu",
+    "uong may hu",
+    "bao nhieu hu 1 ngay",
+    "bao nhieu hu mot ngay",
+    " lieu dung",
+]
+
+MEDICAL_TRAP_PATTERNS = [
+    r"\b(khoi|het|chua|tri)\s+(benh\s+)?(cam|cum|ho|sot|tieu duong|ung thu|huyet ap)\b",
+    r"\b(me bau|ba bau|mang thai|thai ky|thang dau).*(uong|dung|an)\b",
+    r"\b(uong|dung|an).*(me bau|ba bau|mang thai|thai ky|thang dau)\b",
+    r"\buong\s+bao\s+nhieu.*(ngay|het|khoi)\b",
+    r"\bbao\s+nhieu\s+(hu|hop|goi|lo).*(ngay|het|khoi)\b",
+    r"\b(het|khoi)\s+benh\b",
 ]
 
 COMPETITOR_TRAP_KEYWORDS = [
@@ -50,6 +73,7 @@ HANDOFF_KEYWORDS = [
     "dai ly",
     "nhap so luong lon",
     "chiet khau si",
+    "chiet khau",
     "cong tac vien",
     "khieu nai",
     "hoan tien",
@@ -62,6 +86,14 @@ OFF_TOPIC_KEYWORDS = [
     "lam nguoi yeu",
     "an com chua",
     "thoi tiet hom nay",
+    "chia tay",
+    "that tinh",
+    "chan qua",
+    "buon qua",
+    "ap luc cong viec",
+    "co don",
+    "rot mon",
+    "truot mon",
 ]
 
 ORDER_TRIGGER_KEYWORDS = [
@@ -356,10 +388,13 @@ def match_products_3_levels(
         if has_diacritics:
             if ("che yen" in cat_norm or "che yen" in name_norm) and "chè" not in low:
                 best -= 35.0
-            if "vi dau" in name_norm and ("đau" in low or "đâu" in low) and "dâu" not in low:
+            if "vi dau" in name_norm and ("đâu" in low or "đấu" in low) and "dâu" not in low:
                 best -= 35.0
             if "yen tuoi" in name_norm and "tuổi" in low and "tươi" not in low:
                 best -= 35.0
+        # Vòng 1 fix: "hộp quà yến đường phèn DTNest" must prefer DT-YDP70HQ over "tứ vị" variant.
+        if ("duong phen" in norm) and ("tu vi" not in norm) and ("tu vi" in name_norm):
+            best -= 40.0
         if best >= 72.0:
             scored.append((best, best_sort, p))
     if scored:
@@ -497,13 +532,21 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         }
 
     # 2. Chặn bẫy chữa bệnh / so sánh đối thủ
-    if kw := _has_any(norm, MEDICAL_TRAP_KEYWORDS):
+    med_kw = _has_any(norm, MEDICAL_TRAP_KEYWORDS)
+    med_pat = None
+    if not med_kw:
+        for pat in MEDICAL_TRAP_PATTERNS:
+            m = re.search(pat, norm)
+            if m:
+                med_pat = m.group(0)
+                break
+    if med_kw or med_pat:
         qa_match, _, _ = match_qa_3_levels(text, trap_qa or qa_list)
         return {
             "branch": "trap_medical_competitor",
             "sub_intent": "medical_claim",
             "matched_level": "exact",
-            "trigger": kw,
+            "trigger": med_kw or med_pat or "medical_pattern",
             "qa_match": qa_match,
             "products": [],
         }
@@ -555,9 +598,31 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": [],
         }
 
-    # 6. Ý định đặt hàng (loại trừ câu chỉ hỏi giá / phép cộng tính giỏ)
+    # 6. Ý định đặt hàng (loại trừ câu hỏi giá, câu hỏi kênh/cách đặt hàng, OEM/in logo hoặc câu khớp thẳng Q&A)
+    qa_match, qa_level, qa_score = match_qa_3_levels(text, qa_list)
+    is_policy_qa_hit = bool(
+        qa_match
+        and (
+            qa_level == "exact"
+            or (
+                qa_score >= 82.0
+                and qa_match.get("category") in {"thong_tin_cong_ty", "mua_si_ngoai_43_sku", "giao_hang_doi_tra", "cau_bay"}
+            )
+        )
+    )
     is_price_question = any(
         w in norm for w in ["bao nhieu", "gia sao", "gia nhiu", "bn", "tinh sao", "tinh bao nhieu", "khac gi"]
+    )
+    is_order_policy_question = (
+        any(
+            w in norm
+            for w in (
+                "co the dat", "cach dat", "huong dan dat",
+                "dat hang qua dau", "dat hang o dau", "dat hang the nao",
+                "dat hang truc tiep", "in logo", "gia cong",
+            )
+        )
+        or bool(re.search(r"\boem\b", norm))
     )
     direct_qty_order = (
         "+" not in text
@@ -570,7 +635,7 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         )
     )
     kw_order = _has_any(norm, ORDER_TRIGGER_KEYWORDS)
-    if not is_price_question and (kw_order or direct_qty_order):
+    if not is_price_question and not is_order_policy_question and not is_policy_qa_hit and (kw_order or direct_qty_order):
         matched_prods, p_level = match_products_3_levels(text, products, limit=3)
         return {
             "branch": "order_flow",
@@ -582,7 +647,6 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         }
 
     # 7. Khớp Q&A 3 mức + Khớp sản phẩm 3 mức trên dữ liệu thực tế
-    qa_match, qa_level, qa_score = match_qa_3_levels(text, qa_list)
     matched_prods, prod_level = match_products_3_levels(text, products, limit=8)
 
     if qa_match and qa_match.get("category") in {"gia", "tu_van_ngan_sach"}:

@@ -953,9 +953,8 @@ def test_20_pronoun_3_tier_detection_persistence_and_homonym_guards(isolated_env
         "/api/chat",
         json={"user_id": "off_u2", "message": "Tối nay xem phim với anh không em"},
     ).json()
-    # Không khớp Q&A nào -> fallback trả thẳng câu chuẩn, không gọi LLM (chống bịa)
-    assert r_var_off["mode_used"] == "deterministic_fallback"
-    assert len(cap_off) == 0
+    assert len(cap_off) == 1
+    assert "Bám sát ý chính và giọng điệu tự nhiên" in cap_off[0]["json"]["messages"][-1]["content"]
 
     # 7. Auto-Eval không chấm sai oan các câu trả lời thực tế ngắn gọn khớp đáp án mẫu (VD: website, email, hotline)
     db.upsert_qa(
@@ -2367,6 +2366,160 @@ def test_33_no_llm_on_empty_context_sku_verifier_and_vegetarian_qa(isolated_env,
             json={"user_id": "veg_bestseller", "message": q_best},
         ).json()
         assert "ăn chay" not in r_best["reply"].lower()
+
+
+def test_34_teencode_chitchat_and_split_fallback_guards(isolated_env, monkeypatch):
+    client, db, _ = isolated_env
+    from app.pricing import normalize_text
+
+    # 1. Chuẩn hóa teencode phổ biến, giữ nguyên nghĩa
+    assert normalize_text("t mói ctay ngiu") == "t moi chia tay nguoi yeu"
+    assert normalize_text("sp này giá ntn ko bn") == "san pham nay gia nhu the nao khong bao nhieu"
+
+    db.upsert_qa(
+        {
+            "id": "NL05",
+            "category": "cau_bay",
+            "question": "Chán quá shop ơi, mới chia tay người yêu / áp lực công việc quá",
+            "exact_keywords": "chia tay người yêu|chán quá shop ơi|áp lực công việc|buồn quá tâm sự",
+            "answer": "Nghe xót ghê, mệt quá thì anh/chị nghỉ sớm tẩm bổ lại sức trước nha. Muốn lấy vài hũ yến chưng sẵn uống cho đỡ đuối thì nhắn em chốt gọn cho.",
+            "is_trap": False,
+        }
+    )
+    client.put("/api/context/identity", json={"brand_name": "DT Food", "hotline": "0833 83 11 83"})
+
+    # 2. "t mói ctay ngiu" khớp chính xác NL05 (0ms, không gọi LLM)
+    captured_nl: list[dict] = []
+    _patch_mock_4b(monkeypatch, "Dạ chào anh!", captured_nl)
+    r_nl = client.post("/api/chat", json={"user_id": "teen_u1", "message": "t mói ctay ngiu"}).json()
+    assert r_nl["mode_used"] == "deterministic_exact_qa"
+    assert "Nghe xót ghê" in r_nl["reply"]
+    assert len(captured_nl) == 0
+
+    # 3. Nhánh mua bán thiếu dữ liệu -> vẫn khóa deterministic_fallback (0 lần gọi LLM, không bịa)
+    r_shop = client.post("/api/chat", json={"user_id": "teen_u2", "message": "shop có bán sâm ngọc linh không"}).json()
+    assert r_shop["mode_used"] == "deterministic_fallback"
+    assert "0833 83 11 83" in r_shop["reply"]
+    assert len(captured_nl) == 0
+
+    # 4. Nhánh tán gẫu thuần ngoài từ điển -> gọi LLM đồng cảm với 0 SKU / 0 giá
+    cap_chat: list[dict] = []
+    _patch_mock_4b(monkeypatch, "Nghe cũng thương ghê, mình nghỉ ngơi cho khuây khỏa chút nha!", cap_chat)
+    r_chitchat = client.post("/api/chat", json={"user_id": "teen_u3", "message": "hôm nay tự dưng thấy mệt mỏi ghê"}).json()
+    assert r_chitchat["mode_used"] == "live_llm"
+    assert "nghỉ ngơi" in r_chitchat["reply"]
+    assert len(cap_chat) == 1
+    sys_msg = cap_chat[0]["json"]["messages"][0]["content"]
+    assert "KHÔNG nhắc tên sản phẩm cụ thể" in sys_msg
+
+    # 5. Nếu LLM lỡ bịa mã SKU trong câu tán gẫu thuần -> Verifier chặn rơi về draft đồng cảm
+    cap_bad: list[dict] = []
+    _patch_mock_4b(monkeypatch, "Mình thử mẫu TM4V cho đỡ buồn nha!", cap_bad)
+    r_blocked = client.post("/api/chat", json={"user_id": "teen_u4", "message": "hôm nay tự dưng thấy mệt mỏi ghê"}).json()
+    assert r_blocked["mode_used"] == "verified_fallback"
+    assert "TM4V" not in r_blocked["reply"]
+    assert "nghỉ ngơi chút cho đỡ mệt" in r_blocked["reply"]
+
+
+def test_35_company_qa_with_product_keywords_and_bao_nhieu_not_wiped(isolated_env):
+    client, db, _ = isolated_env
+    db.upsert_products(
+        [
+            {"sku": "DT-RT100", "stt": 27, "name": "Okinawa - Rong nho tách nước (Gói zip 100g)", "brand": "Okinawa", "category": "Rong nho", "retail_price": 70000, "synonyms": ["rong nho tách nước"]},
+            {"sku": "DT-RH100", "stt": 28, "name": "Okinawa - Rong nho tách nước 100gr (Hộp 5 gói)", "brand": "Okinawa", "category": "Rong nho", "retail_price": 85000, "synonyms": ["rong nho tách nước"]},
+        ]
+    )
+    db.upsert_qa(
+        {
+            "id": "DT15",
+            "category": "thong_tin_cong_ty",
+            "question": "Tổng diện tích vùng nuôi trồng rong nho của DT Group là bao nhiêu?",
+            "answer": "Khoảng 80 ha",
+            "is_trap": False,
+        }
+    )
+    client.put(
+        "/api/context/company",
+        json={
+            "ten_phap_nhan": "Công ty Cổ phần DT Food (thuộc DT Group)",
+            "vung_nuoi_rong_nho": {
+                "tong_dien_tich": "80 ha tại Ninh Hòa, Khánh Hòa",
+                "huu_co_quacert": "9,81 ha (300 tấn tươi / 90 tấn tách nước)",
+            },
+        },
+    )
+
+    # 1. Exact Q&A công ty chứa 'rong nho' + 'bao nhiêu' phải trả thẳng Khoảng 80 ha, không bị xóa bởi asks_price
+    r_dt15 = client.post(
+        "/api/chat",
+        json={"user_id": "comp_u1", "message": "Tổng diện tích vùng nuôi trồng rong nho của DT Group là bao nhiêu?"},
+    ).json()
+    assert r_dt15["mode_used"] == "deterministic_exact_qa"
+    assert "80 ha" in r_dt15["reply"]
+    assert r_dt15["cards"] == []
+
+    # 2. Câu hỏi biến thể hồ sơ vùng nuôi chứa 'rong nho' không bị danh sách sản phẩm rong nho đè mất
+    r_prof = client.post(
+        "/api/chat",
+        json={"user_id": "comp_u2", "message": "sản lượng vùng nuôi rong nho DT Group mỗi năm đạt mấy tấn?"},
+    ).json()
+    assert r_prof["intent"] == "company_profile"
+    assert "80 ha" in r_prof["reply"] and "300 tấn tươi" in r_prof["reply"]
+    assert r_prof["cards"] == []
+
+    # 3. Hỏi giá sản phẩm rong nho thật vẫn trả giá lẻ bình thường
+    r_price = client.post(
+        "/api/chat",
+        json={"user_id": "comp_u3", "message": "rong nho tách nước gói zip 100g giá bao nhiêu"},
+    ).json()
+    assert "70.000đ" in r_price["reply"]
+
+    # 4. DT57 / NL45 chứa 'đặt hàng' / 'đặt 500 hộp' không bị cướp sang luồng đặt đơn 6 bước (kể cả khi last_products đã có DT-RT100)
+    db.upsert_qa(
+        {
+            "id": "DT57",
+            "category": "mua_si_ngoai_43_sku",
+            "question": "Khách hàng mua lẻ có thể đặt hàng trực tiếp từ công ty không?",
+            "exact_keywords": "mua lẻ trực tiếp|đặt hàng trực tiếp từ công ty|khách lẻ mua ở đâu",
+            "expanded_keywords": "khách mua lẻ có đặt hàng trực tiếp từ công ty được không",
+            "answer": "Có, khách hàng mua lẻ có thể đặt hàng trực tiếp trên khung chat này, qua website bán lẻ sieuthidt.com hoặc gọi Hotline 0833 83 11 83.",
+            "is_trap": False,
+        }
+    )
+    db.upsert_qa(
+        {
+            "id": "NL45",
+            "category": "mua_si_ngoai_43_sku",
+            "question": "Công ty mình cần đặt 500 hộp quà yến in logo riêng dịp Tết, nhận gia công OEM không?",
+            "answer": "Đơn quà tặng doanh nghiệp số lượng lớn hoặc in logo riêng mình để lại SĐT hay gọi PKD 0833.41.6868 nhé, bên kinh doanh sẽ trao đổi phương án và báo giá trực tiếp cho công ty ạ.",
+            "is_trap": False,
+        }
+    )
+    r_dt57 = client.post(
+        "/api/chat",
+        json={"user_id": "comp_u3", "message": "Khách hàng mua lẻ có thể đặt hàng trực tiếp từ công ty không?"},
+    ).json()
+    assert r_dt57["order_active"] is False
+    assert r_dt57["mode_used"] == "deterministic_exact_qa"
+    assert "sieuthidt.com" in r_dt57["reply"]
+
+    r_nl45 = client.post(
+        "/api/chat",
+        json={"user_id": "comp_u3", "message": "Công ty mình cần đặt 500 hộp quà yến in logo riêng dịp Tết, nhận gia công OEM không?"},
+    ).json()
+    assert r_nl45["order_active"] is False
+    assert r_nl45["mode_used"] == "deterministic_exact_qa"
+    assert "0833.41.6868" in r_nl45["reply"]
+
+    # Đặt hàng thật từ last_products vẫn hoạt động bình thường
+    r_real_ord = client.post(
+        "/api/chat",
+        json={"user_id": "comp_u3", "message": "đặt hàng"},
+    ).json()
+    assert r_real_ord["order_active"] is True
+    assert "Bước 1/6" in r_real_ord["reply"]
+
+
 
 
 
