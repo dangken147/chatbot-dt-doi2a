@@ -1110,15 +1110,13 @@ def test_23_vision_image_ocr_sku_match_sticker_ssrf_and_fallback(isolated_env, m
             {
                 "sku": "DT-STK70",
                 "barcode": "8936123456789",
-                "name": "Sữa yến trẻ em DT-STK70",
-                "pack_spec": "Hũ 70ml",
+                "name": "Sữa yến trẻ em 70ml DT-STK70",
                 "retail_price": 60000,
             },
             {
                 "sku": "DT-NS70",
                 "barcode": "8936987654321",
-                "name": "Yến chưng nhân sâm DT-NS70",
-                "pack_spec": "Hũ 70ml",
+                "name": "Yến chưng nhân sâm 70ml DT-NS70",
                 "retail_price": 75000,
             },
         ]
@@ -1828,28 +1826,28 @@ def test_28_spec_pack_vat_barcode_and_followup_narrowing(isolated_env):
     )
     client.put("/api/context/identity", json={"hotline": "0833 83 11 83"})
 
-    # 1. Hỏi giá lẻ bình thường -> KHÔNG lộ quy cách thùng / giá thùng (giữ nguyên P0.3)
+    # 1. Hỏi giá lẻ bình thường -> KHÔNG lộ quy cách thùng / giá thùng
     r0 = client.post("/api/chat", json={"user_id": "spec_u1", "message": "giá CYH2 bao nhiêu"}).json()
     assert "250.000đ" in r0["reply"]
     assert "12 Hộp/Thùng" not in r0["reply"]
     assert "3.000.000đ" not in r0["reply"]
 
-    # 2. Hỏi nối tiếp quy cách thùng -> recall CYH2 -> trả đủ 12 Hộp/Thùng & 3.000.000đ
+    # 2. Hỏi nối tiếp quy cách thùng -> recall CYH2 -> báo chưa có thông tin quy cách đóng thùng + Hotline (vì đã bỏ cột pack_spec)
     r1 = client.post("/api/chat", json={"user_id": "spec_u1", "message": "có phải 12 hộp 1 thùng không"}).json()
-    assert "12 Hộp/Thùng" in r1["reply"]
-    assert "3.000.000đ" in r1["reply"]
+    assert "250.000đ" in r1["reply"]
+    assert "quy cách đóng thùng" in r1["reply"].lower() and "0833 83 11 83" in r1["reply"]
+    assert "12 Hộp/Thùng" not in r1["reply"] and "3.000.000đ" not in r1["reply"]
 
-    # 3. Hỏi tên dài Hộp chè yến cao cấp (2 rong nho, 2 ngũ vị) -> không bị CYRN/CYNV hòa điểm vượt mặt, trả 6 Hộp/Thùng (ẩn mã SKU)
+    # 3. Hỏi tên dài Hộp chè yến cao cấp (2 rong nho, 2 ngũ vị) -> giữ cặp HCYTT/CYH4 và báo chưa ghi quy cách đóng thùng + Hotline
     r2 = client.post(
         "/api/chat",
         json={"user_id": "spec_u1", "message": "quy cách của Hộp chè yến cao cấp (2 rong nho, 2 ngũ vị)"},
     ).json()
-    assert "600.000đ" in r2["reply"] and "480.000đ" in r2["reply"]
     assert "HCYTT" not in r2["reply"] and "CYH4" not in r2["reply"]
     assert {"HCYTT", "CYH4"}.issubset({c["sku"] for c in r2["cards"]})
-    assert "6 Hộp/Thùng" in r2["reply"]
+    assert "quy cách đóng thùng" in r2["reply"].lower() and "0833 83 11 83" in r2["reply"]
 
-    # 4. Hỏi tiếp 'premium thì có mấy hộp trên 1 thùng' -> thu hẹp còn đúng HCYTT -> trả 6 Hộp/Thùng (ẩn mã SKU)
+    # 4. Hỏi tiếp 'premium thì có mấy hộp trên 1 thùng' -> thu hẹp còn đúng HCYTT -> báo 600.000đ + chưa ghi quy cách đóng thùng + Hotline
     r3 = client.post(
         "/api/chat",
         json={"user_id": "spec_u1", "message": "premium thì có mấy hộp trên 1 thùng"},
@@ -1857,7 +1855,7 @@ def test_28_spec_pack_vat_barcode_and_followup_narrowing(isolated_env):
     assert "Premium" in r3["reply"] and "600.000đ" in r3["reply"]
     assert "HCYTT" not in r3["reply"] and "CYH4" not in r3["reply"]
     assert db.get_session("spec_u1")["last_products"] == ["HCYTT"]
-    assert "6 Hộp/Thùng" in r3["reply"]
+    assert "quy cách đóng thùng" in r3["reply"].lower() and "0833 83 11 83" in r3["reply"]
 
     # 5. Giá chưa VAT của KN-YKC70L6 -> trả đúng 211.111đ
     r_vat = client.post("/api/chat", json={"user_id": "spec_u2", "message": "giá chưa VAT của KN-YKC70L6 là bao nhiêu"}).json()
@@ -1867,9 +1865,9 @@ def test_28_spec_pack_vat_barcode_and_followup_narrowing(isolated_env):
     r_bc = client.post("/api/chat", json={"user_id": "spec_u3", "message": "mã barcode của Baby Joy vị dưa lưới là gì"}).json()
     assert "8936244910015" in r_bc["reply"]
 
-    # 7. SKU trống pack_spec (TTRN500) -> báo chưa có thông tin quy cách đóng thùng + Hotline
+    # 7. TTRN500 hỏi quy cách thùng -> báo giá lẻ 60.000đ + chưa ghi quy cách đóng thùng + Hotline
     r_empty = client.post("/api/chat", json={"user_id": "spec_u4", "message": "TTRN500 quy cách thùng sao bạn"}).json()
-    assert "chưa ghi quy cách đóng thùng" in r_empty["reply"].lower()
+    assert "60.000đ" in r_empty["reply"] and "quy cách đóng thùng" in r_empty["reply"].lower()
     assert "0833 83 11 83" in r_empty["reply"]
 
 
@@ -2019,7 +2017,7 @@ def test_29_adversarial_6_bug_fixes(isolated_env):
     assert "Yến tươi thố 800g" in r_yt["reply"] and "DT-YT800" not in r_yt["reply"]
     assert r_yt["cards"][0]["sku"] == "DT-YT800"
     r_sy = client.post("/api/chat", json={"user_id": "adv_spec", "message": "sữa yến có mấy hũ 1 thùng"}).json()
-    assert "60 Hũ/Thùng" in r_sy["reply"] and "DT-STK70" not in r_sy["reply"]
+    assert "60.000đ" in r_sy["reply"] and "quy cách đóng thùng" in r_sy["reply"].lower() and "0833 83 11 83" in r_sy["reply"] and "DT-STK70" not in r_sy["reply"]
     assert r_sy["cards"][0]["sku"] == "DT-STK70"
     r_k4 = client.post("/api/chat", json={"user_id": "adv_spec", "message": "khay 4 hũ giá bao nhiêu"}).json()
     assert "Khay màng co" in r_k4["reply"] and "230.000đ" in r_k4["reply"]
@@ -2047,7 +2045,7 @@ def test_29_adversarial_6_bug_fixes(isolated_env):
     assert r_500["cards"][0]["sku"] == "TTRN500"
     client.post("/api/chat", json={"user_id": "adv_rn", "message": "rong nho tách nước có mấy loại"})
     r_240 = client.post("/api/chat", json={"user_id": "adv_rn", "message": "loại 240g quy cách thùng sao"}).json()
-    assert "240gr" in r_240["reply"] and "40 Hộp/Thùng" in r_240["reply"]
+    assert "240gr" in r_240["reply"] and "190.000đ" in r_240["reply"] and "quy cách đóng thùng" in r_240["reply"].lower()
     assert "DT-RH240" not in r_240["reply"]
     assert r_240["cards"][0]["sku"] == "DT-RH240"
 
@@ -2518,6 +2516,51 @@ def test_35_company_qa_with_product_keywords_and_bao_nhieu_not_wiped(isolated_en
     ).json()
     assert r_real_ord["order_active"] is True
     assert "Bước 1/6" in r_real_ord["reply"]
+
+
+def test_36_pack_spec_removed_from_schema_api_ui_and_bot(isolated_env):
+    client, db, _ = isolated_env
+    import sqlite3
+
+    # 1. Lược đồ SQLite products không còn cột pack_spec / case_price
+    with sqlite3.connect(str(db.db_path)) as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(products)").fetchall()}
+    assert "pack_spec" not in cols
+    assert "case_price" not in cols
+
+    # 2. API & Product cards sạch pack_spec / case_price (kể cả khi legacy payload gửi kèm)
+    post_res = client.post(
+        "/api/products",
+        json={
+            "sku": "DT-STK70",
+            "name": "DTNest - TPBS Sữa yến dành cho trẻ em 70ml",
+            "brand": "DTNest",
+            "category": "Yến sào",
+            "pack_spec": "60 Hũ/Thùng",
+            "case_price": 3600000,
+            "retail_price": 60000,
+        },
+    )
+    assert post_res.status_code == 200
+    items = client.get("/api/products").json()["items"]
+    assert len(items) == 1
+    assert "pack_spec" not in items[0] and "case_price" not in items[0]
+
+    # 3. Giao diện Admin HTML không còn cột <th>Quy cách</th> hay ô nhập mSkuSpec
+    html = client.get("/").text
+    assert "<th>Quy cách</th>" not in html
+    assert 'id="mSkuSpec"' not in html
+
+    # 4. Chatbot hỏi quy cách/giá thùng trả giá lẻ + báo chưa có quy cách đóng thùng + Hotline
+    client.put("/api/context/identity", json={"hotline": "0833 83 11 83"})
+    r_pack = client.post(
+        "/api/chat",
+        json={"user_id": "no_pack_u1", "message": "DT-STK70 quy cách thùng sao và giá thùng bao nhiêu?"},
+    ).json()
+    assert "60.000đ" in r_pack["reply"]
+    assert "quy cách đóng thùng" in r_pack["reply"].lower()
+    assert "0833 83 11 83" in r_pack["reply"]
+    assert "pack_spec" not in r_pack["cards"][0]
 
 
 

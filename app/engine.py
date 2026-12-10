@@ -162,7 +162,6 @@ class ChatEngine:
                 "brand": p.get("brand", ""),
                 "retail_price": p["retail_price"],
                 "price_formatted": format_vnd(p["retail_price"]),
-                "pack_spec": p.get("pack_spec", ""),
                 "buy_url": p.get("buy_url", ""),
             }
             for p in products[:3]
@@ -523,17 +522,9 @@ class ChatEngine:
 
     @staticmethod
     def _detect_spec_flags(norm: str, raw_text: str = "") -> dict[str, bool]:
-        """Phát hiện khách hỏi đích danh quy cách thùng, giá chưa VAT hoặc mã barcode."""
+        """Phát hiện khách hỏi đích danh giá chưa VAT hoặc mã barcode."""
         low = raw_text.lower()
         return {
-            "pack": any(
-                k in norm
-                for k in (
-                    "quy cach", "thung", "may hop", "may hu", "may loc",
-                    "may goi", "may khay", "may chen", "may tho", "may tui",
-                    "dong goi", "dong thung",
-                )
-            ),
             "novat": (
                 any(
                     k in norm
@@ -729,18 +720,10 @@ class ChatEngine:
         spec_flags: dict[str, bool] | None = None,
         show_sku: bool = False,
     ) -> str:
-        """Định dạng 1 sản phẩm; ẩn mã SKU mặc định và chỉ mở rộng quy cách/VAT/barcode khi khách hỏi."""
+        """Định dạng 1 sản phẩm; ẩn mã SKU mặc định và chỉ mở rộng VAT/barcode khi khách hỏi."""
         has_spec = bool(spec_flags and any(spec_flags.values()))
         parts = [f"giá lẻ {format_vnd(p['retail_price'])}"]
         if has_spec and spec_flags:
-            if spec_flags.get("pack"):
-                ps = (p.get("pack_spec") or "").strip()
-                if ps:
-                    parts.append(f"quy cách {ps}")
-                    if int(p.get("case_price") or 0) > 0:
-                        parts.append(f"giá thùng {format_vnd(p['case_price'])}")
-                else:
-                    parts.append("bảng giá chưa ghi quy cách đóng thùng")
             if spec_flags.get("novat") and int(p.get("retail_price_no_vat") or 0) > 0:
                 parts.append(f"giá chưa VAT {format_vnd(p['retail_price_no_vat'])}")
             if spec_flags.get("barcode"):
@@ -822,6 +805,16 @@ class ChatEngine:
             )
         ):
             return "độ tuổi khuyến nghị cụ thể"
+        if any(
+            k in norm
+            for k in (
+                "quy cach", "thung", "may hop", "may hu", "may loc",
+                "may goi", "may khay", "may chen", "may tho", "may tui",
+                "dong goi", "dong thung", "gia thung", "nguyen thung",
+                "mua thung", "ca thung",
+            )
+        ):
+            return "quy cách đóng thùng / giá thùng"
         return None
 
     @staticmethod
@@ -1050,11 +1043,6 @@ class ChatEngine:
             head = f"SKU {p['sku']} | {p['name']}" if show_sku else f"{p['name']}"
             line = f"{head} | Giá lẻ: {format_vnd(p['retail_price'])}"
             if spec_flags and any(spec_flags.values()):
-                if spec_flags.get("pack"):
-                    ps = (p.get("pack_spec") or "").strip()
-                    line += f" | Quy cách: {ps or 'Chưa có trên bảng giá'}"
-                    if ps and int(p.get("case_price") or 0) > 0:
-                        line += f" | Giá thùng: {format_vnd(p['case_price'])}"
                 if spec_flags.get("novat") and int(p.get("retail_price_no_vat") or 0) > 0:
                     line += f" | Giá chưa VAT: {format_vnd(p['retail_price_no_vat'])}"
                 if spec_flags.get("barcode"):
@@ -1582,10 +1570,8 @@ class ChatEngine:
                     unknown_attr = self._detect_unknown_attr_query(norm, text)
                     if qa_match and not qa_match.get("is_trap") and wants_spec and matched_prods:
                         qa_ans_raw = qa_match.get("answer") or ""
-                        qa_ans_norm = normalize_text(qa_ans_raw)
                         top_p = matched_prods[0]
                         top_bc = (top_p.get("barcode") or "").strip()
-                        top_ps = normalize_text(top_p.get("pack_spec") or "")
                         top_nv = int(top_p.get("retail_price_no_vat") or 0)
                         missing_bc = spec_flags["barcode"] and top_bc and top_bc not in qa_ans_raw
                         missing_nv = (
@@ -1594,8 +1580,7 @@ class ChatEngine:
                             and format_vnd(top_nv) not in qa_ans_raw
                             and str(top_nv) not in re.sub(r"[.,]", "", qa_ans_raw)
                         )
-                        missing_ps = spec_flags["pack"] and top_ps and top_ps not in qa_ans_norm
-                        if missing_bc or missing_nv or missing_ps:
+                        if missing_bc or missing_nv:
                             qa_match = None
 
                     override_info = (
@@ -1647,32 +1632,13 @@ class ChatEngine:
                         and price_target is not None
                         and bool(re.search(r"\b(gia|bao nhieu|bn)\b", norm_query))
                     )
-                    # Fast-path deterministic: so sánh 2 mẫu / chênh lệch giá theo last_products / giá nguyên thùng.
+                    # Fast-path deterministic: so sánh 2 mẫu / chênh lệch giá theo last_products.
                     compare_res = None
                     diff_res = None
-                    case_res: tuple[dict[str, Any], str] | None = None
                     if override_info is None and not is_multi_or_calc:
                         compare_res = self._detect_compare_products(text, norm_query, products)
                         if compare_res is None:
                             diff_res = self._detect_price_diff(norm_query, last_products, products)
-                    if compare_res is None and diff_res is None and override_info is None and not is_multi_or_calc:
-                        case_target = None
-                        if cart_p is not None:
-                            case_target = cart_p
-                        elif matched_prods:
-                            case_target = matched_prods[0]
-                        if (
-                            case_target is not None
-                            and re.search(r"\b(gia thung|nguyen thung|mua thung|ca thung)\b", norm_query)
-                            and int(case_target.get("case_price") or 0) > 0
-                            and (case_target.get("pack_spec") or "").strip()
-                        ):
-                            case_reply = (
-                                f"Dạ, {case_target['name']} quy cách {(case_target.get('pack_spec') or '').strip()}, "
-                                f"giá nguyên thùng {format_vnd(int(case_target['case_price']))} ạ. "
-                                f"(Giá lẻ {format_vnd(int(case_target['retail_price']))}/đơn vị)"
-                            )
-                            case_res = (case_target, case_reply)
                     if compare_res is not None:
                         compare_prods, compare_reply = compare_res
                         reply = compare_reply
@@ -1686,14 +1652,6 @@ class ChatEngine:
                         reply = diff_reply
                         cards = self._build_product_cards(diff_prods)
                         matched_prods = diff_prods
-                        intent = "product_price_recommend"
-                        matched_level = "exact"
-                        mode_used = "deterministic_pricing"
-                    elif case_res is not None:
-                        case_target, case_reply = case_res
-                        reply = case_reply
-                        cards = self._build_product_cards([case_target])
-                        matched_prods = [case_target]
                         intent = "product_price_recommend"
                         matched_level = "exact"
                         mode_used = "deterministic_pricing"
@@ -1867,6 +1825,7 @@ class ChatEngine:
                         last_products
                         and (
                             wants_spec
+                            or bool(unknown_attr)
                             or any(
                                 cue in norm
                                 for cue in (
@@ -2039,10 +1998,7 @@ class ChatEngine:
                                 )
                             else:
                                 top = p0
-                                missing_pack = spec_flags["pack"] and not (top.get("pack_spec") or "").strip()
-                                hot = identity.get("hotline") or "0833 83 11 83"
-                                tail = f" Anh/chị gọi Hotline {hot} để nhân viên kiểm tra thêm nhé." if missing_pack else " Anh/chị muốn lên đơn hay xem thêm thông tin gì ạ?"
-                                draft = f"Dạ thông tin {self._format_sku_detail(top, spec_flags, show_sku=show_sku)} ạ.{tail}"
+                                draft = f"Dạ thông tin {self._format_sku_detail(top, spec_flags, show_sku=show_sku)} ạ. Anh/chị muốn lên đơn hay xem thêm thông tin gì ạ?"
                         else:
                             top = matched_prods[0]
                             sku_part = f" (mã {top['sku']})" if show_sku else ""

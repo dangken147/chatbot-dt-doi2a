@@ -152,8 +152,6 @@ class ProductUpsert(BaseModel):
     name: str
     brand: str = ""
     category: str = ""
-    pack_spec: str = ""
-    case_price: int = 0
     retail_price: int = Field(..., ge=0)
     retail_price_no_vat: int = 0
     target_users: list[str] = Field(default_factory=list)

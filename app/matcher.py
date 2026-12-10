@@ -482,10 +482,8 @@ def match_products_with_scores(
     scored: list[tuple[float, dict[str, Any]]] = []
     for p in products:
         name = p.get("name", "")
-        pack = p.get("pack_spec", "")
         pool = [
             normalize_text(name),
-            normalize_text(f"{name} {pack}".strip()),
         ] + [normalize_text(s) for s in (p.get("synonyms") or [])]
         best = 0.0
         for cand in pool:

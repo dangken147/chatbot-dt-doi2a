@@ -1067,7 +1067,6 @@
                 <th>SKU</th>
                 <th>Sản phẩm</th>
                 <th>Nhóm</th>
-                <th>Quy cách</th>
                 <th>Giá lẻ</th>
                 <th>Ghi chú</th>
                 <th style="width:76px;"></th>
@@ -1783,7 +1782,7 @@
       <label for="mSkuName">Tên sản phẩm *</label>
       <input type="text" id="mSkuName" />
     </div>
-    <div class="grid-3">
+    <div class="grid-2">
       <div class="field">
         <label for="mSkuBrand">Thương hiệu</label>
         <input type="text" id="mSkuBrand" value="" />
@@ -1791,10 +1790,6 @@
       <div class="field">
         <label for="mSkuCategory">Nhóm hàng</label>
         <input type="text" id="mSkuCategory" value="" />
-      </div>
-      <div class="field">
-        <label for="mSkuSpec">Quy cách</label>
-        <input type="text" id="mSkuSpec" placeholder="VD: Hũ 70ml" />
       </div>
     </div>
     <div class="grid-2">
@@ -2451,7 +2446,6 @@
           <td data-label="SKU" style="white-space:nowrap;"><strong>${esc(p.sku)}</strong>${p.barcode ? `<div class="hint" style="margin:2px 0 0;">${esc(p.barcode)}</div>` : ""}</td>
           <td data-label="Sản phẩm">${esc(p.name)}<div class="hint" style="margin:2px 0 0;">${esc(p.brand || "")}</div></td>
           <td data-label="Nhóm"><span class="badge badge-muted">${esc(p.category || "—")}</span></td>
-          <td data-label="Quy cách">${esc(p.pack_spec || "—")}</td>
           <td data-label="Giá lẻ" style="white-space:nowrap;"><strong>${fmtVnd(p.retail_price)}</strong></td>
           <td data-label="Ghi chú" style="max-width:250px;">${esc(p.notes || "—")}</td>
           <td data-label="Thao tác">
@@ -2461,7 +2455,7 @@
             </div>
           </td>
         </tr>
-      `).join("") || '<tr><td colspan="7" class="empty-cell">Chưa có SKU nào.</td></tr>';
+      `).join("") || '<tr><td colspan="6" class="empty-cell">Chưa có SKU nào.</td></tr>';
     }
 
     function openSkuModal(sku = null) {
@@ -2474,7 +2468,6 @@
       document.getElementById("mSkuPrice").value = p ? p.retail_price : 0;
       document.getElementById("mSkuBrand").value = p ? (p.brand || "") : "";
       document.getElementById("mSkuCategory").value = p ? (p.category || "") : "";
-      document.getElementById("mSkuSpec").value = p ? p.pack_spec : "";
       document.getElementById("mSkuBarcode").value = p ? (p.barcode || "") : "";
       document.getElementById("mSkuSynonyms").value = p ? (p.synonyms || []).join(", ") : "";
       document.getElementById("mSkuTargets").value = p ? (p.target_users || []).join(", ") : "";
@@ -2492,11 +2485,9 @@
         barcode: document.getElementById("mSkuBarcode").value.trim(),
         name: document.getElementById("mSkuName").value.trim(),
         retail_price: Number(document.getElementById("mSkuPrice").value || 0),
-        case_price: existing ? (existing.case_price || 0) : 0,
         retail_price_no_vat: existing ? (existing.retail_price_no_vat || 0) : 0,
         brand: document.getElementById("mSkuBrand").value.trim(),
         category: document.getElementById("mSkuCategory").value.trim(),
-        pack_spec: document.getElementById("mSkuSpec").value.trim(),
         synonyms: document.getElementById("mSkuSynonyms").value.split(",").map(s => s.trim()).filter(Boolean),
         target_users: document.getElementById("mSkuTargets").value.split(",").map(s => s.trim()).filter(Boolean),
         buy_url: existing ? (existing.buy_url || "") : "",

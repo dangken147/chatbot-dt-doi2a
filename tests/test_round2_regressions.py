@@ -244,11 +244,14 @@ def test_round2_teencode_and_case_price_fast_paths(live_client):
         "r2t_case",
         "vậy mua nguyên 1 thùng 60 hộp mã DT-RH100 giá thùng bao nhiêu shop?",
     )
-    assert r3["mode_used"] == "deterministic_pricing"
-    assert "5.100.000" in r3["reply"]
+    assert r3["mode_used"] == "deterministic_guardrail"
+    assert "85.000" in r3["reply"]
+    assert "5.100.000" not in r3["reply"]
+    assert "quy cách đóng thùng" in r3["reply"].lower()
+    assert "0833 83 11 83" in r3["reply"]
     assert e3 < 2.0
 
-    assert llm_calls == [], "Fast-path giá/teencode/giá thùng không được gọi LLM"
+    assert llm_calls == [], "Fast-path giá/teencode/chặn giá thùng không được gọi LLM"
 
 
 def test_round2_wholesale_discount_traps_route_to_pkd(live_client):

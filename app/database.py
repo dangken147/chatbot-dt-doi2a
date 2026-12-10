@@ -74,8 +74,6 @@ class Database:
                     name TEXT NOT NULL,
                     brand TEXT,
                     category TEXT,
-                    pack_spec TEXT,
-                    case_price INTEGER DEFAULT 0,
                     retail_price INTEGER NOT NULL,
                     retail_price_no_vat INTEGER DEFAULT 0,
                     target_users_json TEXT DEFAULT '[]',
@@ -178,6 +176,44 @@ class Database:
                 conn.execute(
                     "ALTER TABLE sessions ADD COLUMN customer_region TEXT DEFAULT ''"
                 )
+            prod_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(products)").fetchall()
+            }
+            if "pack_spec" in prod_cols or "case_price" in prod_cols:
+                try:
+                    for col in ("pack_spec", "case_price"):
+                        if col in prod_cols:
+                            conn.execute(f"ALTER TABLE products DROP COLUMN {col}")
+                except sqlite3.OperationalError:
+                    conn.executescript(
+                        """
+                        CREATE TABLE products_new (
+                            sku TEXT PRIMARY KEY,
+                            stt INTEGER,
+                            barcode TEXT,
+                            name TEXT NOT NULL,
+                            brand TEXT,
+                            category TEXT,
+                            retail_price INTEGER NOT NULL,
+                            retail_price_no_vat INTEGER DEFAULT 0,
+                            target_users_json TEXT DEFAULT '[]',
+                            synonyms_json TEXT DEFAULT '[]',
+                            buy_url TEXT,
+                            notes TEXT
+                        );
+                        INSERT INTO products_new (
+                            sku, stt, barcode, name, brand, category,
+                            retail_price, retail_price_no_vat,
+                            target_users_json, synonyms_json, buy_url, notes
+                        )
+                        SELECT sku, stt, barcode, name, brand, category,
+                               retail_price, retail_price_no_vat,
+                               target_users_json, synonyms_json, buy_url, notes
+                        FROM products;
+                        DROP TABLE products;
+                        ALTER TABLE products_new RENAME TO products;
+                        """
+                    )
 
     # =========================================================================
     # PRODUCTS (SKU CRUD)
@@ -188,10 +224,10 @@ class Database:
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO products (
-                        sku, stt, barcode, name, brand, category, pack_spec,
-                        case_price, retail_price, retail_price_no_vat,
+                        sku, stt, barcode, name, brand, category,
+                        retail_price, retail_price_no_vat,
                         target_users_json, synonyms_json, buy_url, notes
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(p["sku"]).strip().upper(),
@@ -200,8 +236,6 @@ class Database:
                         str(p["name"]).strip(),
                         str(p.get("brand", "")).strip(),
                         str(p.get("category", "")).strip(),
-                        str(p.get("pack_spec", "")).strip(),
-                        int(p.get("case_price", 0) or 0),
                         int(p["retail_price"]),
                         int(p.get("retail_price_no_vat", 0) or 0),
                         json.dumps(p.get("target_users", []), ensure_ascii=False),
