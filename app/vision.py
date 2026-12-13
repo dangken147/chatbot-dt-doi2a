@@ -121,25 +121,106 @@ async def fetch_image_as_data_url(
         return None, "image_fetch_failed"
 
 
-async def extract_product_from_image(
-    image_source: str, user_caption: str = ""
-) -> dict[str, Any]:
-    """Chỉ dùng Vision AI đọc chữ/mã vạch trên bao bì (OCR JSON) — tuyệt đối không tự đoán giá."""
-    model = settings.effective_vision_model
-    if settings.llm_mode == "offline" or not settings.has_openai_config or not model:
-        return {"ok": False, "reason": "vision_disabled"}
+def _parse_ocr_json(raw_content: str) -> dict[str, Any]:
+    """Parse JSON OCR từ cả response Gemini và OpenAI-compatible."""
+    m = re.search(r"\{[\s\S]*\}", (raw_content or "").strip())
+    if not m:
+        return {"ok": False, "reason": "vision_non_json"}
+    try:
+        parsed = json.loads(m.group(0))
+    except (TypeError, json.JSONDecodeError):
+        return {"ok": False, "reason": "vision_invalid_json"}
+    if not isinstance(parsed, dict):
+        return {"ok": False, "reason": "vision_invalid_json"}
+    confidence = str(parsed.get("confidence") or "medium").strip().lower()
+    if confidence not in {"high", "medium", "low"}:
+        confidence = "medium"
+    return {
+        "ok": True,
+        "is_product_photo": bool(parsed.get("is_product_photo", True)),
+        "ocr_text": str(parsed.get("ocr_text") or "").strip(),
+        "brand": str(parsed.get("brand") or "").strip(),
+        "product_name": str(parsed.get("product_name") or "").strip(),
+        "volume": str(parsed.get("volume") or "").strip(),
+        "barcode": re.sub(r"\s+", "", str(parsed.get("barcode") or "").strip()),
+        "confidence": confidence,
+    }
 
-    data_url, err = await fetch_image_as_data_url(image_source)
-    if not data_url:
-        return {"ok": False, "reason": err}
 
-    prompt = (
+def _ocr_prompt(user_caption: str) -> str:
+    return (
         "Bạn là bộ đọc chữ trên bao bì (OCR). Chỉ nhìn ảnh và trích xuất thông tin in trên sản phẩm thành JSON thuần "
         '(không thêm giải thích hay giá bán): '
         '{"is_product_photo": bool, "ocr_text": str, "brand": str, "product_name": str, '
         '"volume": str, "barcode": str, "confidence": "high"|"medium"|"low"}. '
-        "Nếu ảnh mờ, không có chữ sản phẩm hoặc không phải ảnh sản phẩm, đặt is_product_photo=false và confidence='low'."
+        "Nếu ảnh mờ, không có chữ sản phẩm hoặc không phải ảnh sản phẩm, đặt is_product_photo=false và confidence='low'. "
+        f"Chú thích khách gửi kèm: {user_caption or '(không có)'}"
     )
+
+
+async def _extract_with_gemini(data_url: str, user_caption: str, model: str) -> dict[str, Any]:
+    """Gọi Gemini native generateContent; không đưa API key vào URL/log."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", model or ""):
+        return {"ok": False, "reason": "vision_invalid_model"}
+    match = _DATA_URL_RE.match(data_url)
+    if not match:
+        return {"ok": False, "reason": "unsupported_data_url"}
+    mime = match.group(1).lower()
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    b64_data = re.sub(r"\s+", "", match.group(2))
+    base_url = (settings.vision_base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+    parsed_base = urlparse(base_url)
+    if (
+        parsed_base.scheme.lower() != "https"
+        or parsed_base.hostname != "generativelanguage.googleapis.com"
+        or parsed_base.username
+        or parsed_base.password
+    ):
+        return {"ok": False, "reason": "vision_invalid_endpoint"}
+    endpoint = f"{base_url}/models/{model}:generateContent"
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": _ocr_prompt(user_caption)},
+                    {"inline_data": {"mime_type": mime, "data": b64_data}},
+                ],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.0,
+            "maxOutputTokens": 260,
+            "responseMimeType": "application/json",
+        },
+    }
+    headers = {
+        "X-goog-api-key": settings.vision_api_key,
+        "Content-Type": "application/json",
+    }
+    try:
+        timeout = max(float(settings.llm_timeout_sec or 8.0), 25.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(endpoint, headers=headers, json=payload)
+            resp.raise_for_status()
+            body = resp.json()
+        candidates = body.get("candidates") or []
+        parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
+        raw_content = "\n".join(
+            str(part.get("text") or "") for part in parts if isinstance(part, dict)
+        ).strip()
+        if not raw_content:
+            return {"ok": False, "reason": "vision_non_json"}
+        return _parse_ocr_json(raw_content)
+    except Exception:
+        # Không trả exception text ra API vì có thể chứa URL/header/request nhạy cảm.
+        return {"ok": False, "reason": "vision_api_failed"}
+
+
+async def _extract_with_openai_compatible(
+    data_url: str, user_caption: str, model: str, provider: str = "openai_compatible"
+) -> dict[str, Any]:
     user_parts: list[dict[str, Any]] = [
         {"type": "text", "text": f"Chú thích khách gửi kèm: {user_caption or '(không có)'}"},
         {"type": "image_url", "image_url": {"url": data_url}},
@@ -147,44 +228,51 @@ async def extract_product_from_image(
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": prompt},
+            {"role": "system", "content": _ocr_prompt(user_caption)},
             {"role": "user", "content": user_parts},
         ],
         "temperature": 0.0,
-        "max_tokens": 260,
+        ("max_completion_tokens" if provider == "groq" else "max_tokens"): 260,
     }
     endpoint = f"{settings.llm_base_url}/chat/completions"
     headers = {
         "Authorization": f"Bearer {settings.llm_api_key}",
         "Content-Type": "application/json",
     }
-
     try:
         async with httpx.AsyncClient(timeout=max(float(settings.llm_timeout_sec or 8.0), 10.0)) as client:
             resp = await client.post(endpoint, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
-            raw_content = (
-                data.get("choices", [{}])[0]
-                .get("message", {})
-                .get("content", "")
-                .strip()
-            )
-            m = re.search(r"\{[\s\S]*\}", raw_content)
-            if not m:
-                return {"ok": False, "reason": "vision_non_json"}
-            parsed = json.loads(m.group(0))
-            if not isinstance(parsed, dict):
-                return {"ok": False, "reason": "vision_invalid_json"}
-            return {
-                "ok": True,
-                "is_product_photo": bool(parsed.get("is_product_photo", True)),
-                "ocr_text": str(parsed.get("ocr_text") or "").strip(),
-                "brand": str(parsed.get("brand") or "").strip(),
-                "product_name": str(parsed.get("product_name") or "").strip(),
-                "volume": str(parsed.get("volume") or "").strip(),
-                "barcode": re.sub(r"\s+", "", str(parsed.get("barcode") or "").strip()),
-                "confidence": str(parsed.get("confidence") or "medium").strip().lower(),
-            }
+        raw_content = (
+            data.get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", "")
+            .strip()
+        )
+        return _parse_ocr_json(raw_content)
     except Exception:
         return {"ok": False, "reason": "vision_api_failed"}
+
+
+async def extract_product_from_image(
+    image_source: str, user_caption: str = ""
+) -> dict[str, Any]:
+    """OCR ảnh bằng Gemini native, Groq Vision hoặc OpenAI-compatible; không tự đoán giá."""
+    provider = settings.effective_vision_provider
+    model = settings.effective_vision_model
+    if settings.llm_mode == "offline" or not model or not settings.has_vision_config:
+        return {"ok": False, "reason": "vision_disabled"}
+
+    data_url, err = await fetch_image_as_data_url(image_source)
+    if not data_url:
+        return {"ok": False, "reason": err}
+    if provider == "gemini":
+        return await _extract_with_gemini(data_url, user_caption, model)
+    if provider == "groq":
+        return await _extract_with_openai_compatible(
+            data_url, user_caption, model, provider="groq"
+        )
+    return await _extract_with_openai_compatible(
+        data_url, user_caption, model, provider="openai_compatible"
+    )

@@ -7,7 +7,9 @@ nên không bao giờ chạm DB thật. generate_llm_reply được thay bằng 
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
 import sqlite3
 import time
 from pathlib import Path
@@ -20,6 +22,7 @@ import app.engine as engine_mod
 import app.main as main_mod
 from app.database import Database
 from app.engine import ChatEngine
+from app.pricing import format_vnd
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REAL_DB = REPO_ROOT / "dt_chatbot.db"
@@ -41,6 +44,18 @@ def _copy_db_via_backup(dest: Path) -> None:
 def live_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     if not REAL_DB.exists():
         pytest.skip("dt_chatbot.db thật không tồn tại")
+
+    data_dir = tmp_path / "data"
+    shutil.copytree(REPO_ROOT / "data", data_dir, dirs_exist_ok=True)
+    (data_dir / "bot_identity.json").write_text(
+        json.dumps({"brand_name": "DT Food — DT Group", "hotline": "0833 83 11 83"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (data_dir / "company_profile.json").write_text(
+        json.dumps({"lien_he": {"hotline": "0833 83 11 83", "pkd_si": "0833.41.6868"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cfg, "DATA_DIR", data_dir)
 
     db_path = tmp_path / "dt_chatbot.db"
     _copy_db_via_backup(db_path)
@@ -79,9 +94,17 @@ def _state(db: Database, user_id: str) -> dict:
     return db.get_session(user_id)["order_state"]
 
 
+def _price(db: Database, sku: str) -> int:
+    for product in db.get_all_products():
+        if product["sku"] == sku:
+            return int(product["retail_price"])
+    raise AssertionError(f"Không tìm thấy SKU trong DB tạm: {sku}")
+
+
 def test_round2_side_question_keeps_order_and_never_becomes_name(live_client):
     client, db, _ = live_client
     uid = "r2t_side"
+    expected_total = 2 * _price(db, "TTRN500")
 
     r1, _ = _chat(client, uid, "mình muốn đặt 2 gói thạch thanh rong nho 500gr nhé")
     assert r1["order_active"] is True
@@ -109,14 +132,14 @@ def test_round2_side_question_keeps_order_and_never_becomes_name(live_client):
     state = _state(db, uid)
     assert state["customer_name"] == "Đỗ Thanh Tùng"
     assert state["phone"] == "0933112233"
-    assert "120.000" in r4["reply"]
+    assert format_vnd(expected_total) in r4["reply"]
 
     r5, _ = _chat(client, uid, "Xác nhận")
     saved = r5["order_saved"]
     assert saved is not None
     assert saved["customer_name"] == "Đỗ Thanh Tùng"
     assert saved["product_sku"] == "TTRN500"
-    assert int(saved["total_price"]) == 120000
+    assert int(saved["total_price"]) == expected_total
 
 
 def test_round2_name_filter_allows_gia_names_blocks_confirm_words(live_client):
@@ -183,6 +206,10 @@ def test_round2_quantity_zero_negative_rejected_and_brand_locked(live_client):
 def test_round2_compare_diff_and_multi_product_order(live_client):
     client, db, llm_calls = live_client
     uid = "r2t_compare"
+    price_gift = _price(db, "DT-YDP70HQ")
+    price_log = _price(db, "DT-YDP70L6")
+    expected_total = price_gift + price_log
+    expected_diff = abs(price_gift - price_log)
 
     r1, elapsed1 = _chat(
         client,
@@ -191,51 +218,55 @@ def test_round2_compare_diff_and_multi_product_order(live_client):
     )
     assert r1["mode_used"] == "deterministic_pricing"
     assert elapsed1 < 2.0
-    assert "290.000" in r1["reply"] and "264.000" in r1["reply"] and "rẻ hơn" in r1["reply"]
+    assert format_vnd(price_gift) in r1["reply"]
+    assert format_vnd(price_log) in r1["reply"]
+    assert "rẻ hơn" in r1["reply"]
     first_two = {c["sku"] for c in r1["cards"][:2]}
     assert first_two == {"DT-YDP70HQ", "DT-YDP70L6"}
 
     r2, _ = _chat(client, uid, "lốc rẻ hơn hộp quà bao nhiêu tiền vậy shop?")
-    assert "26.000" in r2["reply"]
-    assert "240.000" not in r2["reply"], "Không được kéo thêm KhaNest chưa từng nhắc"
+    assert format_vnd(expected_diff) in r2["reply"]
+    assert format_vnd(_price(db, "KN-YDP70HQ")) not in r2["reply"], "Không được kéo thêm KhaNest chưa từng nhắc"
     assert {c["sku"] for c in r2["cards"]} == {"DT-YDP70HQ", "DT-YDP70L6"}
 
     _chat(client, uid, "vậy chốt đơn lấy mỗi loại 1 hộp giúp mình")
     state = _state(db, uid)
     items = state.get("items") or []
     assert {i["sku"] for i in items} == {"DT-YDP70HQ", "DT-YDP70L6"}
-    assert sum(i["quantity"] * i["unit_price"] for i in items) == 554000
+    assert sum(i["quantity"] * i["unit_price"] for i in items) == expected_total
 
     r4, _ = _chat(
         client,
         uid,
         "Họ tên: Trần Văn Đức, sđt 0911222333, địa chỉ 3 Pasteur Quận 1",
     )
-    assert "554.000" in r4["reply"]
+    assert format_vnd(expected_total) in r4["reply"]
     assert "Hộp quà" in r4["reply"] and "Lốc" in r4["reply"]
 
     r5, _ = _chat(client, uid, "Xác nhận")
     saved = r5["order_saved"]
     assert saved is not None
-    assert int(saved["total_price"]) == 554000
+    assert int(saved["total_price"]) == expected_total
     assert "Hộp quà" in saved["product_name"] and "Lốc" in saved["product_name"]
     assert {i["sku"] for i in saved.get("items", [])} == {"DT-YDP70HQ", "DT-YDP70L6"}
     assert llm_calls == []
 
 
 def test_round2_teencode_and_case_price_fast_paths(live_client):
-    client, _, llm_calls = live_client
+    client, db, llm_calls = live_client
+    no_sugar_price = _price(db, "DT-YKD70")
+    sea_grapes_box_price = _price(db, "DT-RH100")
 
     r1, e1 = _chat(client, "r2t_teen1", "yen chung ko duong gia bao nhieu shop?")
     assert r1["mode_used"] == "deterministic_pricing"
     assert r1["cards"] and r1["cards"][0]["sku"] == "DT-YKD70"
-    assert "45.000" in r1["reply"]
+    assert format_vnd(no_sugar_price) in r1["reply"]
     assert e1 < 2.0
 
     r2, e2 = _chat(client, "r2t_teen2", "rong nho tach nc 100gr hop 5 goi gia bn shop?")
     assert r2["mode_used"] == "deterministic_pricing"
     assert r2["cards"] and r2["cards"][0]["sku"] == "DT-RH100"
-    assert "85.000" in r2["reply"]
+    assert format_vnd(sea_grapes_box_price) in r2["reply"]
     assert "425.000" not in r2["reply"], "'5 gói' là quy cách hộp, không phải số lượng đặt"
     assert e2 < 2.0
 
@@ -245,7 +276,7 @@ def test_round2_teencode_and_case_price_fast_paths(live_client):
         "vậy mua nguyên 1 thùng 60 hộp mã DT-RH100 giá thùng bao nhiêu shop?",
     )
     assert r3["mode_used"] == "deterministic_guardrail"
-    assert "85.000" in r3["reply"]
+    assert format_vnd(sea_grapes_box_price) in r3["reply"]
     assert "5.100.000" not in r3["reply"]
     assert "quy cách đóng thùng" in r3["reply"].lower()
     assert "0833 83 11 83" in r3["reply"]

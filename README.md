@@ -78,6 +78,21 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 ---
 
+## 3B. Kết Nối Zalo Bot Cá Nhân (Bot Platform)
+
+1. Tạo Bot ở `bot.zaloplatforms.com` → lấy **Bot Token** (ảnh chụp màn hình chứa token thì không gửi token qua chat; dán trực tiếp vào ô cấu hình).
+2. Chạy `Chay_Chatbot_Local.bat` + `Bat_Tunnel_Fanpage.bat` để có URL HTTPS công khai.
+3. Trong tab **API & Kết nối**, mục **C. Zalo Bot cá nhân**:
+   - `ZALO_BOT_TOKEN`: Bot Token.
+   - `ZALO_BOT_WEBHOOK_SECRET`: chuỗi tự đặt (8–256 ký tự), điền **khớp đúng** ô Secret Token bên trang Bot.
+   - `ZALO_BOT_WEBHOOK_URL`: `https://<tunnel>/webhook/zalo`.
+   - Bấm **Lưu** → **Test Zalo** (gọi `getMe`) → **Đăng ký Webhook với Zalo** (hoặc dán URL + Secret ở trang quản lý Bot).
+4. Nhắn tin cho Bot → phản hồi xuất hiện trong **Lịch sử chat** (kênh `zalo`). Chưa có token thật vẫn test được bằng thẻ **Giả lập Zalo Bot Webhook** (`POST /api/webhook/zalo/simulate`, không gửi tin thật).
+
+> Bảo mật: `.env` đã có sẵn 3 khóa trống `ZALO_BOT_TOKEN`, `ZALO_BOT_WEBHOOK_SECRET`, `ZALO_BOT_WEBHOOK_URL`. Không commit token; server tự bỏ qua tin do chính bot gửi để chống lặp.
+
+---
+
 ## 4. Kết Nối Website (Headless API)
 
 Khi cần gắn khung chat trên Website ngoài, gọi đúng 1 endpoint:

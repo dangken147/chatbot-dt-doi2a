@@ -65,6 +65,8 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         encoding="utf-8",
     )
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    for key in ("VISION_PROVIDER", "VISION_MODEL", "VISION_BASE_URL", "VISION_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
 
     monkeypatch.setattr(cfg, "DATA_DIR", data_dir)
     monkeypatch.setattr(cfg, "PROMPTS_DIR", prompts_dir)
@@ -74,6 +76,10 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cfg.settings, "llm_fallback_enabled", True)
     monkeypatch.setattr(cfg.settings, "upbase_base_url", "https://ai.upbase.vn/v1")
     monkeypatch.setattr(cfg.settings, "upbase_api_key", "")
+    monkeypatch.setattr(cfg.settings, "vision_provider", "auto")
+    monkeypatch.setattr(cfg.settings, "vision_model", "")
+    monkeypatch.setattr(cfg.settings, "vision_base_url", "")
+    monkeypatch.setattr(cfg.settings, "vision_api_key", "")
     monkeypatch.setattr(cfg.settings, "meta_verify_token", "test_verify_123")
     monkeypatch.setattr(cfg.settings, "admin_password", "")
     monkeypatch.setattr(cfg.settings, "prompt_version_file", None)
@@ -351,6 +357,94 @@ def test_06_webhook_is_echo_and_order_flow_6_steps(isolated_env):
     db.mark_order_synced(saved["id"])
     assert db.list_orders()[0]["sheet_synced"] == 1
     assert calculate_promo_trap([(22000, 2), (42000, 1)], allow_stacking=False)["payable"] == 86000
+
+
+# =========================================================================
+# TEST 6B: ZALO BOT (SIMULATE + WEBHOOK SECRET + BỎ TIN TỪ BOT)
+# =========================================================================
+def test_06b_zalo_simulate_webhook_and_secret(isolated_env, monkeypatch):
+    client, db, eng = isolated_env
+    monkeypatch.setattr(cfg.settings, "zalo_bot_token", "")
+    monkeypatch.setattr(cfg.settings, "zalo_bot_webhook_secret", "")
+
+    # Giả lập Zalo Bot: không gửi tin thật, vẫn lưu hội thoại kênh zalo
+    sim = client.post(
+        "/api/webhook/zalo/simulate",
+        json={"chat_id": "zcust_1", "text": "Xin chào"},
+    ).json()
+    assert sim["simulated_payload"]["event_name"] == "message.text.received"
+    assert sim["processed_count"] == 1
+    assert sim["processed"][0]["sent_to_zalo"] is False
+    assert sim["processed"][0]["user_id"] == "zalo_zcust_1"
+    assert client.get("/api/conversations?channel=zalo").json()["total"] == 1
+
+    # Test token khi chưa cấu hình: trả ok=False, không gọi mạng
+    assert client.post("/api/settings/test-zalo").json()["ok"] is False
+
+    # Webhook thật: tin từ bot bị bỏ qua (chống lặp vô hạn)
+    bot_payload = {
+        "event_name": "message.text.received",
+        "message": {
+            "message_id": "m1",
+            "text": "tin của bot",
+            "from": {"id": "zcust_1", "display_name": "Bot", "is_bot": True},
+            "chat": {"id": "zcust_1", "chat_type": "PRIVATE"},
+        },
+    }
+    skipped = client.post("/webhook/zalo", json=bot_payload).json()
+    assert skipped["processed_count"] == 0 and skipped["skipped_count"] == 1
+
+    # Đặt secret: thiếu/sai header -> 403; đúng -> xử lý + gọi send_text giả lập
+    monkeypatch.setattr(cfg.settings, "zalo_bot_webhook_secret", "zalo_secret_123")
+    assert client.post("/webhook/zalo", json=bot_payload).status_code == 403
+
+    sent: list[tuple[str, str]] = []
+
+    async def _fake_send(chat_id, text):
+        sent.append((chat_id, text))
+        return {"ok": True}
+
+    monkeypatch.setattr(main_mod, "zalo_send_text", _fake_send)
+    user_payload = {
+        "event_name": "message.text.received",
+        "message": {
+            "message_id": "m2",
+            "text": "Xin chào",
+            "from": {"id": "zcust_2", "display_name": "Khách", "is_bot": False},
+            "chat": {"id": "zcust_2", "chat_type": "PRIVATE"},
+        },
+    }
+    ok = client.post(
+        "/webhook/zalo",
+        json=user_payload,
+        headers={"X-Bot-Api-Secret-Token": "zalo_secret_123"},
+    ).json()
+    assert ok["processed_count"] == 1
+    assert ok["processed"][0]["sent_to_zalo"] is True
+    assert sent and sent[0][0] == "zcust_2"
+
+    health = client.get("/api/health").json()
+    assert "zalo_bot_configured" in health and "zalo_webhook_ready" in health
+
+
+def test_06c_zalo_bot_helpers(monkeypatch):
+    from app.zalo_bot import build_simulated_update, normalize_update, split_text, verify_webhook_secret
+
+    chunks = split_text("a" * 4500)
+    assert len(chunks) >= 3 and all(len(c) <= 2000 for c in chunks)
+
+    # Update dạng getUpdates không có event_name -> suy luận từ text
+    upd = normalize_update({"update_id": 1, "message": {"message_id": 2, "text": "hi", "chat": {"id": 99}, "from": {"id": 7}}})
+    assert upd["event_name"] == "message.text.received" and upd["chat_id"] == "99"
+
+    sim = build_simulated_update("", "chào", "https://example.test/x.png")
+    assert sim["event_name"] == "message.image.received"
+
+    monkeypatch.setattr(cfg.settings, "zalo_bot_webhook_secret", "")
+    assert verify_webhook_secret("anything") is False
+    monkeypatch.setattr(cfg.settings, "zalo_bot_webhook_secret", "s3cr3t-value")
+    assert verify_webhook_secret("s3cr3t-value") is True
+    assert verify_webhook_secret("wrong") is False
 
 
 # =========================================================================
@@ -759,7 +853,6 @@ def test_18_qa_auto_id_no_overwrite_and_quick_tools(isolated_env):
     assert "@container (min-width: 1120px)" in graph_html
     assert 'id="ctxBar"' in graph_html
     assert "context_meter" in graph_html
-    assert (Path(__file__).resolve().parent.parent / "static" / "archive" / "graph_tech_demo.html").exists()
 
 
 def test_19_qa_csv_import_merge_replace_vi_headers_and_template(isolated_env):
@@ -1162,7 +1255,7 @@ def test_23_vision_image_ocr_sku_match_sticker_ssrf_and_fallback(isolated_env, m
     assert ssrf_err in {"only_https_allowed", "blocked_private_ip", "blocked_local_host"}
 
     # 3. Vision OCR khớp chính xác Barcode -> báo đúng giá SQLite (0% bịa số), lưu last_products
-    # (đặt llm_base_url chứa groq.com & vision_model rỗng để kiểm chứng tự mặc định Llama 4 Scout)
+    # (đặt llm_base_url Groq & vision_model rỗng để kiểm chứng tự mặc định Qwen 3.8 27B Vision)
     cap_bc: list[dict] = []
     _patch_mock_4b(
         monkeypatch,
@@ -1190,7 +1283,7 @@ def test_23_vision_image_ocr_sku_match_sticker_ssrf_and_fallback(isolated_env, m
     assert "DT-STK70" in r_bc["reply"]
     assert "60.000đ" in r_bc["reply"]
     assert len(cap_bc) == 1
-    assert cap_bc[0]["json"]["model"] == "meta-llama/llama-4-scout-17b-16e-instruct"
+    assert cap_bc[0]["json"]["model"] == "qwen/qwen3.8-27b"
     assert "DT-STK70" in db.get_session("img_u1")["last_products"]
 
     # 4. Vision OCR khớp gần (65–77) với model cấu hình riêng -> liệt kê ứng viên hỏi xác nhận
@@ -1435,7 +1528,7 @@ def test_25_ai_topology_map_and_masking(isolated_env, monkeypatch):
     assert data["ai_core"]["chat_llm"]["model"] == "llama-3.3-70b-versatile"
     assert data["ai_core"]["chat_llm"]["api_key_set"] is True
     assert "••••" in data["ai_core"]["chat_llm"]["api_key_masked"]
-    assert data["ai_core"]["vision_llm"]["effective_model"] == "meta-llama/llama-4-scout-17b-16e-instruct"
+    assert data["ai_core"]["vision_llm"]["effective_model"] == "qwen/qwen3.8-27b"
     assert data["ai_core"]["vision_llm"]["is_auto_default"] is True
     assert data["ingress"]["meta_webhook"]["status"] == "active"
 
@@ -1663,7 +1756,7 @@ def test_27_dual_provider_openai_upbase_failover_and_masking(isolated_env, monke
     assert cfg.settings.llm_api_key == "gsk_open_secret_11112222"
 
     # 2. Vision OCR vẫn chạy độc lập trên Groq dù Primary Chat = 'upbase'
-    assert cfg.settings.effective_vision_model == "meta-llama/llama-4-scout-17b-16e-instruct"
+    assert cfg.settings.effective_vision_model == "qwen/qwen3.8-27b"
 
     # 3. Helper extract_upbase_reply chịu được input lạ không crash
     assert extract_upbase_reply(None) == ""

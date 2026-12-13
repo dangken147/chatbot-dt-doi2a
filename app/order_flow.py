@@ -7,7 +7,7 @@ from typing import Any
 
 from app.config import load_bot_identity
 from app.database import Database
-from app.pricing import format_vnd, normalize_text, parse_cart_items, strip_pack_spec_phrases
+from app.pricing import QTY_UNITS_PATTERN, format_vnd, normalize_text, parse_cart_items, strip_pack_spec_phrases
 from app.sheets_sync import sync_order_to_sheet
 
 PHONE_REGEX = re.compile(r"^0\d{9}$")
@@ -218,7 +218,7 @@ def _sample_sku_hint(products: list[dict[str, Any]]) -> str:
 def _extract_qty_from_text(text: str) -> int | None:
     norm = strip_pack_spec_phrases(normalize_text(text))
     qty_m = re.search(
-        r"\b(\d{1,3})\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon|lo|hũ|hộp)\b",
+        rf"\b(\d{{1,3}})\s*(?:{QTY_UNITS_PATTERN}|lo|hũ|hộp)\b",
         norm,
     )
     if qty_m:
@@ -247,11 +247,27 @@ def start_order_flow(
     wants_each_type = bool(re.search(r"\bmoi loai\b|\bmoi mau\b|\bca hai\b", norm))
 
     if wants_each_type and len(cart) < 2 and last_products and len(last_products) >= 2:
-        # "lấy mỗi loại 1 hộp" ngay sau khi so sánh 2 mẫu: chốt đúng 2 mẫu vừa nhắc.
-        pair = [by_sku[s] for s in last_products[:2] if s in by_sku]
-        if len(pair) == 2:
+        # "mỗi loại" áp dụng cho toàn bộ tập SKU vừa hiển thị (tối đa 6 card), không cắt còn 2 mẫu.
+        recent_skus = list(dict.fromkeys(last_products))
+        pair = [by_sku[s] for s in recent_skus if s in by_sku]
+        if len(pair) >= 2:
             qty_each = _extract_qty_from_text(text) or 1
             cart = [{"product": p, "qty": qty_each} for p in pair]
+
+    if not cart and last_products and len(set(last_products)) > 1:
+        candidates = [by_sku[sku] for sku in dict.fromkeys(last_products) if sku in by_sku]
+        if len(candidates) > 1:
+            state["step"] = "choose_product"
+            state["candidate_skus"] = [p["sku"] for p in candidates]
+            choices = "\n".join(
+                f"- {p['name']} — {format_vnd(int(p['retail_price']))}"
+                for p in candidates
+            )
+            return (
+                state,
+                "Dạ em sẵn sàng lên đơn ạ. Em vừa tư vấn nhiều mẫu nên chưa tự chọn thay anh/chị; "
+                f"mình muốn đặt mẫu nào?\n{choices}\nAnh/chị nhắn tên hoặc mã SKU của mẫu cần đặt nhé!",
+            )
 
     if cart:
         cart = pick_cart_by_brand(text, cart, products)
@@ -324,6 +340,18 @@ _CONFIRM_AS_NAME_BLOCK = {
     "duoc",
 }
 
+_WAIT_MESSAGE_PATTERNS = (
+    r"^(?:doi|cho)\s+(?:(?:anh|chi|em|minh)\s+)?(?:ti|mot ti|chut|mot chut|xiu)(?:\s+(?:nhe|nha))?$",
+    r"^(?:tu tu|khoan|khoan da|de anh xem|de chi xem|de minh xem|cho minh xem chut)$",
+    r"^(?:anh|chi|em|minh)\s+(?:doi|cho)\s+(?:ti|mot ti|chut|mot chut|xiu)(?:\s+(?:nhe|nha))?$",
+)
+
+
+def is_wait_message(text: str) -> bool:
+    """Nhận diện câu xin chờ để không bao giờ ghi nhầm vào slot tên/SĐT/địa chỉ."""
+    norm = normalize_text(text)
+    return any(re.fullmatch(pattern, norm) for pattern in _WAIT_MESSAGE_PATTERNS)
+
 
 def _looks_like_name(text: str) -> bool:
     """Kiểm tra chuỗi có giống họ tên thật hay không.
@@ -335,6 +363,8 @@ def _looks_like_name(text: str) -> bool:
     if len(t) < 2 or len(t) > 60:
         return False
     if re.search(r"\d", t):
+        return False
+    if is_wait_message(t):
         return False
     if "?" in t:
         return False
@@ -388,6 +418,7 @@ def side_question_reminder(state: dict[str, Any]) -> str:
     """Câu nhắc quay lại đúng bước đặt hàng đang dở sau khi trả lời câu hỏi ngang."""
     step = state.get("step", "name")
     prompts = {
+        "choose_product": "Anh/chị muốn chốt mẫu nào trong các mẫu vừa xem ạ?",
         "name": "Bước 1/6: Anh/chị cho em xin họ tên người nhận ạ?",
         "phone": "Bước 2/6: Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) ạ?",
         "address": "Bước 3/6: Anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) ạ?",
@@ -449,12 +480,37 @@ def handle_order_step(
     products: list[dict[str, Any]],
     db: Database,
     dry_run: bool = False,
+    defer_sheet_sync: bool = False,
 ) -> tuple[dict[str, Any], str, dict[str, Any] | None]:
     """Xử lý lần lượt 6 bước đặt đơn: Tên -> SĐT -> Địa chỉ -> SP -> SL -> Xác nhận."""
     norm = normalize_text(text)
 
     if norm in CANCEL_WORDS or any(w in norm for w in CANCEL_SUBSTRINGS):
         return {}, "Dạ em đã hủy thao tác đặt đơn ạ. Anh/chị cần hỗ trợ thêm cứ nhắn em nhé!", None
+
+    if state.get("step") == "choose_product":
+        by_sku = {p["sku"]: p for p in products}
+        allowed = [by_sku[sku] for sku in state.get("candidate_skus", []) if sku in by_sku]
+        cart = pick_cart_by_brand(text, parse_cart_items(text, allowed), allowed)
+        if not cart:
+            choices = "\n".join(
+                f"- {p['name']} — {format_vnd(int(p['retail_price']))}" for p in allowed
+            )
+            return (
+                state,
+                "Dạ em chưa xác định được mẫu mình chọn. Anh/chị nhắn tên hoặc mã SKU của một mẫu trong danh sách nhé:\n"
+                + choices,
+                None,
+            )
+        _apply_cart_to_state(state, cart)
+        state.pop("candidate_skus", None)
+        state["step"] = "name"
+        selected = cart_display_name(state)
+        return (
+            state,
+            f"Dạ em đã ghi nhận {selected} ạ. Bước 1/6: Anh/chị cho em xin họ tên người nhận nhé?",
+            None,
+        )
 
     # Allow changing product mid-flow while keeping collected customer info.
     # parse_product_change đã chặn cụm trơ kiểu "5 hộp"/"-5 hộp" (không token sản phẩm)
@@ -584,7 +640,7 @@ def handle_order_step(
         text_no_parens = strip_pack_spec_phrases(text_no_parens)
         explicit_unit_qty = bool(
             re.search(
-                r"\b\d{1,3}\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon|x)\b",
+                rf"\b\d{{1,3}}\s*(?:{QTY_UNITS_PATTERN}|x)\b",
                 text_no_parens,
             )
         )
@@ -659,11 +715,13 @@ def handle_order_step(
                 return {}, "Dạ em đã ghi nhận đơn hàng (chế độ test) thành công ạ!", order_payload
 
             saved = db.create_order(order_payload)
-            sheet_res = sync_order_to_sheet(saved)
-            if sheet_res.get("synced"):
-                db.mark_order_synced(saved["id"])
-                saved["sheet_synced"] = 1
-            extra = " và đã đồng bộ Google Sheet" if sheet_res.get("synced") else ""
+            extra = ""
+            if not defer_sheet_sync:
+                sheet_res = sync_order_to_sheet(saved)
+                if sheet_res.get("synced"):
+                    db.mark_order_synced(saved["id"])
+                    saved["sheet_synced"] = 1
+                    extra = " và đã đồng bộ Google Sheet"
             brand = load_bot_identity().get("brand_name") or "cửa hàng"
             return (
                 {},

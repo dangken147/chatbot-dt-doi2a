@@ -8,6 +8,10 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
+SKU_CODE_RE = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)*\d[A-Z0-9]*\b|\b[A-Z]+\d+[A-Z0-9]*\b")
+QTY_UNITS_PATTERN = r"hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon"
+EXPLICIT_QTY_RE = re.compile(rf"\b\d{{1,3}}\s*(?:{QTY_UNITS_PATTERN})\b")
+
 
 _TEENCODE_TOKEN_MAP = {
     "ko": "khong",
@@ -76,7 +80,7 @@ def _extract_qty(segment: str, matched_sku: str) -> int:
     cleaned = re.sub(r"\b\d+\s*(?:ml|g|gr|kg|l)\b", " ", cleaned)
     cleaned = strip_pack_spec_phrases(cleaned)
     m = re.search(
-        r"\b(\d{1,3})\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon|x)?\b",
+        rf"\b(\d{{1,3}})\s*(?:{QTY_UNITS_PATTERN}|x)?\b",
         cleaned,
     )
     if m:

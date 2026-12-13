@@ -8,11 +8,10 @@ from typing import Any
 import httpx
 
 from app.config import load_bot_identity, load_system_prompt, settings
-from app.pricing import normalize_text
+from app.pricing import SKU_CODE_RE, normalize_text
 from app.pronoun import build_region_style_rule
 
 MAX_LLM_REPLY_CHARS = 450
-SKU_TOKEN_RE = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)*\d[A-Z0-9]*\b|\b[A-Z]+\d+[A-Z0-9]*\b")
 
 _REASONING_MODEL_HINTS = ("gpt-oss", "deepseek-r1", "qwq", "thinking", "/o1", "/o3")
 
@@ -155,7 +154,7 @@ def verify_llm_output(
                 return False, f"unverified_number:{num}"
 
     sku_src = f"{allowed_source}\n{extra_sku_source}".replace("\u2011", "-").upper()
-    for tok in SKU_TOKEN_RE.findall(text.replace("\u2011", "-")):
+    for tok in SKU_CODE_RE.findall(text.replace("\u2011", "-")):
         if tok.upper() not in sku_src:
             return False, f"unverified_sku:{tok}"
 

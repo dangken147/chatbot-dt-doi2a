@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import copy
+import csv
+import io
 import json
 import os
 import re
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
@@ -29,18 +33,33 @@ ALLOWED_ENV_KEYS = {
     "LLM_MODEL",
     "UPBASE_BASE_URL",
     "UPBASE_API_KEY",
+    "VISION_PROVIDER",
     "VISION_MODEL",
+    "VISION_BASE_URL",
+    "VISION_API_KEY",
     "LLM_TIMEOUT_SEC",
     "COMPACT_AFTER_MESSAGES",
     "COMPACT_KEEP_RECENT",
     "META_VERIFY_TOKEN",
     "META_PAGE_ACCESS_TOKEN",
+    "META_APP_SECRET",
+    "ZALO_BOT_TOKEN",
+    "ZALO_BOT_WEBHOOK_SECRET",
+    "ZALO_BOT_WEBHOOK_URL",
     "GSHEET_ID",
     "GSHEET_CREDS_PATH",
     "PROMPT_VERSION_FILE",
 }
 
-SECRET_ENV_KEYS = {"LLM_API_KEY", "UPBASE_API_KEY", "META_PAGE_ACCESS_TOKEN"}
+SECRET_ENV_KEYS = {
+    "LLM_API_KEY",
+    "UPBASE_API_KEY",
+    "META_PAGE_ACCESS_TOKEN",
+    "META_APP_SECRET",
+    "VISION_API_KEY",
+    "ZALO_BOT_TOKEN",
+    "ZALO_BOT_WEBHOOK_SECRET",
+}
 
 
 def mask_secret(value: str) -> str:
@@ -80,7 +99,15 @@ class Settings:
             or "https://ai.upbase.vn/v1"
         ).rstrip("/")
         self.upbase_api_key: str = os.getenv("UPBASE_API_KEY", "").strip()
+        raw_vision_provider = os.getenv("VISION_PROVIDER", "auto").strip().lower()
+        self.vision_provider: str = (
+            raw_vision_provider
+            if raw_vision_provider in {"auto", "gemini", "groq", "openai_compatible"}
+            else "auto"
+        )
         self.vision_model: str = os.getenv("VISION_MODEL", "").strip()
+        self.vision_base_url: str = os.getenv("VISION_BASE_URL", "").strip().rstrip("/")
+        self.vision_api_key: str = os.getenv("VISION_API_KEY", "").strip()
         self.llm_timeout_sec: float = float(os.getenv("LLM_TIMEOUT_SEC", "8"))
         self.compact_after_messages: int = max(
             0, int(os.getenv("COMPACT_AFTER_MESSAGES", "6") or "6")
@@ -93,7 +120,14 @@ class Settings:
         self.meta_page_access_token: str = os.getenv(
             "META_PAGE_ACCESS_TOKEN", ""
         ).strip()
+        self.meta_app_secret: str = os.getenv("META_APP_SECRET", "").strip()
         self.admin_password: str = os.getenv("ADMIN_PASSWORD", "").strip()
+
+        self.zalo_bot_token: str = os.getenv("ZALO_BOT_TOKEN", "").strip()
+        self.zalo_bot_webhook_secret: str = os.getenv(
+            "ZALO_BOT_WEBHOOK_SECRET", ""
+        ).strip()
+        self.zalo_bot_webhook_url: str = os.getenv("ZALO_BOT_WEBHOOK_URL", "").strip()
 
         self.gsheet_id: str = os.getenv("GSHEET_ID", "").strip()
         self.gsheet_creds_path: Path = BASE_DIR / os.getenv(
@@ -135,11 +169,49 @@ class Settings:
         ]
 
     @property
+    def has_gemini_vision_config(self) -> bool:
+        return bool(self.vision_api_key and self.vision_base_url)
+
+    @property
+    def is_groq_llm_endpoint(self) -> bool:
+        return urlparse(self.llm_base_url).hostname == "api.groq.com"
+
+    @property
+    def effective_vision_provider(self) -> str:
+        """Resolve Vision provider without changing the configured chat provider."""
+        if self.vision_provider != "auto":
+            return self.vision_provider
+        if self.has_gemini_vision_config:
+            return "gemini"
+        if self.has_openai_config and self.is_groq_llm_endpoint:
+            # Keep custom legacy model IDs working; otherwise prefer Groq's current vision model.
+            if self.vision_model and not self.vision_model.startswith("qwen/"):
+                return "openai_compatible"
+            return "groq"
+        return "openai_compatible"
+
+    @property
+    def has_groq_vision_config(self) -> bool:
+        return bool(self.has_openai_config and self.is_groq_llm_endpoint)
+
+    @property
+    def has_vision_config(self) -> bool:
+        provider = self.effective_vision_provider
+        if provider == "gemini":
+            return self.has_gemini_vision_config
+        if provider == "groq":
+            return self.has_groq_vision_config
+        return self.has_openai_config
+
+    @property
     def effective_vision_model(self) -> str:
+        provider = self.effective_vision_provider
+        if provider == "gemini":
+            return self.vision_model if self.vision_model.startswith("gemini-") else "gemini-flash-latest"
+        if provider == "groq":
+            return self.vision_model if self.vision_model.startswith("qwen/") else "qwen/qwen3.8-27b"
         if self.vision_model:
             return self.vision_model
-        if "groq.com" in self.llm_base_url.lower():
-            return "meta-llama/llama-4-scout-17b-16e-instruct"
         return ""
 
     @property
@@ -149,6 +221,14 @@ class Settings:
     @property
     def has_gsheet_config(self) -> bool:
         return bool(self.gsheet_id and self.gsheet_creds_path.exists())
+
+    @property
+    def has_zalo_bot_config(self) -> bool:
+        return bool(self.zalo_bot_token)
+
+    @property
+    def has_zalo_webhook_config(self) -> bool:
+        return bool(self.zalo_bot_token and self.zalo_bot_webhook_secret)
 
     def to_safe_dict(self) -> dict[str, Any]:
         """Trả cấu hình an toàn cho giao diện Admin (đã che bí mật)."""
@@ -163,7 +243,12 @@ class Settings:
             "UPBASE_BASE_URL": self.upbase_base_url,
             "UPBASE_API_KEY": mask_secret(self.upbase_api_key),
             "UPBASE_API_KEY_SET": bool(self.upbase_api_key),
+            "VISION_PROVIDER": self.vision_provider,
+            "EFFECTIVE_VISION_PROVIDER": self.effective_vision_provider,
             "VISION_MODEL": self.vision_model,
+            "VISION_BASE_URL": self.vision_base_url,
+            "VISION_API_KEY": mask_secret(self.vision_api_key),
+            "VISION_API_KEY_SET": bool(self.vision_api_key),
             "EFFECTIVE_VISION_MODEL": self.effective_vision_model,
             "LLM_TIMEOUT_SEC": self.llm_timeout_sec,
             "COMPACT_AFTER_MESSAGES": self.compact_after_messages,
@@ -171,11 +256,20 @@ class Settings:
             "META_VERIFY_TOKEN": self.meta_verify_token,
             "META_PAGE_ACCESS_TOKEN": mask_secret(self.meta_page_access_token),
             "META_PAGE_ACCESS_TOKEN_SET": bool(self.meta_page_access_token),
+            "META_APP_SECRET": mask_secret(self.meta_app_secret),
+            "META_APP_SECRET_SET": bool(self.meta_app_secret),
             "GSHEET_ID": self.gsheet_id,
             "GSHEET_CREDS_PATH": str(self.gsheet_creds_path.relative_to(BASE_DIR))
             if str(self.gsheet_creds_path).startswith(str(BASE_DIR))
             else str(self.gsheet_creds_path),
             "GSHEET_CONFIGURED": self.has_gsheet_config,
+            "ZALO_BOT_TOKEN": mask_secret(self.zalo_bot_token),
+            "ZALO_BOT_TOKEN_SET": bool(self.zalo_bot_token),
+            "ZALO_BOT_WEBHOOK_SECRET": mask_secret(self.zalo_bot_webhook_secret),
+            "ZALO_BOT_WEBHOOK_SECRET_SET": bool(self.zalo_bot_webhook_secret),
+            "ZALO_BOT_WEBHOOK_URL": self.zalo_bot_webhook_url,
+            "ZALO_BOT_CONFIGURED": self.has_zalo_bot_config,
+            "ZALO_BOT_WEBHOOK_READY": self.has_zalo_webhook_config,
             "PROMPT_VERSION_FILE": (
                 str(self.prompt_version_file.relative_to(BASE_DIR)).replace("\\", "/")
                 if self.prompt_version_file and str(self.prompt_version_file).startswith(str(BASE_DIR))
@@ -342,6 +436,158 @@ def save_company_profile(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+PROMO_CSV_FIELDNAMES = [
+    "rule_type",
+    "enabled",
+    "param_1",
+    "param_2",
+    "allow_stacking",
+    "shipping_note",
+    "retail_note",
+]
+
+_PROMO_CSV_ALIASES: dict[str, set[str]] = {
+    "rule_type": {"rule_type", "ruletype", "rule", "loai_uu_dai", "quy_tac"},
+    "enabled": {"enabled", "enable", "active", "bat", "trang_thai"},
+    "param_1": {"param_1", "param1", "buy_qty", "min_subtotal", "tham_so_1"},
+    "param_2": {"param_2", "param2", "free_qty", "discount_amount", "tham_so_2"},
+    "allow_stacking": {"allow_stacking", "stacking", "cong_don"},
+    "shipping_note": {"shipping_note", "shipping", "chinh_sach_giao_hang", "giao_hang"},
+    "retail_note": {"retail_note", "retail", "ghi_chu_ban_le", "ghi_chu"},
+}
+
+
+def _norm_promo_col(raw: str) -> str:
+    s = (raw or "").strip().lower().replace("đ", "d")
+    s = "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+    return re.sub(r"[^a-z0-9]+", "_", s).strip("_")
+
+
+def _parse_promo_bool(raw: Any, field: str) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    s = _norm_promo_col(str(raw or ""))
+    if s in {"1", "true", "yes", "co", "bat", "on"}:
+        return True
+    if s in {"0", "false", "no", "khong", "tat", "off", ""}:
+        return False
+    raise ValueError(f"Giá trị boolean không hợp lệ ở cột '{field}': {raw!r}")
+
+
+def _parse_promo_int(raw: Any, field: str) -> int:
+    if isinstance(raw, bool):
+        raise ValueError(f"Giá trị số nguyên không hợp lệ ở '{field}'.")
+    if isinstance(raw, int):
+        val = raw
+    else:
+        txt = str(raw if raw is not None else "").strip()
+        if not txt:
+            return 0
+        try:
+            val = int(txt)
+        except ValueError as exc:
+            raise ValueError(f"Giá trị số nguyên không hợp lệ ở '{field}': {raw!r}") from exc
+    if val < 0:
+        raise ValueError(f"'{field}' không được nhỏ hơn 0.")
+    return val
+
+
+def _fmt_vnd_dot(amount: int) -> str:
+    return f"{amount:,}".replace(",", ".") + "đ"
+
+
+def normalize_promotions_payload(
+    data: dict[str, Any], base: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Chuẩn hóa + kiểm tra hợp lệ cấu hình khuyến mãi, giữ tương thích ngược payload thiếu nhánh."""
+    if not isinstance(data, dict):
+        raise ValueError("Cấu hình khuyến mãi phải là JSON object.")
+
+    src_base = base if isinstance(base, dict) else {}
+    base_rules = src_base.get("promo_rules_demo") or {}
+    base_bxy = base_rules.get("buy_x_get_y") or {}
+    base_otd = base_rules.get("order_threshold_discount") or {}
+    base_live = base_rules.get("default_live_retail_promo") or {}
+    base_ship = src_base.get("shipping_policy") or {}
+
+    in_rules = data.get("promo_rules_demo") or {}
+    in_bxy = in_rules.get("buy_x_get_y") if "buy_x_get_y" in in_rules else base_bxy
+    in_otd = (
+        in_rules.get("order_threshold_discount")
+        if "order_threshold_discount" in in_rules
+        else base_otd
+    )
+    in_live = (
+        in_rules.get("default_live_retail_promo")
+        if "default_live_retail_promo" in in_rules
+        else base_live
+    )
+    in_ship = data.get("shipping_policy") if "shipping_policy" in data else base_ship
+
+    bxy_enabled = bool((in_bxy or {}).get("enabled", False))
+    buy_qty = _parse_promo_int((in_bxy or {}).get("buy_qty", 1 if not in_bxy else 0), "buy_qty")
+    free_qty = _parse_promo_int((in_bxy or {}).get("free_qty", 0), "free_qty")
+    if bxy_enabled and (buy_qty < 1 or free_qty < 1):
+        raise ValueError("Khi bật 'Mua X tặng Y', cả Mua (X) và Tặng (Y) phải >= 1.")
+
+    otd_enabled = bool((in_otd or {}).get("enabled", False))
+    min_subtotal = _parse_promo_int((in_otd or {}).get("min_subtotal", 0), "min_subtotal")
+    discount_amount = _parse_promo_int(
+        (in_otd or {}).get("discount_amount", 0), "discount_amount"
+    )
+    if otd_enabled and (min_subtotal < 1 or discount_amount < 1):
+        raise ValueError(
+            "Khi bật 'Giảm theo ngưỡng đơn', đơn tối thiểu và mức giảm phải >= 1."
+        )
+
+    ship_note = str((in_ship or {}).get("note") or "").strip()
+    ship_status = str((in_ship or {}).get("status") or "active").strip() or "active"
+    live_note = str((in_live or {}).get("note") or "").strip()
+    allow_stacking = bool(
+        data["allow_stacking"]
+        if "allow_stacking" in data
+        else src_base.get("allow_stacking", False)
+    )
+
+    return {
+        "currency": str(data.get("currency") or src_base.get("currency") or "VNĐ"),
+        "allow_stacking": allow_stacking,
+        "shipping_policy": {
+            "status": ship_status,
+            "note": ship_note,
+        },
+        "promo_rules_demo": {
+            "buy_x_get_y": {
+                "enabled": bxy_enabled,
+                "buy_qty": buy_qty,
+                "free_qty": free_qty,
+                "applies_to_same_unit_price": bool(
+                    (in_bxy or {}).get("applies_to_same_unit_price", True)
+                ),
+                "description": (
+                    f"Mua {buy_qty} tặng {free_qty}"
+                    if bxy_enabled
+                    else "Không có chương trình mua X tặng Y đang áp dụng"
+                ),
+            },
+            "order_threshold_discount": {
+                "enabled": otd_enabled,
+                "min_subtotal": min_subtotal,
+                "discount_amount": discount_amount,
+                "description": (
+                    f"Đơn từ {_fmt_vnd_dot(min_subtotal)} giảm {_fmt_vnd_dot(discount_amount)}"
+                    if otd_enabled
+                    else "Không có chương trình giảm theo ngưỡng đơn đang áp dụng"
+                ),
+            },
+            "default_live_retail_promo": {
+                "enabled": bool((in_live or {}).get("enabled", False)),
+                "note": live_note,
+            },
+        },
+    }
+
+
 def load_promotions() -> dict[str, Any]:
     """Đọc cấu hình phí ship và khuyến mãi."""
     path = DATA_DIR / "promotions.json"
@@ -349,10 +595,171 @@ def load_promotions() -> dict[str, Any]:
 
 
 def save_promotions(data: dict[str, Any]) -> dict[str, Any]:
-    """Lưu nóng cấu hình khuyến mãi và phí ship."""
+    """Chuẩn hóa, kiểm tra hợp lệ và lưu nóng cấu hình khuyến mãi và phí ship."""
+    normalized = normalize_promotions_payload(data)
     path = DATA_DIR / "promotions.json"
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return data
+    path.write_text(json.dumps(normalized, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return normalized
+
+
+def export_promotions_template_csv() -> str:
+    """Xuất CSV mẫu 2 dòng cho 2 quy tắc khuyến mãi."""
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=PROMO_CSV_FIELDNAMES)
+    writer.writeheader()
+    writer.writerow(
+        {
+            "rule_type": "buy_x_get_y",
+            "enabled": "false",
+            "param_1": 2,
+            "param_2": 1,
+            "allow_stacking": "false",
+            "shipping_note": "Miễn phí ship đơn từ 500.000đ",
+            "retail_note": "",
+        }
+    )
+    writer.writerow(
+        {
+            "rule_type": "order_threshold_discount",
+            "enabled": "true",
+            "param_1": 500000,
+            "param_2": 50000,
+            "allow_stacking": "false",
+            "shipping_note": "",
+            "retail_note": "",
+        }
+    )
+    return buf.getvalue()
+
+
+def export_promotions_csv(promotions: dict[str, Any]) -> str:
+    """Xuất cấu hình khuyến mãi hiện tại ra CSV 2 dòng."""
+    cfg_norm = normalize_promotions_payload(promotions)
+    rules = cfg_norm["promo_rules_demo"]
+    bxy = rules["buy_x_get_y"]
+    otd = rules["order_threshold_discount"]
+    stack_str = "true" if cfg_norm["allow_stacking"] else "false"
+    ship_note = cfg_norm["shipping_policy"]["note"]
+    retail_note = rules["default_live_retail_promo"]["note"]
+
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=PROMO_CSV_FIELDNAMES)
+    writer.writeheader()
+    writer.writerow(
+        {
+            "rule_type": "buy_x_get_y",
+            "enabled": "true" if bxy["enabled"] else "false",
+            "param_1": bxy["buy_qty"],
+            "param_2": bxy["free_qty"],
+            "allow_stacking": stack_str,
+            "shipping_note": ship_note,
+            "retail_note": retail_note,
+        }
+    )
+    writer.writerow(
+        {
+            "rule_type": "order_threshold_discount",
+            "enabled": "true" if otd["enabled"] else "false",
+            "param_1": otd["min_subtotal"],
+            "param_2": otd["discount_amount"],
+            "allow_stacking": stack_str,
+            "shipping_note": "",
+            "retail_note": "",
+        }
+    )
+    return buf.getvalue()
+
+
+def import_promotions_csv(csv_text: str, current: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Đọc CSV 1-2 dòng cấu hình khuyến mãi, giữ lại ghi chú hiện tại nếu CSV bỏ qua cột."""
+    cleaned = (csv_text or "").lstrip("\ufeff")
+    first_line = next((ln for ln in cleaned.splitlines() if ln.strip()), "")
+    if not first_line:
+        raise ValueError("File CSV trống hoặc không có dòng tiêu đề.")
+
+    delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
+    reader = csv.DictReader(io.StringIO(cleaned), delimiter=delimiter)
+    if not reader.fieldnames:
+        raise ValueError("File CSV trống hoặc không có dòng tiêu đề.")
+
+    col_map: dict[str, str] = {}
+    for raw_col in reader.fieldnames:
+        norm = _norm_promo_col(raw_col)
+        for canonical, aliases in _PROMO_CSV_ALIASES.items():
+            if norm in aliases and canonical not in col_map:
+                col_map[canonical] = raw_col
+                break
+
+    required = {"rule_type", "enabled", "param_1", "param_2"}
+    missing = sorted(required - set(col_map))
+    if missing:
+        raise ValueError("File CSV thiếu cột bắt buộc: " + ", ".join(missing))
+
+    base = copy.deepcopy(current) if isinstance(current, dict) else {}
+    rules = copy.deepcopy(base.get("promo_rules_demo") or {})
+    seen_types: set[str] = set()
+    stack_val: bool | None = None
+    ship_val: str | None = None
+    retail_val: str | None = None
+
+    for row in reader:
+        raw_type = _norm_promo_col(row.get(col_map["rule_type"]) or "")
+        if not raw_type and not str(row.get(col_map["enabled"]) or "").strip():
+            continue
+        if raw_type not in {"buy_x_get_y", "order_threshold_discount"}:
+            raise ValueError(
+                f"Loại quy tắc không hợp lệ '{row.get(col_map['rule_type'])}'. Chỉ hỗ trợ buy_x_get_y và order_threshold_discount."
+            )
+        if raw_type in seen_types:
+            raise ValueError(f"Trùng dòng quy tắc '{raw_type}' trong file CSV (chỉ tối đa 1 dòng mỗi loại).")
+        seen_types.add(raw_type)
+
+        enabled = _parse_promo_bool(row.get(col_map["enabled"]), "enabled")
+        p1 = _parse_promo_int(row.get(col_map["param_1"]), "param_1")
+        p2 = _parse_promo_int(row.get(col_map["param_2"]), "param_2")
+
+        if raw_type == "buy_x_get_y":
+            rules["buy_x_get_y"] = {
+                "enabled": enabled,
+                "buy_qty": p1,
+                "free_qty": p2,
+                "applies_to_same_unit_price": True,
+            }
+        else:
+            rules["order_threshold_discount"] = {
+                "enabled": enabled,
+                "min_subtotal": p1,
+                "discount_amount": p2,
+            }
+
+        if "allow_stacking" in col_map and stack_val is None:
+            raw_stack = str(row.get(col_map["allow_stacking"]) or "").strip()
+            if raw_stack:
+                stack_val = _parse_promo_bool(raw_stack, "allow_stacking")
+        if "shipping_note" in col_map and ship_val is None:
+            raw_ship = str(row.get(col_map["shipping_note"]) or "").strip()
+            if raw_ship:
+                ship_val = raw_ship
+        if "retail_note" in col_map and retail_val is None:
+            raw_retail = str(row.get(col_map["retail_note"]) or "").strip()
+            if raw_retail:
+                retail_val = raw_retail
+
+    if not seen_types:
+        raise ValueError("File CSV không có dòng quy tắc hợp lệ nào.")
+
+    merged = copy.deepcopy(base)
+    merged["promo_rules_demo"] = rules
+    if stack_val is not None:
+        merged["allow_stacking"] = stack_val
+    if ship_val is not None:
+        merged.setdefault("shipping_policy", {"status": "active"})
+        merged["shipping_policy"]["note"] = ship_val
+    if retail_val is not None:
+        merged["promo_rules_demo"].setdefault("default_live_retail_promo", {"enabled": False})
+        merged["promo_rules_demo"]["default_live_retail_promo"]["note"] = retail_val
+
+    return normalize_promotions_payload(merged, base=base)
 
 
 DEFAULT_REGION_RULES: dict[str, Any] = {

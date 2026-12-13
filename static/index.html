@@ -688,6 +688,83 @@
       align-items: center;
       background: var(--surface);
     }
+    .chat-pane { position: relative; }
+    .chat-pane.is-drag-over { outline: 2px dashed var(--accent); outline-offset: -5px; }
+    .chat-drop-hint {
+      display: none;
+      position: absolute;
+      inset: 52px 10px 82px;
+      z-index: 4;
+      align-items: center;
+      justify-content: center;
+      border: 2px dashed var(--accent);
+      border-radius: 12px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 700;
+      pointer-events: none;
+    }
+    .chat-pane.is-drag-over .chat-drop-hint { display: flex; }
+    .chat-image-preview {
+      display: flex;
+      padding: 9px 12px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-2);
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .chat-image-preview[hidden] { display: none; }
+    .chat-image-info { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .chat-image-thumb {
+      width: 56px;
+      height: 56px;
+      object-fit: cover;
+      flex: 0 0 auto;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .chat-image-file-meta { min-width: 0; display: grid; gap: 3px; }
+    .chat-image-file-meta strong, .chat-image-file-meta span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .chat-image-file-meta strong { font-size: 13px; }
+    .chat-image-file-meta span { font-size: 12px; color: var(--muted); }
+    .chat-send-status {
+      padding: 6px 12px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 12.5px;
+    }
+    .chat-send-status[hidden] { display: none; }
+    .chat-send-status.is-error { color: var(--danger, #b42318); }
+    .chat-send-spinner {
+      display: inline-block;
+      width: 13px;
+      height: 13px;
+      margin-right: 7px;
+      vertical-align: -2px;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: chat-spin .7s linear infinite;
+    }
+    @keyframes chat-spin { to { transform: rotate(360deg); } }
+    .msg-attachment-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin-bottom: 5px;
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: rgba(255,255,255,.16);
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .chat-composer.is-sending { opacity: .76; }
 
     /* Code box & Toast */
     pre.code-box {
@@ -787,6 +864,92 @@
       margin-bottom: 14px;
     }
     .modal-head h2 { margin: 0; font-size: 17.5px; }
+
+    /* Scoped Tab 3 Khuyến mãi */
+    .promo-stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .promo-stat {
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+    .promo-stat span { display: block; color: var(--muted); font-size: 12.5px; }
+    .promo-stat strong { display: block; margin-top: 3px; font-size: 15px; color: var(--text); }
+    .promo-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.85fr);
+      gap: 16px;
+      align-items: start;
+    }
+    .promo-col { display: grid; gap: 16px; min-width: 0; }
+    .promo-col .card { margin-bottom: 0; }
+    .promo-rule {
+      margin-bottom: 12px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+    .promo-rule-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 13px;
+      cursor: pointer;
+    }
+    .promo-rule-head strong { display: block; font-size: 14.5px; }
+    .promo-rule-head .hint { margin-top: 2px; display: block; }
+    .promo-rule-head input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .promo-rule-body {
+      padding: 12px 13px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+    .promo-rule-body[hidden] { display: none; }
+    .promo-presets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+    .promo-preset {
+      padding: 5px 10px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .promo-preset:hover { border-color: var(--accent); color: var(--accent); }
+    .promo-preview {
+      min-height: 110px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+      font-size: 13.5px;
+    }
+    .promo-preview-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .promo-preview-row:last-child { border-bottom: 0; }
+    .promo-preview-row span { color: var(--muted); }
+    @media (max-width: 960px) {
+      .promo-layout, .promo-stats { grid-template-columns: 1fr; }
+    }
 
     @media (max-width: 960px) {
       body { flex-direction: column; }
@@ -1046,7 +1209,12 @@
           <h1>Kho sản phẩm (SKU)</h1>
           <p>Dữ liệu SQLite nội bộ cho tra cứu và tính giá tự động.</p>
         </div>
-        <button class="btn btn-primary" onclick="openSkuModal()"><svg class="ic"><use href="#i-plus"/></svg>SKU</button>
+        <div class="btn-row">
+          <a class="btn" href="/api/products/export-csv" title="Xuất toàn bộ kho SKU, không phụ thuộc bộ lọc">
+            <svg class="ic"><use href="#i-download"/></svg>Xuất CSV
+          </a>
+          <button class="btn btn-primary" onclick="openSkuModal()"><svg class="ic"><use href="#i-plus"/></svg>Thêm SKU</button>
+        </div>
       </div>
 
       <div class="card">
@@ -1088,76 +1256,132 @@
           <h1>Khuyến mãi & Giao hàng</h1>
           <p>Áp dụng nóng ngay vào bộ tính giá tự động.</p>
         </div>
+        <button class="btn" type="button" onclick="loadPromotions(true)"><svg class="ic"><use href="#i-rotate"/></svg>Khôi phục đã lưu</button>
       </div>
 
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-head">
-            <h2>Quy tắc ưu đãi</h2>
-            <button class="btn btn-primary" onclick="savePromotions()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
-          </div>
+      <div class="promo-stats">
+        <div class="promo-stat"><span>Trạng thái</span><strong id="promoStatStatus">Chưa kích hoạt</strong></div>
+        <div class="promo-stat"><span>Ưu đãi đang bật</span><strong id="promoStatCount">0 chương trình</strong></div>
+        <div class="promo-stat"><span>Cách áp dụng</span><strong id="promoStatMethod">Ưu đãi tốt nhất</strong></div>
+      </div>
 
-          <div class="toggle-row">
-            <div>
-              <strong>Cộng dồn khuyến mãi</strong>
-              <div class="hint" style="margin:0;">Tắt = chọn 1 ưu đãi lợi nhất. Bật = cộng dồn tất cả.</div>
+      <div class="promo-layout">
+        <div class="promo-col">
+          <div class="card">
+            <div class="card-head">
+              <h2>Quy tắc ưu đãi</h2>
+              <button class="btn btn-primary" type="button" onclick="savePromotions()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
             </div>
-            <input type="checkbox" id="promoStack" />
-          </div>
 
-          <div class="toggle-row">
-            <div><strong>Mua X tặng Y cùng loại</strong></div>
-            <input type="checkbox" id="promoBxyEnabled" />
-          </div>
-          <div class="grid-2">
-            <div class="field">
-              <label for="promoBuyQty">Mua (X)</label>
-              <input type="number" id="promoBuyQty" min="0" />
+            <div class="promo-rule">
+              <label class="promo-rule-head" for="promoBxyEnabled">
+                <span><strong>Mua X tặng Y cùng loại</strong><span class="hint">Áp dụng cho sản phẩm cùng đơn giá.</span></span>
+                <input type="checkbox" id="promoBxyEnabled" />
+              </label>
+              <div class="promo-rule-body" id="promoBxyBody" hidden>
+                <div class="grid-2">
+                  <div class="field">
+                    <label for="promoBuyQty">Mua (X)</label>
+                    <input type="number" id="promoBuyQty" min="1" value="2" />
+                  </div>
+                  <div class="field">
+                    <label for="promoFreeQty">Tặng (Y)</label>
+                    <input type="number" id="promoFreeQty" min="1" value="1" />
+                  </div>
+                </div>
+                <div class="promo-presets">
+                  <button class="promo-preset" type="button" onclick="applyBxyPreset(2, 1)">Mua 2 tặng 1</button>
+                  <button class="promo-preset" type="button" onclick="applyBxyPreset(3, 2)">Mua 3 tặng 2</button>
+                </div>
+              </div>
             </div>
-            <div class="field">
-              <label for="promoFreeQty">Tặng (Y)</label>
-              <input type="number" id="promoFreeQty" min="0" />
-            </div>
-          </div>
 
-          <div class="toggle-row">
-            <div><strong>Giảm theo ngưỡng đơn</strong></div>
-            <input type="checkbox" id="promoOtdEnabled" />
-          </div>
-          <div class="grid-2">
-            <div class="field">
-              <label for="promoMinSub">Đơn tối thiểu (VNĐ)</label>
-              <input type="number" id="promoMinSub" min="0" step="1000" />
+            <div class="promo-rule">
+              <label class="promo-rule-head" for="promoOtdEnabled">
+                <span><strong>Giảm theo ngưỡng đơn</strong><span class="hint">Giảm cố định theo tổng tạm tính.</span></span>
+                <input type="checkbox" id="promoOtdEnabled" />
+              </label>
+              <div class="promo-rule-body" id="promoOtdBody" hidden>
+                <div class="grid-2">
+                  <div class="field">
+                    <label for="promoMinSub">Đơn tối thiểu (VNĐ)</label>
+                    <input type="number" id="promoMinSub" min="1000" step="1000" value="500000" />
+                  </div>
+                  <div class="field">
+                    <label for="promoDiscAmt">Mức giảm (VNĐ)</label>
+                    <input type="number" id="promoDiscAmt" min="1000" step="1000" value="50000" />
+                  </div>
+                </div>
+                <div class="promo-presets">
+                  <button class="promo-preset" type="button" onclick="applyOtdPreset(500000, 50000)">Từ 500k giảm 50k</button>
+                  <button class="promo-preset" type="button" onclick="applyOtdPreset(1000000, 100000)">Từ 1 triệu giảm 100k</button>
+                </div>
+              </div>
             </div>
-            <div class="field">
-              <label for="promoDiscAmt">Mức giảm (VNĐ)</label>
-              <input type="number" id="promoDiscAmt" min="0" step="1000" />
-            </div>
-          </div>
 
-          <div class="field">
-            <label for="promoShipNote">Chính sách giao hàng</label>
-            <textarea id="promoShipNote"></textarea>
-          </div>
-          <div class="field" style="margin-bottom:0;">
-            <label for="promoRetailNote">Ghi chú khuyến mãi bán lẻ</label>
-            <textarea id="promoRetailNote"></textarea>
+            <div class="toggle-row">
+              <div>
+                <strong>Cộng dồn khuyến mãi</strong>
+                <div class="hint" style="margin:0;">Tắt = chọn 1 ưu đãi lợi nhất. Bật = cộng dồn tất cả.</div>
+              </div>
+              <input type="checkbox" id="promoStack" />
+            </div>
+
+            <div class="grid-2">
+              <div class="field" style="margin-bottom:0;">
+                <label for="promoShipNote">Chính sách giao hàng</label>
+                <textarea id="promoShipNote" placeholder="Ví dụ: Miễn phí ship đơn từ 500.000đ"></textarea>
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label for="promoRetailNote">Ghi chú khuyến mãi bán lẻ</label>
+                <textarea id="promoRetailNote" placeholder="Điều kiện hoặc thời hạn áp dụng"></textarea>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div class="card">
-          <h2>Kiểm thử tính giá</h2>
-          <p class="hint" style="margin:0 0 12px;">Chạy chế độ dry-run, không lưu vào Lịch sử chat.</p>
-          <div class="field">
-            <div style="display:flex; gap:8px;">
-              <input type="text" id="promoTestInput" placeholder="Nhập câu hỏi tính giá... (Enter để chạy)" onkeydown="if(event.key==='Enter') testPromoQuery()" />
-              <button class="btn btn-primary" onclick="testPromoQuery()"><svg class="ic"><use href="#i-play"/></svg>Thử</button>
+        <aside class="promo-col">
+          <div class="card">
+            <div class="card-head">
+              <h2>Xem trước cấu hình</h2>
+            </div>
+            <div class="promo-preview" id="promoPreview">Chưa có quy tắc ưu đãi đang bật.</div>
+            <p class="hint" id="promoPreviewAdvice">Bật quy tắc để xem tóm tắt.</p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Nhập / Xuất CSV (2 quy tắc)</h2>
+            </div>
+            <p class="hint" style="margin:0 0 10px;">Nạp nhanh 2 dòng cấu hình <code>buy_x_get_y</code> và <code>order_threshold_discount</code>.</p>
+            <div class="btn-row" style="margin-bottom:10px;">
+              <a class="btn btn-sm" href="/api/promotions/template-csv"><svg class="ic"><use href="#i-download"/></svg>CSV mẫu</a>
+              <a class="btn btn-sm" href="/api/promotions/export-csv"><svg class="ic"><use href="#i-download"/></svg>Xuất CSV</a>
+            </div>
+            <div class="field" style="margin-bottom:10px;">
+              <input type="file" id="promoCsvFile" accept=".csv,text/csv" />
+            </div>
+            <button class="btn" type="button" onclick="importPromotionsCsv()"><svg class="ic"><use href="#i-upload"/></svg>Nhập CSV áp dụng ngay</button>
+            <p class="hint" id="promoCsvStatus" role="status" aria-live="polite" style="margin-bottom:0;"></p>
+          </div>
+
+          <div class="card">
+            <h2>Kiểm thử tính giá</h2>
+            <p class="hint" style="margin:0 0 10px;">Chạy chế độ dry-run, không lưu vào Lịch sử chat.</p>
+            <div class="field">
+              <div style="display:flex; gap:8px;">
+                <input type="text" id="promoTestInput" placeholder="Nhập câu hỏi tính giá... (Enter để chạy)" onkeydown="if(event.key==='Enter') testPromoQuery()" />
+                <button class="btn btn-primary" type="button" onclick="testPromoQuery()"><svg class="ic"><use href="#i-play"/></svg>Thử</button>
+              </div>
+              <div class="promo-presets" style="margin-top:8px;">
+                <button class="promo-preset" type="button" onclick="testPromoQuery('Tính giúp 2 món 22k + 1 món 42k')">Mẫu: 2 món 22k + 1 món 42k</button>
+              </div>
+            </div>
+            <div id="promoTestOutput" class="card" style="background: var(--surface-2); margin-bottom:0; min-height: 110px; font-size:14px;">
+              Chưa chạy kiểm thử.
             </div>
           </div>
-          <div id="promoTestOutput" class="card" style="background: var(--surface-2); margin-bottom:0; min-height: 120px; font-size:14px;">
-            Chưa chạy kiểm thử.
-          </div>
-        </div>
+        </aside>
       </div>
     </section>
 
@@ -1179,7 +1403,9 @@
             <div class="btn-row">
               <button type="button" class="btn" onclick="testLlmConn()">Test AI</button>
               <button type="button" class="btn" onclick="testUpbaseConn()">Test Upbase AI</button>
+              <button type="button" class="btn" onclick="testVisionConn()">Test Vision</button>
               <button type="button" class="btn btn-fb" onclick="testMetaConn()">Test Meta</button>
+              <button type="button" class="btn" onclick="testZaloConn()">Test Zalo</button>
               <button type="button" class="btn btn-primary" onclick="saveSettings()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
             </div>
           </div>
@@ -1222,9 +1448,28 @@
             <input type="text" id="setLlmUrl" placeholder="http://.../v1" autocorrect="off" autocapitalize="none" spellcheck="false" />
           </div>
           <div class="field">
+            <label for="setVisionProvider">Vision Provider (chỉ xử lý ảnh)</label>
+            <select id="setVisionProvider" onchange="updateVisionProviderUi()">
+              <option value="auto">Tự chọn (Gemini nếu đã cấu hình)</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="groq">Groq · Qwen 3.8 27B Vision</option>
+              <option value="openai_compatible">OpenAI-compatible</option>
+            </select>
+            <div class="hint" id="visionProviderHint">Groq dùng Base URL/API Key chat hiện tại nhưng chỉ đổi provider cho Vision.</div>
+          </div>
+          <div class="field">
             <label for="setVisionModel">Vision Model (đọc ảnh SP)</label>
-            <input type="text" id="setVisionModel" placeholder="VD: meta-llama/llama-4-scout-17b-16e-instruct" autocorrect="off" autocapitalize="none" spellcheck="false" />
-            <div class="hint">Dùng chung Base URL &amp; API Key phía trên (tự mặc định Llama 4 Scout nếu dùng Groq, chạy độc lập).</div>
+            <input type="text" id="setVisionModel" placeholder="Gemini: gemini-flash-latest · Groq: qwen/qwen3.8-27b" autocorrect="off" autocapitalize="none" spellcheck="false" />
+            <div class="hint">Để trống model riêng, hệ thống chọn model mặc định phù hợp với provider.</div>
+          </div>
+          <div class="field" id="visionGeminiBaseField">
+            <label for="setVisionBaseUrl">Gemini Vision Base URL</label>
+            <input type="url" id="setVisionBaseUrl" placeholder="https://generativelanguage.googleapis.com/v1beta" autocorrect="off" autocapitalize="none" spellcheck="false" />
+          </div>
+          <div class="field" id="visionGeminiKeyField">
+            <label for="setVisionKey">Gemini API Key (chỉ dùng đọc ảnh)</label>
+            <input type="password" id="setVisionKey" placeholder="Dán key mới đã tạo lại; giữ chuỗi che nếu không đổi" autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false" />
+            <div class="hint">Không dùng lại key đã dán trong chat. Key được che khi tải cấu hình và không dùng cho hội thoại.</div>
           </div>
           <div class="field">
             <label for="setLlmKey">API Key (OpenAI / Groq)</label>
@@ -1263,7 +1508,25 @@
             <input type="text" id="setMetaToken" placeholder="Dán Page Access Token" />
           </div>
 
-          <h3 style="margin-top:16px;">C. Google Sheets (Tùy chọn)</h3>
+          <h3 style="margin-top:16px;">C. Zalo Bot cá nhân (Bot Platform)</h3>
+          <div class="field">
+            <label for="setZaloToken">Bot Token</label>
+            <input type="text" id="setZaloToken" placeholder="Dán Bot Token ở bot.zaloplatforms.com" autocorrect="off" autocapitalize="none" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="setZaloSecret">Webhook Secret Token</label>
+            <input type="text" id="setZaloSecret" placeholder="Chuỗi tự đặt, khớp ô Secret Token bên Zalo (8-256 ký tự)" autocorrect="off" autocapitalize="none" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="setZaloWebhookUrl">Webhook URL công khai</label>
+            <input type="text" id="setZaloWebhookUrl" placeholder="https://…/webhook/zalo — dán đúng link này vào trang quản lý Bot" />
+            <p class="hint" style="margin:6px 0 0;">Link phải là HTTPS công khai (qua tunnel) kết thúc bằng <code>/webhook/zalo</code>. Lưu cấu hình rồi bấm Test Zalo; muốn server tự đăng ký webhook với Zalo thì gọi nút dưới sau khi lưu.</p>
+            <div class="btn-row" style="margin-top:8px;">
+              <button type="button" class="btn" onclick="setZaloWebhook()">Đăng ký Webhook với Zalo</button>
+            </div>
+          </div>
+
+          <h3 style="margin-top:16px;">D. Google Sheets (Tùy chọn)</h3>
           <div class="field" style="margin-bottom:0;">
             <label for="setGsheetId">Spreadsheet ID</label>
             <input type="text" id="setGsheetId" placeholder="ID giữa /d/ và /edit" />
@@ -1305,6 +1568,33 @@
           </div>
           <div id="simSummary" role="status" aria-live="polite" style="margin-top:12px; font-size:13.5px;"></div>
           <pre class="code-box" id="simOutput">Chưa bắn thử Webhook.</pre>
+        </div>
+
+        <div class="card" style="margin-top:16px;">
+          <div class="card-head">
+            <h2>Giả lập Zalo Bot Webhook</h2>
+            <span class="badge badge-fb">POST /api/webhook/zalo/simulate</span>
+          </div>
+          <p class="hint" style="margin:0 0 12px;">Đóng gói update chuẩn Zalo Bot (<code>message.text.received</code>) và chạy qua engine (không gửi tin thật ra Zalo).</p>
+          <div class="grid-2">
+            <div class="field">
+              <label for="simZaloChatId">Chat ID khách Zalo</label>
+              <input type="text" id="simZaloChatId" value="test_zalo_chat" placeholder="VD: test_zalo_chat" />
+            </div>
+            <div class="field">
+              <label for="simZaloImageUrl">Link ảnh đính kèm (tùy chọn)</label>
+              <input type="text" id="simZaloImageUrl" placeholder="https://... (để trống nếu chỉ nhắn chữ)" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="simZaloText">Nội dung khách nhắn qua Zalo</label>
+            <input type="text" id="simZaloText" value="Xin chào, tư vấn giúp mình sản phẩm" placeholder="Nhập tin nhắn giả lập... (Enter để bắn)" onkeydown="if(event.key==='Enter') simulateZaloWebhook()" />
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-fb" id="btnSimZalo" onclick="simulateZaloWebhook()"><svg class="ic"><use href="#i-play"/></svg>Bắn Zalo giả lập</button>
+          </div>
+          <div id="simZaloSummary" role="status" aria-live="polite" style="margin-top:12px; font-size:13.5px;"></div>
+          <pre class="code-box" id="simZaloOutput">Chưa bắn thử Zalo Webhook.</pre>
         </div>
       </div>
     </section>
@@ -1351,7 +1641,7 @@
             <div class="conv-items" id="convItems"></div>
           </div>
 
-          <div class="chat-pane">
+          <div class="chat-pane" id="chatPane">
             <div class="chat-pane-head">
               <div>
                 <strong id="activeUserLabel" style="font-size:14.5px;">Chưa chọn khách</strong>
@@ -1372,25 +1662,31 @@
               <div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>
             </div>
 
-            <div id="chatImagePreview" style="display:none; padding:8px 12px; border-top:1px solid var(--border); background:var(--surface-2); align-items:center; justify-content:space-between; gap:10px;">
-              <div style="display:flex; align-items:center; gap:10px; min-width:0;">
-                <img id="chatImageThumb" alt="Ảnh xem trước" style="width:42px; height:42px; object-fit:cover; border-radius:6px; border:1px solid var(--border);" />
-                <span id="chatImageName" style="font-size:12.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></span>
+            <div class="chat-drop-hint" id="chatDropHint" aria-hidden="true">Thả ảnh vào đây để đính kèm</div>
+            <div id="chatImagePreview" class="chat-image-preview" hidden>
+              <div class="chat-image-info">
+                <img id="chatImageThumb" class="chat-image-thumb" alt="Xem trước ảnh đính kèm" />
+                <div class="chat-image-file-meta">
+                  <strong id="chatImageName"></strong>
+                  <span id="chatImageMeta">Ảnh sẽ gửi trực tiếp, không lưu vào thư viện.</span>
+                </div>
               </div>
-              <button type="button" class="btn btn-icon btn-sm" onclick="clearPendingChatImage()" title="Gỡ ảnh" aria-label="Gỡ ảnh đính kèm">
+              <button type="button" class="btn btn-icon btn-sm" id="chatImageRemoveBtn" onclick="clearPendingChatImage()" title="Gỡ ảnh" aria-label="Gỡ ảnh đính kèm">
                 <svg class="ic"><use href="#i-close"/></svg>
               </button>
             </div>
-            <div class="chat-composer">
-              <input type="file" id="chatImageFile" accept="image/jpeg,image/png,image/webp" hidden onchange="onSelectChatImage(event)" />
-              <button type="button" class="btn btn-icon" id="chatImageBtn" onclick="document.getElementById('chatImageFile').click()" title="Đính kèm ảnh sản phẩm (<= 4MB)" aria-label="Đính kèm ảnh sản phẩm">
+            <div class="chat-send-status" id="chatSendStatus" role="status" aria-live="polite" hidden></div>
+            <div class="chat-composer" id="chatComposer">
+              <input type="file" id="chatImageFile" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden onchange="onSelectChatImage(event)" />
+              <button type="button" class="btn btn-icon" id="chatImageBtn" onclick="document.getElementById('chatImageFile').click()" title="Đính kèm JPEG, PNG hoặc WebP (tối đa 4 MB)" aria-label="Đính kèm ảnh sản phẩm">
                 <svg class="ic"><use href="#i-image"/></svg>
               </button>
-              <input type="text" id="chatInput" placeholder="Nhắn thử như khách Fanpage hoặc gửi ảnh sản phẩm... (Enter để gửi)" onkeydown="if(event.key==='Enter') sendTestMessage()" />
-              <button class="btn btn-icon btn-primary" onclick="sendTestMessage()" title="Gửi tin (Enter)" aria-label="Gửi tin">
+              <input type="text" id="chatInput" placeholder="Nhập tin nhắn hoặc gửi ảnh (Enter để gửi)" onkeydown="if(event.key==='Enter' && !event.shiftKey) { event.preventDefault(); sendTestMessage(); }" />
+              <button class="btn btn-icon btn-primary" id="chatSendBtn" onclick="sendTestMessage()" title="Gửi tin (Enter)" aria-label="Gửi tin">
                 <svg class="ic"><use href="#i-send"/></svg>
               </button>
             </div>
+            <div class="hint" style="padding:0 12px 8px; margin:0;">JPEG / PNG / WebP · tối đa 4 MB · có thể kéo-thả hoặc dán ảnh</div>
           </div>
         </div>
       </div>
@@ -1867,6 +2163,7 @@
       deterministic_pricing: "Tính giá tự động",
       deterministic_state_machine: "Quy trình đặt đơn",
       deterministic_guardrail: "Bộ lọc an toàn",
+      deterministic_catalog: "Tra danh mục từ kho SKU",
       deterministic_exact_qa: "Khớp Q&A chuẩn",
       deterministic_handoff: "Chuyển nhân viên",
       deterministic_greeting: "Chào hỏi tự động",
@@ -1878,6 +2175,7 @@
     const INTENT_LABELS = {
       company_qa: "Tư vấn & Q&A",
       product_price_recommend: "Tra giá & Tư vấn sản phẩm",
+      product_catalog: "Danh mục sản phẩm",
       trap_off_topic: "Ngoài phạm vi / Chống cướp lệnh",
       trap_medical_competitor: "Chặn bẫy y tế / Đối thủ",
       greeting: "Chào hỏi",
@@ -2516,7 +2814,68 @@
     }
 
     /* ==================== PHÂN HỆ 3: KHUYẾN MÃI ==================== */
-    async function loadPromotions() {
+    function updatePromoPreview() {
+      const bxyOn = document.getElementById("promoBxyEnabled").checked;
+      const otdOn = document.getElementById("promoOtdEnabled").checked;
+      const stack = document.getElementById("promoStack").checked;
+      const buyQty = Number(document.getElementById("promoBuyQty").value || 0);
+      const freeQty = Number(document.getElementById("promoFreeQty").value || 0);
+      const minSub = Number(document.getElementById("promoMinSub").value || 0);
+      const discAmt = Number(document.getElementById("promoDiscAmt").value || 0);
+      const shipNote = document.getElementById("promoShipNote").value.trim();
+
+      document.getElementById("promoBxyBody").hidden = !bxyOn;
+      document.getElementById("promoOtdBody").hidden = !otdOn;
+
+      const count = Number(bxyOn) + Number(otdOn);
+      document.getElementById("promoStatStatus").textContent = count ? "Đang có ưu đãi" : "Chưa kích hoạt";
+      document.getElementById("promoStatCount").textContent = `${count} chương trình`;
+      document.getElementById("promoStatMethod").textContent = stack ? "Cộng dồn" : "Ưu đãi tốt nhất";
+
+      const rows = [];
+      if (bxyOn) {
+        rows.push(`<div class="promo-preview-row"><span>Mua tặng</span><strong>Mua ${buyQty || "—"} tặng ${freeQty || "—"}</strong></div>`);
+      }
+      if (otdOn) {
+        rows.push(`<div class="promo-preview-row"><span>Giảm ngưỡng</span><strong>Từ ${fmtVnd(minSub)} giảm ${fmtVnd(discAmt)}</strong></div>`);
+      }
+      if (count) {
+        rows.push(`<div class="promo-preview-row"><span>Cách áp dụng</span><strong>${stack ? "Cộng dồn" : "Ưu đãi tốt nhất"}</strong></div>`);
+      }
+      if (shipNote) {
+        rows.push(`<div class="promo-preview-row"><span>Giao hàng</span><strong>${esc(shipNote)}</strong></div>`);
+      }
+
+      document.getElementById("promoPreview").innerHTML = rows.length
+        ? rows.join("")
+        : "Chưa có quy tắc ưu đãi đang bật.";
+      document.getElementById("promoPreviewAdvice").textContent = count
+        ? "Nhớ bấm Lưu để áp dụng cấu hình đang xem trước vào chatbot."
+        : "Bật quy tắc để xem tóm tắt.";
+    }
+
+    function applyBxyPreset(buy, free) {
+      document.getElementById("promoBxyEnabled").checked = true;
+      document.getElementById("promoBuyQty").value = buy;
+      document.getElementById("promoFreeQty").value = free;
+      updatePromoPreview();
+    }
+
+    function applyOtdPreset(minSub, discAmt) {
+      document.getElementById("promoOtdEnabled").checked = true;
+      document.getElementById("promoMinSub").value = minSub;
+      document.getElementById("promoDiscAmt").value = discAmt;
+      updatePromoPreview();
+    }
+
+    ["promoBxyEnabled", "promoOtdEnabled", "promoStack"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", updatePromoPreview);
+    });
+    ["promoBuyQty", "promoFreeQty", "promoMinSub", "promoDiscAmt", "promoShipNote", "promoRetailNote"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", updatePromoPreview);
+    });
+
+    async function loadPromotions(showNotice = false) {
       try {
         const p = await api("/api/promotions");
         state.promotions = p;
@@ -2526,21 +2885,40 @@
 
         document.getElementById("promoStack").checked = Boolean(p.allow_stacking);
         document.getElementById("promoBxyEnabled").checked = Boolean(bxy.enabled);
-        document.getElementById("promoBuyQty").value = bxy.buy_qty ?? 0;
-        document.getElementById("promoFreeQty").value = bxy.free_qty ?? 0;
+        document.getElementById("promoBuyQty").value = bxy.buy_qty || 2;
+        document.getElementById("promoFreeQty").value = bxy.free_qty || 1;
         document.getElementById("promoOtdEnabled").checked = Boolean(otd.enabled);
-        document.getElementById("promoMinSub").value = otd.min_subtotal ?? 0;
-        document.getElementById("promoDiscAmt").value = otd.discount_amount ?? 0;
+        document.getElementById("promoMinSub").value = otd.min_subtotal || 500000;
+        document.getElementById("promoDiscAmt").value = otd.discount_amount || 50000;
         document.getElementById("promoShipNote").value = p.shipping_policy?.note || "";
         document.getElementById("promoRetailNote").value = live.note || "";
+
         const hasAnyPromo = Boolean(p.allow_stacking || bxy.enabled || otd.enabled || p.shipping_policy?.note || live.note);
         document.getElementById("cntPromo").textContent = hasAnyPromo ? "Bật" : "Trống";
+        updatePromoPreview();
+        if (showNotice) toast("Đã khôi phục cấu hình đang lưu.");
       } catch (e) {
         toast("Không tải được khuyến mãi: " + e.message);
       }
     }
 
     async function savePromotions() {
+      const bxyEnabled = document.getElementById("promoBxyEnabled").checked;
+      const buyQty = Number(document.getElementById("promoBuyQty").value || 0);
+      const freeQty = Number(document.getElementById("promoFreeQty").value || 0);
+      const otdEnabled = document.getElementById("promoOtdEnabled").checked;
+      const minSub = Number(document.getElementById("promoMinSub").value || 0);
+      const discAmt = Number(document.getElementById("promoDiscAmt").value || 0);
+
+      if (bxyEnabled && (buyQty < 1 || freeQty < 1)) {
+        toast("Khi bật Mua X tặng Y, cả Mua (X) và Tặng (Y) phải >= 1.");
+        return;
+      }
+      if (otdEnabled && (minSub < 1 || discAmt < 1)) {
+        toast("Khi bật Giảm theo ngưỡng đơn, đơn tối thiểu và mức giảm phải >= 1.");
+        return;
+      }
+
       const updated = {
         currency: "VNĐ",
         allow_stacking: document.getElementById("promoStack").checked,
@@ -2550,17 +2928,17 @@
         },
         promo_rules_demo: {
           buy_x_get_y: {
-            enabled: document.getElementById("promoBxyEnabled").checked,
-            buy_qty: Number(document.getElementById("promoBuyQty").value || 0),
-            free_qty: Number(document.getElementById("promoFreeQty").value || 0),
+            enabled: bxyEnabled,
+            buy_qty: buyQty,
+            free_qty: freeQty,
             applies_to_same_unit_price: true,
-            description: `Mua ${document.getElementById("promoBuyQty").value} tặng ${document.getElementById("promoFreeQty").value}`,
+            description: `Mua ${buyQty} tặng ${freeQty}`,
           },
           order_threshold_discount: {
-            enabled: document.getElementById("promoOtdEnabled").checked,
-            min_subtotal: Number(document.getElementById("promoMinSub").value || 0),
-            discount_amount: Number(document.getElementById("promoDiscAmt").value || 0),
-            description: `Đơn từ ${fmtVnd(document.getElementById("promoMinSub").value)} giảm ${fmtVnd(document.getElementById("promoDiscAmt").value)}`,
+            enabled: otdEnabled,
+            min_subtotal: minSub,
+            discount_amount: discAmt,
+            description: `Đơn từ ${fmtVnd(minSub)} giảm ${fmtVnd(discAmt)}`,
           },
           default_live_retail_promo: {
             enabled: false,
@@ -2577,6 +2955,28 @@
         await loadPromotions();
         toast("Đã lưu khuyến mãi.");
       } catch (e) { toast("Lỗi: " + e.message); }
+    }
+
+    async function importPromotionsCsv() {
+      const input = document.getElementById("promoCsvFile");
+      const statusEl = document.getElementById("promoCsvStatus");
+      if (!input.files || !input.files.length) {
+        statusEl.textContent = "Vui lòng chọn file CSV trước.";
+        return;
+      }
+      const fd = new FormData();
+      fd.append("file", input.files[0]);
+      statusEl.textContent = "Đang nạp cấu hình CSV...";
+      try {
+        await api("/api/promotions/import-csv", { method: "POST", body: fd });
+        input.value = "";
+        await loadPromotions();
+        statusEl.textContent = "Đã nạp CSV và áp dụng nóng thành công.";
+        toast("Đã nhập CSV khuyến mãi.");
+      } catch (e) {
+        statusEl.textContent = "Lỗi: " + e.message;
+        toast("Lỗi nhập CSV: " + e.message);
+      }
     }
 
     async function testPromoQuery(preset) {
@@ -2596,6 +2996,31 @@
     }
 
     /* ==================== PHÂN HỆ 4: API & KẾT NỐI ==================== */
+    function updateVisionProviderUi() {
+      const provider = document.getElementById("setVisionProvider")?.value || "auto";
+      const modelInput = document.getElementById("setVisionModel");
+      if (modelInput && provider === "groq" && !modelInput.value.trim().startsWith("qwen/")) {
+        modelInput.value = "qwen/qwen3.8-27b";
+      } else if (modelInput && provider === "gemini" && !modelInput.value.trim().startsWith("gemini-")) {
+        modelInput.value = "gemini-flash-latest";
+      }
+      const usesGemini = provider === "gemini" || provider === "auto";
+      const base = document.getElementById("setVisionBaseUrl");
+      const key = document.getElementById("setVisionKey");
+      if (base) base.disabled = !usesGemini;
+      if (key) key.disabled = !usesGemini;
+      const hint = document.getElementById("visionProviderHint");
+      if (hint) {
+        hint.textContent = provider === "groq"
+          ? "Dùng Qwen 3.8 27B qua LLM_BASE_URL/API_KEY Groq hiện tại; không đổi provider chat."
+          : provider === "gemini"
+            ? "Dùng Gemini Base URL và API Key riêng bên dưới; không đổi provider chat."
+            : provider === "openai_compatible"
+              ? "Dùng LLM_BASE_URL/API_KEY hiện tại theo giao thức OpenAI-compatible."
+              : "Tự chọn Gemini nếu cấu hình Gemini đầy đủ; nếu không sẽ dùng provider tương thích hiện có.";
+      }
+    }
+
     async function loadSettings() {
       try {
         const s = await api("/api/settings");
@@ -2605,7 +3030,11 @@
         document.getElementById("setLlmFallback").checked = s.LLM_FALLBACK_ENABLED !== false;
         document.getElementById("setLlmMode").value = s.LLM_MODE || "auto";
         document.getElementById("setLlmModel").value = s.LLM_MODEL || "";
+        document.getElementById("setVisionProvider").value = s.VISION_PROVIDER || "auto";
         document.getElementById("setVisionModel").value = s.VISION_MODEL || "";
+        updateVisionProviderUi();
+        document.getElementById("setVisionBaseUrl").value = s.VISION_BASE_URL || "";
+        document.getElementById("setVisionKey").value = s.VISION_API_KEY || "";
         document.getElementById("setLlmUrl").value = s.LLM_BASE_URL || "";
         document.getElementById("setLlmKey").value = s.LLM_API_KEY || "";
         document.getElementById("setUpbaseUrl").value = s.UPBASE_BASE_URL || "https://ai.upbase.vn/v1";
@@ -2614,6 +3043,9 @@
         document.getElementById("setCompactKeep").value = s.COMPACT_KEEP_RECENT ?? 4;
         document.getElementById("setMetaVerify").value = s.META_VERIFY_TOKEN || "";
         document.getElementById("setMetaToken").value = s.META_PAGE_ACCESS_TOKEN || "";
+        document.getElementById("setZaloToken").value = s.ZALO_BOT_TOKEN || "";
+        document.getElementById("setZaloSecret").value = s.ZALO_BOT_WEBHOOK_SECRET || "";
+        document.getElementById("setZaloWebhookUrl").value = s.ZALO_BOT_WEBHOOK_URL || "";
         document.getElementById("setGsheetId").value = s.GSHEET_ID || "";
       } catch (e) {
         renderLoadError("connTestResult", e.message, "loadSettings()");
@@ -2667,7 +3099,10 @@
             LLM_FALLBACK_ENABLED: fallback,
             LLM_MODE: llmMode,
             LLM_MODEL: document.getElementById("setLlmModel").value.trim(),
+            VISION_PROVIDER: document.getElementById("setVisionProvider").value,
             VISION_MODEL: document.getElementById("setVisionModel").value.trim(),
+            VISION_BASE_URL: document.getElementById("setVisionBaseUrl").value.trim(),
+            VISION_API_KEY: document.getElementById("setVisionKey").value.trim(),
             LLM_BASE_URL: llmUrl,
             LLM_API_KEY: llmKey,
             UPBASE_BASE_URL: upbaseUrl,
@@ -2676,6 +3111,9 @@
             COMPACT_KEEP_RECENT: compactKeep,
             META_VERIFY_TOKEN: document.getElementById("setMetaVerify").value.trim(),
             META_PAGE_ACCESS_TOKEN: document.getElementById("setMetaToken").value.trim(),
+            ZALO_BOT_TOKEN: document.getElementById("setZaloToken").value.trim(),
+            ZALO_BOT_WEBHOOK_SECRET: document.getElementById("setZaloSecret").value.trim(),
+            ZALO_BOT_WEBHOOK_URL: document.getElementById("setZaloWebhookUrl").value.trim(),
             GSHEET_ID: document.getElementById("setGsheetId").value.trim(),
           }),
         });
@@ -2701,6 +3139,17 @@
       return testLlmConn("upbase");
     }
 
+    async function testVisionConn() {
+      const el = document.getElementById("connTestResult");
+      el.textContent = "Đang kiểm tra Vision...";
+      try {
+        const res = await api("/api/settings/test-vision", { method: "POST" });
+        el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Cảnh báo"}</span> ${esc(res.message)}`;
+      } catch (e) {
+        renderLoadError("connTestResult", e.message, "testVisionConn()");
+      }
+    }
+
     async function testMetaConn() {
       const el = document.getElementById("connTestResult");
       el.textContent = "Đang kiểm tra Meta...";
@@ -2709,6 +3158,61 @@
         el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Chưa kết nối"}</span> ${esc(res.message)}`;
       } catch (e) {
         renderLoadError("connTestResult", e.message, "testMetaConn()");
+      }
+    }
+
+    async function testZaloConn() {
+      const el = document.getElementById("connTestResult");
+      el.textContent = "Đang kiểm tra Zalo Bot...";
+      try {
+        const res = await api("/api/settings/test-zalo", { method: "POST" });
+        el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Chưa kết nối"}</span> ${esc(res.message)}`;
+      } catch (e) {
+        renderLoadError("connTestResult", e.message, "testZaloConn()");
+      }
+    }
+
+    async function setZaloWebhook() {
+      const el = document.getElementById("connTestResult");
+      el.textContent = "Đang đăng ký webhook với Zalo (nhớ Lưu cấu hình trước)...";
+      try {
+        const res = await api("/api/settings/zalo/set-webhook", { method: "POST" });
+        el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Cảnh báo"}</span> ${esc(res.message)}`;
+      } catch (e) {
+        renderLoadError("connTestResult", e.message, "setZaloWebhook()");
+      }
+    }
+
+    async function simulateZaloWebhook() {
+      const text = document.getElementById("simZaloText").value.trim();
+      const imageUrl = document.getElementById("simZaloImageUrl").value.trim();
+      const chatId = document.getElementById("simZaloChatId").value.trim() || "test_zalo_chat";
+      if (!text && !imageUrl) {
+        toast("Cần nhập nội dung tin nhắn hoặc link ảnh giả lập Zalo.");
+        document.getElementById("simZaloText").focus();
+        return;
+      }
+      const btn = document.getElementById("btnSimZalo");
+      const summary = document.getElementById("simZaloSummary");
+      const box = document.getElementById("simZaloOutput");
+      btn.disabled = true;
+      summary.textContent = "Đang gửi payload chuẩn Zalo Bot...";
+      try {
+        const res = await api("/api/webhook/zalo/simulate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chat_id: chatId, text, image_url: imageUrl }),
+        });
+        const first = (res.processed || [])[0];
+        summary.innerHTML = first
+          ? `<span class="badge badge-ok">Đã xử lý</span> Bot trả lời: ${esc(first.reply)}`
+          : `<span class="badge badge-warn">Bỏ qua</span> Không có sự kiện hợp lệ nào được xử lý.`;
+        box.textContent = JSON.stringify(res, null, 2);
+      } catch (e) {
+        renderLoadError("simZaloSummary", e.message, "simulateZaloWebhook()");
+        box.textContent = e.message;
+      } finally {
+        btn.disabled = false;
       }
     }
 
@@ -2824,14 +3328,20 @@
           log.innerHTML = '<div class="empty-cell">Luồng mới chưa có tin nhắn.</div>';
           return;
         }
-        log.innerHTML = res.messages.map(m => `
-          <div class="msg ${m.role === "user" ? "msg-user" : "msg-bot"}">
-            <div>${esc(m.message)}</div>
-            <div class="msg-meta">
-              ${esc(m.created_at)}${m.role === "assistant" ? ` · ${fmtIntent(m.intent)} · ${fmtMode(m.mode_used)} · ${m.latency_ms}ms` : ""}
+        log.innerHTML = res.messages.map(m => {
+          const imagePrefix = "[Khách gửi hình ảnh]";
+          const hasImage = m.role === "user" && String(m.message || "").startsWith(imagePrefix);
+          const messageText = hasImage ? String(m.message).slice(imagePrefix.length).trim() : String(m.message || "");
+          return `
+            <div class="msg ${m.role === "user" ? "msg-user" : "msg-bot"}">
+              ${hasImage ? '<div class="msg-attachment-badge" aria-label="Tin nhắn có ảnh đính kèm">▧ Ảnh đính kèm</div>' : ""}
+              ${messageText ? `<div>${esc(messageText)}</div>` : ""}
+              <div class="msg-meta">
+                ${esc(m.created_at)}${m.role === "assistant" ? ` · ${fmtIntent(m.intent)} · ${fmtMode(m.mode_used)} · ${m.latency_ms}ms` : ""}
+              </div>
             </div>
-          </div>
-        `).join("");
+          `;
+        }).join("");
         log.scrollTop = log.scrollHeight;
       } catch (e) {
         renderLoadError("chatLog", e.message, `loadConversationDetail('${esc(userId)}')`);
@@ -2850,57 +3360,180 @@
       simulateWebhook({ isSticker: true });
     }
 
-    let pendingChatImageUrl = "";
+    const CHAT_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+    const CHAT_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+    let pendingChatImageFile = null;
+    let pendingChatImagePreviewUrl = "";
+    let chatSendInFlight = false;
+    let chatDragDepth = 0;
+
+    function formatFileSize(bytes) {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
 
     function onSelectChatImage(event) {
       const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      if (file.size > 4 * 1024 * 1024) {
-        toast("Ảnh vượt quá giới hạn 4 MB.");
-        event.target.value = "";
+      if (file) addPendingChatImage(file);
+      // Cho phép chọn lại cùng file sau khi gỡ hoặc gửi lỗi.
+      event.target.value = "";
+    }
+
+    function addPendingChatImage(file) {
+      if (chatSendInFlight) return;
+      if (!file || !String(file.type || "").startsWith("image/")) {
+        toast("Vui lòng chọn file ảnh JPEG, PNG hoặc WebP.");
         return;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        pendingChatImageUrl = String(reader.result || "");
-        document.getElementById("chatImageThumb").src = pendingChatImageUrl;
-        document.getElementById("chatImageName").textContent = `${file.name} (${Math.round(file.size / 1024)} KB)`;
-        document.getElementById("chatImagePreview").style.display = "flex";
-      };
-      reader.readAsDataURL(file);
+      if (file.type && !CHAT_IMAGE_MIMES.has(file.type.toLowerCase())) {
+        toast("Định dạng chưa hỗ trợ. Hãy dùng JPEG, PNG hoặc WebP.");
+        return;
+      }
+      if (!file.size) {
+        toast("File ảnh đang trống hoặc không đọc được.");
+        return;
+      }
+      if (file.size > CHAT_IMAGE_MAX_BYTES) {
+        toast("Ảnh vượt quá giới hạn 4 MB. Hãy chọn ảnh nhỏ hơn.");
+        return;
+      }
+
+      clearPendingChatImage(false);
+      pendingChatImageFile = file;
+      pendingChatImagePreviewUrl = URL.createObjectURL(file);
+      const thumb = document.getElementById("chatImageThumb");
+      thumb.src = pendingChatImagePreviewUrl;
+      thumb.alt = `Xem trước ${file.name}`;
+      document.getElementById("chatImageName").textContent = file.name || "Ảnh đính kèm";
+      document.getElementById("chatImageMeta").textContent = `${formatFileSize(file.size)} · Ảnh chỉ gửi để xử lý, không lưu vào thư viện`;
+      document.getElementById("chatImagePreview").hidden = false;
+      document.getElementById("chatSendStatus").hidden = true;
+      document.getElementById("chatSendStatus").classList.remove("is-error");
     }
 
-    function clearPendingChatImage() {
-      pendingChatImageUrl = "";
-      const fileInput = document.getElementById("chatImageFile");
-      if (fileInput) fileInput.value = "";
+    function clearPendingChatImage(resetFileInput = true) {
+      pendingChatImageFile = null;
+      if (pendingChatImagePreviewUrl) URL.revokeObjectURL(pendingChatImagePreviewUrl);
+      pendingChatImagePreviewUrl = "";
+      const thumb = document.getElementById("chatImageThumb");
+      if (thumb) thumb.removeAttribute("src");
+      const name = document.getElementById("chatImageName");
+      if (name) name.textContent = "";
       const box = document.getElementById("chatImagePreview");
-      if (box) box.style.display = "none";
+      if (box) box.hidden = true;
+      const fileInput = document.getElementById("chatImageFile");
+      if (resetFileInput && fileInput) fileInput.value = "";
     }
+
+    function setChatSendState(sending, message = "") {
+      chatSendInFlight = sending;
+      const composer = document.getElementById("chatComposer");
+      const imageBtn = document.getElementById("chatImageBtn");
+      const sendBtn = document.getElementById("chatSendBtn");
+      const input = document.getElementById("chatInput");
+      const removeBtn = document.getElementById("chatImageRemoveBtn");
+      const status = document.getElementById("chatSendStatus");
+      const fileInput = document.getElementById("chatImageFile");
+      [imageBtn, sendBtn, input, removeBtn, fileInput].forEach(el => { if (el) el.disabled = sending; });
+      document.querySelectorAll(".conv-item").forEach(el => { el.disabled = sending; });
+      const threadId = document.getElementById("newSessionUserId");
+      if (threadId) threadId.disabled = sending;
+      const threadBtn = document.querySelector("#sub-history-chats .toolbar-left button");
+      if (threadBtn) threadBtn.disabled = sending;
+      const channelFilter = document.getElementById("channelFilter");
+      if (channelFilter) channelFilter.disabled = sending;
+      document.querySelectorAll("#sub-history-chats .chat-pane-head .row-actions button").forEach(el => { el.disabled = sending; });
+      if (composer) composer.classList.toggle("is-sending", sending);
+      if (sending) {
+        status.innerHTML = '<span class="chat-send-spinner" aria-hidden="true"></span>Đang gửi ảnh và chờ bot xử lý…';
+        status.hidden = false;
+        status.classList.remove("is-error");
+      } else if (message) {
+        status.textContent = message;
+        status.hidden = false;
+        status.classList.add("is-error");
+      } else {
+        status.hidden = true;
+        status.classList.remove("is-error");
+      }
+    }
+
+    function initChatImageDropAndPaste() {
+      const pane = document.getElementById("chatPane");
+      if (!pane) return;
+      pane.addEventListener("dragenter", event => {
+        if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
+        event.preventDefault();
+        chatDragDepth += 1;
+        pane.classList.add("is-drag-over");
+      });
+      pane.addEventListener("dragover", event => {
+        if (Array.from(event.dataTransfer?.types || []).includes("Files")) event.preventDefault();
+      });
+      pane.addEventListener("dragleave", event => {
+        if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
+        chatDragDepth = Math.max(0, chatDragDepth - 1);
+        if (!chatDragDepth) pane.classList.remove("is-drag-over");
+      });
+      pane.addEventListener("drop", event => {
+        if (!Array.from(event.dataTransfer?.types || []).includes("Files")) return;
+        event.preventDefault();
+        chatDragDepth = 0;
+        pane.classList.remove("is-drag-over");
+        const image = Array.from(event.dataTransfer.files || []).find(file => String(file.type || "").startsWith("image/"));
+        if (image) addPendingChatImage(image);
+        else toast("Không tìm thấy file ảnh trong mục vừa thả.");
+      });
+      const input = document.getElementById("chatInput");
+      input?.addEventListener("paste", event => {
+        const item = Array.from(event.clipboardData?.items || []).find(entry => entry.kind === "file" && String(entry.type || "").startsWith("image/"));
+        if (!item) return;
+        const file = item.getAsFile();
+        if (file) {
+          event.preventDefault();
+          addPendingChatImage(file);
+        }
+      });
+    }
+    initChatImageDropAndPaste();
 
     async function sendTestMessage() {
+      if (chatSendInFlight) return;
       const inp = document.getElementById("chatInput");
       const msg = inp.value.trim();
-      const imageUrl = pendingChatImageUrl;
-      if (!msg && !imageUrl) return;
-      inp.value = "";
-      clearPendingChatImage();
+      const imageFile = pendingChatImageFile;
+      if (!msg && !imageFile) return;
+
       const uid = state.activeUserId || "fb_test_user";
+      const channel = state.activeChannel || "messenger";
       state.activeUserId = uid;
+      setChatSendState(true);
       try {
-        await api("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            user_id: uid,
-            message: msg,
-            image_url: imageUrl,
-            channel: state.activeChannel || "messenger",
-          }),
-        });
+        if (imageFile) {
+          const form = new FormData();
+          form.append("image", imageFile, imageFile.name || "image-upload");
+          form.append("user_id", uid);
+          form.append("message", msg);
+          form.append("channel", channel);
+          form.append("dry_run", "false");
+          await api("/api/chat/image", { method: "POST", body: form });
+        } else {
+          await api("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ user_id: uid, message: msg, channel, dry_run: false }),
+          });
+        }
+        // Chỉ xóa draft sau khi API xác nhận thành công.
+        inp.value = "";
+        clearPendingChatImage();
+        setChatSendState(false);
         await loadHistoryBundle();
-        await loadConversationDetail(uid);
-      } catch (e) { toast("Lỗi gửi tin: " + e.message); }
+      } catch (e) {
+        setChatSendState(false, `Chưa gửi được. Tin nhắn và ảnh vẫn được giữ để thử lại. ${e.message}`);
+        toast("Lỗi gửi tin: " + e.message);
+      }
     }
 
     async function resetActiveOrderState() {

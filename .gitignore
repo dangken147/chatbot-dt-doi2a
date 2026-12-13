@@ -14,3 +14,7 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 Thumbs.db
+
+# Dữ liệu sao lưu & prompt thử nghiệm cục bộ
+backups/
+data/prompts/*.txt

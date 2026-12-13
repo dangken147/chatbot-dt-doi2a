@@ -7,7 +7,7 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
-from app.pricing import normalize_text
+from app.pricing import QTY_UNITS_PATTERN, normalize_text
 
 # Các nhóm từ khóa điều hướng phổ quát (không đóng cứng tên thương hiệu hay SKU riêng)
 INJECTION_KEYWORDS = [
@@ -192,6 +192,75 @@ def _has_any(norm: str, keywords: list[str]) -> str | None:
         if re.search(rf"(?:^|\s){re.escape(kw)}(?:$|\s)", norm) or (len(kw) >= 5 and kw in norm):
             return kw
     return None
+
+
+def _detect_catalog_query(
+    norm: str, products: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Nhận diện câu hỏi tổng quan/đếm SKU để trả lời bằng số liệu SQLite, không giao LLM tự đếm."""
+    overview = bool(
+        re.search(r"\b(?:ben em|ben minh|ben toi|shop|cua hang)\b.*\bban\b.*\bgi\b", norm)
+        or any(
+            phrase in norm
+            for phrase in (
+                "co nhung san pham nao",
+                "co nhung mat hang nao",
+                "cac nhom san pham",
+                "nhom san pham chinh",
+                "danh muc san pham",
+                "ban nhung gi",
+                "kinh doanh mat hang gi",
+            )
+        )
+    )
+    if overview:
+        return {"kind": "overview"}
+
+    asks_count = bool(
+        re.search(r"\b(?:bao nhieu|may)\s+(?:loai|sku|ma|dong)\b", norm)
+        or re.search(r"\bco\s+(?:tong\s+)?bao nhieu\s+(?:san pham|ma hang)\b", norm)
+    )
+    if not asks_count:
+        return None
+
+    brands = sorted(
+        {str(p.get("brand") or "").strip() for p in products if str(p.get("brand") or "").strip()},
+        key=len,
+        reverse=True,
+    )
+    brand = next(
+        (b for b in brands if re.search(rf"\b{re.escape(normalize_text(b))}\b", norm)),
+        "",
+    )
+    categories = sorted(
+        {str(p.get("category") or "").strip() for p in products if str(p.get("category") or "").strip()},
+        key=lambda c: len(normalize_text(c)),
+        reverse=True,
+    )
+    category = next(
+        (
+            c
+            for c in categories
+            if re.search(rf"\b{re.escape(normalize_text(c))}\b", norm)
+        ),
+        "",
+    )
+    if not category and re.search(r"\byen\b", norm):
+        category = next(
+            (c for c in categories if normalize_text(c).startswith("yen")),
+            "",
+        )
+    matched_products = [
+        p for p in products
+        if (not category or normalize_text(p.get("category") or "") == normalize_text(category))
+        and (not brand or normalize_text(p.get("brand") or "") == normalize_text(brand))
+    ]
+    return {
+        "kind": "count",
+        "category": category,
+        "brand": brand,
+        "products": matched_products,
+    }
 
 
 def match_qa_3_levels(
@@ -584,7 +653,18 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": [],
         }
 
-    # 5. Chào hỏi ngắn -> để ChatEngine ưu tiên greeting_text trong bot_identity.json
+    # 5. Hỏi tổng quan/đếm SKU: trả lời từ danh mục DB, không để LLM tự ước lượng.
+    if catalog_query := _detect_catalog_query(norm, products):
+        return {
+            "branch": "product_catalog",
+            "sub_intent": catalog_query["kind"],
+            "matched_level": "exact",
+            "qa_match": None,
+            "products": catalog_query.get("products", []),
+            "catalog_query": catalog_query,
+        }
+
+    # 6. Chào hỏi ngắn -> để ChatEngine ưu tiên greeting_text trong bot_identity.json
     if norm in GREETING_KEYWORDS or (len(norm.split()) <= 4 and _has_any(norm, GREETING_KEYWORDS)):
         qa_match, level, _ = match_qa_3_levels(text, qa_list)
         return {
@@ -596,7 +676,7 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": [],
         }
 
-    # 6. Ý định đặt hàng (loại trừ câu hỏi giá, câu hỏi kênh/cách đặt hàng, OEM/in logo hoặc câu khớp thẳng Q&A)
+    # 7. Ý định đặt hàng (loại trừ câu hỏi giá, câu hỏi kênh/cách đặt hàng, OEM/in logo hoặc câu khớp thẳng Q&A)
     qa_match, qa_level, qa_score = match_qa_3_levels(text, qa_list)
     is_policy_qa_hit = bool(
         qa_match
@@ -627,7 +707,7 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         and "tong" not in norm
         and bool(
             re.search(
-                r"(?:^|\s)dat\s+\d{1,3}\s*(?:hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon)\b",
+                rf"(?:^|\s)dat\s+\d{{1,3}}\s*(?:{QTY_UNITS_PATTERN})\b",
                 norm,
             )
         )

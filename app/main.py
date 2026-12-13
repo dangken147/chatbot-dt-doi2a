@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
+import json
 import sys
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,6 +20,9 @@ from pydantic import BaseModel, Field
 from app.config import (
     STATIC_DIR,
     activate_prompt_version,
+    export_promotions_csv,
+    export_promotions_template_csv,
+    import_promotions_csv,
     list_prompt_versions,
     load_bot_identity,
     load_company_profile,
@@ -42,6 +47,17 @@ from app.llm_client import (
     is_reasoning_model,
 )
 from app.pronoun import VALID_PRONOUNS, VALID_REGIONS, inspect_region_signals
+from app.vision import ALLOWED_IMAGE_MIMES, MAX_IMAGE_BYTES, extract_product_from_image
+from app.zalo_bot import (
+    ZaloBotError,
+    build_simulated_update,
+    get_me as zalo_get_me,
+    normalize_update,
+    safe_bot_name,
+    send_text as zalo_send_text,
+    set_webhook as zalo_set_webhook,
+    verify_webhook_secret,
+)
 
 # Đảm bảo console Windows xuất tiếng Việt UTF-8 không lỗi
 if hasattr(sys.stdout, "reconfigure"):
@@ -60,17 +76,17 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-PUBLIC_PATHS = {"/webhook", "/api/health"}
+PUBLIC_PATHS = {"/webhook", "/webhook/zalo", "/api/health"}
 
 
 @app.middleware("http")
 async def admin_basic_auth(request: Request, call_next):
-    """Khóa Trang Quản Trị bằng ADMIN_PASSWORD (.env); luôn mở /webhook cho Meta và /api/health."""
+    """Khóa Trang Quản Trị bằng ADMIN_PASSWORD (.env); luôn mở /webhook, /webhook/zalo và /api/health."""
     expected = settings.admin_password
     if not expected or request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
         return await call_next(request)
@@ -169,12 +185,19 @@ class SettingsUpdate(BaseModel):
     LLM_MODEL: str | None = None
     UPBASE_BASE_URL: str | None = None
     UPBASE_API_KEY: str | None = None
+    VISION_PROVIDER: str | None = None
     VISION_MODEL: str | None = None
+    VISION_BASE_URL: str | None = None
+    VISION_API_KEY: str | None = None
     LLM_TIMEOUT_SEC: str | float | None = None
     COMPACT_AFTER_MESSAGES: str | int | None = None
     COMPACT_KEEP_RECENT: str | int | None = None
     META_VERIFY_TOKEN: str | None = None
     META_PAGE_ACCESS_TOKEN: str | None = None
+    META_APP_SECRET: str | None = None
+    ZALO_BOT_TOKEN: str | None = None
+    ZALO_BOT_WEBHOOK_SECRET: str | None = None
+    ZALO_BOT_WEBHOOK_URL: str | None = None
     GSHEET_ID: str | None = None
     GSHEET_CREDS_PATH: str | None = None
 
@@ -185,6 +208,12 @@ class WebhookSimulateRequest(BaseModel):
     is_echo: bool = False
     image_url: str = ""
     is_sticker: bool = False
+
+
+class ZaloSimulateRequest(BaseModel):
+    chat_id: str = ""
+    text: str = ""
+    image_url: str = ""
 
 
 class StatusUpdate(BaseModel):
@@ -282,10 +311,11 @@ async def api_ai_topology() -> dict[str, Any]:
         )
     )
     upbase_status = "off" if is_offline_mode else ("active" if upbase_ready else "warn")
+    vision_configured = bool(eff_vision and settings.has_vision_config)
     vision_status = (
         "off"
         if is_offline_mode
-        else ("active" if (settings.has_openai_config and eff_vision) else "warn")
+        else ("active" if vision_configured else "warn")
     )
 
     health_warnings: list[dict[str, str]] = []
@@ -350,6 +380,13 @@ async def api_ai_topology() -> dict[str, Any]:
                 "status": "active" if settings.has_meta_token else "warn",
                 "token_masked": safe["META_PAGE_ACCESS_TOKEN"],
                 "verify_token_set": bool(settings.meta_verify_token),
+            },
+            "zalo_bot": {
+                "status": "active" if settings.has_zalo_bot_config else "warn",
+                "token_masked": safe["ZALO_BOT_TOKEN"],
+                "webhook_secret_set": bool(settings.zalo_bot_webhook_secret),
+                "webhook_ready": settings.has_zalo_webhook_config,
+                "webhook_path": "/webhook/zalo",
             },
             "web_api": {
                 "status": "active",
@@ -426,8 +463,24 @@ async def api_ai_topology() -> dict[str, Any]:
                 "status": upbase_status,
             },
             "vision_llm": {
+                "provider": settings.effective_vision_provider,
                 "configured_model": settings.vision_model,
                 "effective_model": eff_vision,
+                "api_key_set": (
+                    bool(settings.vision_api_key)
+                    if settings.effective_vision_provider == "gemini"
+                    else bool(settings.llm_api_key)
+                ),
+                "api_key_masked": (
+                    safe["VISION_API_KEY"]
+                    if settings.effective_vision_provider == "gemini"
+                    else safe["LLM_API_KEY"]
+                ),
+                "base_url": (
+                    settings.vision_base_url
+                    if settings.effective_vision_provider == "gemini"
+                    else settings.llm_base_url
+                ),
                 "is_auto_default": is_vision_auto,
                 "max_mb": 4,
                 "ssrf_guard": True,
@@ -484,6 +537,8 @@ async def health_check() -> dict[str, Any]:
         "llm_configured": settings.has_live_llm_config,
         "llm_model": settings.llm_model,
         "meta_configured": settings.has_meta_token,
+        "zalo_bot_configured": settings.has_zalo_bot_config,
+        "zalo_webhook_ready": settings.has_zalo_webhook_config,
         "gsheet_configured": settings.has_gsheet_config,
         "products_count": len(db.get_all_products()),
         "qa_count": len(db.get_all_qa()),
@@ -506,6 +561,57 @@ async def api_chat(req: ChatRequest) -> dict[str, Any]:
         dry_run=req.dry_run,
         customer_name=req.customer_name,
         image_urls=[img] if img else None,
+    )
+
+
+def _sniff_upload_image_mime(data: bytes) -> str | None:
+    """Xác định định dạng ảnh từ chữ ký nhị phân, không tin filename/content-type đơn lẻ."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+@app.post("/api/chat/image")
+async def api_chat_image(
+    image: UploadFile = File(...),
+    user_id: str = Form("fb_test_user"),
+    message: str = Form(""),
+    channel: str = Form("messenger"),
+    dry_run: bool = Form(False),
+    customer_name: str = Form(""),
+) -> dict[str, Any]:
+    """Nhận ảnh multipart trực tiếp; file chỉ ở bộ nhớ/spool request, không lưu vào DB/thư mục dự án."""
+    try:
+        raw = await image.read(MAX_IMAGE_BYTES + 1)
+    finally:
+        await image.close()
+
+    if not raw:
+        raise HTTPException(status_code=400, detail="Ảnh tải lên đang trống.")
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Ảnh vượt quá giới hạn 4 MB.")
+
+    actual_mime = _sniff_upload_image_mime(raw)
+    if not actual_mime or actual_mime not in ALLOWED_IMAGE_MIMES:
+        raise HTTPException(status_code=415, detail="Chỉ hỗ trợ ảnh JPEG, PNG hoặc WebP hợp lệ.")
+    declared_mime = (image.content_type or "").split(";", 1)[0].strip().lower()
+    if declared_mime == "image/jpg":
+        declared_mime = "image/jpeg"
+    if declared_mime and declared_mime != actual_mime:
+        raise HTTPException(status_code=415, detail="Định dạng ảnh không khớp với nội dung file.")
+
+    image_data_url = f"data:{actual_mime};base64,{base64.b64encode(raw).decode('ascii')}"
+    return await engine.chat(
+        user_id=(user_id or "fb_test_user").strip(),
+        message=message or "",
+        channel=(channel or "messenger").strip(),
+        dry_run=dry_run,
+        customer_name=customer_name or "",
+        image_urls=[image_data_url],
     )
 
 
@@ -675,6 +781,16 @@ async def api_products(q: str = "", category: str = "") -> dict[str, Any]:
     return {"total": len(items), "items": items}
 
 
+@app.get("/api/products/export-csv")
+async def api_export_products_csv():
+    csv_text = db.export_products_csv()
+    return PlainTextResponse(
+        content="\ufeff" + csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="products_sku_dt_food.csv"'},
+    )
+
+
 @app.post("/api/products")
 async def api_create_product(body: ProductUpsert) -> dict[str, Any]:
     saved = db.upsert_product(body.model_dump())
@@ -710,7 +826,45 @@ async def api_update_promotions(request: Request) -> dict[str, Any]:
     data = await request.json()
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="Cấu hình khuyến mãi phải là JSON hợp lệ.")
-    return save_promotions(data)
+    try:
+        return save_promotions(data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/promotions/template-csv")
+async def api_promotions_template_csv():
+    csv_text = export_promotions_template_csv()
+    return PlainTextResponse(
+        content="\ufeff" + csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="mau_khuyen_mai_doi2a.csv"'},
+    )
+
+
+@app.get("/api/promotions/export-csv")
+async def api_export_promotions_csv():
+    csv_text = export_promotions_csv(load_promotions())
+    return PlainTextResponse(
+        content="\ufeff" + csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="khuyen_mai_dt_doi2a.csv"'},
+    )
+
+
+@app.post("/api/promotions/import-csv")
+async def api_import_promotions_csv(file: UploadFile = File(...)) -> dict[str, Any]:
+    raw = await file.read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1258", errors="replace")
+    try:
+        parsed = import_promotions_csv(text, current=load_promotions())
+        saved = save_promotions(parsed)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "ok", "promotions": saved}
 
 
 # =========================================================================
@@ -842,6 +996,59 @@ async def api_test_llm(provider: str = Query("primary")) -> dict[str, Any]:
     return await _probe_openai_conn()
 
 
+def _vision_probe_png_data_url() -> str:
+    """Tạo ảnh PNG trắng 64x64 trong RAM, đủ mức tối thiểu của các API Vision."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload))
+            + kind
+            + payload
+            + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+        )
+
+    width = height = 64
+    scanlines = b"".join(b"\x00" + b"\xff\xff\xff" * width for _ in range(height))
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(scanlines))
+        + chunk(b"IEND", b"")
+    )
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+
+@app.post("/api/settings/test-vision")
+async def api_test_vision() -> dict[str, Any]:
+    """Kiểm tra Vision bằng ảnh PNG mẫu 64x64 tạo trong RAM; không lưu ảnh/OCR."""
+    if settings.llm_mode == "offline":
+        return {"ok": False, "provider": "vision", "message": "LLM_MODE=offline đang khóa mọi kết nối AI."}
+    if not settings.effective_vision_model:
+        return {"ok": False, "provider": "vision", "message": "Chưa cấu hình Vision Model."}
+    if not settings.has_vision_config:
+        return {"ok": False, "provider": "vision", "message": "Chưa đủ cấu hình cho Vision provider đã chọn."}
+
+    probe_png = _vision_probe_png_data_url()
+    result = await extract_product_from_image(probe_png, "Kiểm tra kết nối Vision")
+    if result.get("ok"):
+        provider = settings.effective_vision_provider
+        return {
+            "ok": True,
+            "provider": provider,
+            "model": settings.effective_vision_model,
+            "message": f"Kết nối Vision thành công ({provider}, {settings.effective_vision_model}).",
+        }
+    reason = str(result.get("reason") or "vision_api_failed")
+    return {
+        "ok": False,
+        "provider": settings.effective_vision_provider,
+        "model": settings.effective_vision_model,
+        "message": f"Kiểm tra Vision thất bại ({reason}). Kiểm tra model, API key và quyền truy cập.",
+    }
+
+
 @app.post("/api/settings/test-meta")
 async def api_test_meta() -> dict[str, Any]:
     if not settings.has_meta_token:
@@ -869,6 +1076,50 @@ async def api_test_meta() -> dict[str, Any]:
             }
     except Exception as exc:
         return {"ok": False, "message": f"Lỗi mạng khi gọi Meta Graph API: {exc}"}
+
+
+@app.post("/api/settings/test-zalo")
+async def api_test_zalo() -> dict[str, Any]:
+    if not settings.has_zalo_bot_config:
+        return {
+            "ok": False,
+            "message": "Chưa điền ZALO_BOT_TOKEN. Bạn vẫn có thể test bằng Giả lập Zalo bên dưới.",
+        }
+    try:
+        data = await zalo_get_me()
+    except ZaloBotError as exc:
+        return {"ok": False, "message": str(exc)}
+    bot_id, bot_name = safe_bot_name(data)
+    label = bot_name or bot_id or "Zalo Bot"
+    return {
+        "ok": True,
+        "bot_id": bot_id,
+        "bot_name": bot_name,
+        "webhook_ready": settings.has_zalo_webhook_config,
+        "message": f"Kết nối Zalo Bot thành công: {label}.",
+    }
+
+
+@app.post("/api/settings/zalo/set-webhook")
+async def api_set_zalo_webhook() -> dict[str, Any]:
+    if not settings.has_zalo_webhook_config:
+        return {
+            "ok": False,
+            "message": "Cần đủ ZALO_BOT_TOKEN và ZALO_BOT_WEBHOOK_SECRET trước khi đăng ký webhook.",
+        }
+    url = settings.zalo_bot_webhook_url
+    if not url:
+        return {
+            "ok": False,
+            "message": "Chưa điền ZALO_BOT_WEBHOOK_URL (link HTTPS công khai kết thúc bằng /webhook/zalo).",
+        }
+    if not url.startswith("https://"):
+        return {"ok": False, "message": "ZALO_BOT_WEBHOOK_URL phải bắt đầu bằng https://."}
+    try:
+        await zalo_set_webhook(url, settings.zalo_bot_webhook_secret)
+    except ZaloBotError as exc:
+        return {"ok": False, "message": str(exc)}
+    return {"ok": True, "webhook_url": url, "message": "Đã đăng ký webhook Zalo Bot thành công."}
 
 
 # =========================================================================
@@ -1119,8 +1370,18 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
 @app.post("/webhook")
 async def meta_webhook_receive(request: Request) -> dict[str, Any]:
     """Nhận sự kiện Messenger thực tế từ Facebook Fanpage (POST)."""
-    # shortcut: bỏ qua xác thực chữ ký X-Hub-Signature-256 khi chạy test local; bổ sung khi deploy public có META_APP_SECRET.
-    body = await request.json()
+    raw_body = await request.body()
+    if settings.meta_app_secret:
+        sig = (request.headers.get("x-hub-signature-256") or "").strip()
+        expected_sig = "sha256=" + hmac.new(
+            settings.meta_app_secret.encode("utf-8"), raw_body, hashlib.sha256
+        ).hexdigest()
+        if not sig or not hmac.compare_digest(sig, expected_sig):
+            raise HTTPException(status_code=403, detail="Sai hoặc thiếu X-Hub-Signature-256")
+    try:
+        body = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ") from None
     return await _process_meta_webhook_body(body, send_live=True)
 
 
@@ -1157,3 +1418,96 @@ async def api_webhook_simulate(req: WebhookSimulateRequest) -> dict[str, Any]:
     }
     result = await _process_meta_webhook_body(meta_payload, send_live=False)
     return {"simulated_payload": meta_payload, **result}
+
+
+# =========================================================================
+# ZALO BOT WEBHOOK (bot-api.zaloplatforms.com)
+# =========================================================================
+async def _process_zalo_update(body: dict[str, Any], send_live: bool = True) -> dict[str, Any] | None:
+    upd = normalize_update(body)
+    if upd["is_bot"] or not upd["supported"]:
+        return None
+    chat_id = upd["chat_id"] or upd["user_id"]
+    if not chat_id or (not upd["text"] and not upd["image_urls"]):
+        return None
+
+    user_id = f"zalo_{chat_id}"
+    res = await engine.chat(
+        user_id=user_id,
+        message=upd["text"],
+        channel="zalo",
+        customer_name=upd["display_name"],
+        image_urls=upd["image_urls"] or None,
+    )
+    sent_to_zalo = False
+    send_error = ""
+    if send_live:
+        try:
+            await zalo_send_text(chat_id, res["reply"])
+            sent_to_zalo = True
+        except ZaloBotError as exc:
+            send_error = str(exc)
+    return {
+        "chat_id": chat_id,
+        "user_id": user_id,
+        "display_name": upd["display_name"],
+        "event_name": upd["event_name"],
+        "reply": res["reply"],
+        "intent": res["intent"],
+        "mode_used": res["mode_used"],
+        "latency_ms": res["latency_ms"],
+        "sent_to_zalo": sent_to_zalo,
+        "send_error": send_error,
+    }
+
+
+async def _process_zalo_body(body: Any, send_live: bool = True) -> dict[str, Any]:
+    updates: list[Any]
+    if isinstance(body, list):
+        updates = body
+    elif isinstance(body, dict) and isinstance(body.get("result"), list):
+        updates = body["result"]
+    elif isinstance(body, dict):
+        updates = [body]
+    else:
+        updates = []
+
+    processed: list[dict[str, Any]] = []
+    skipped = 0
+    for upd in updates:
+        if not isinstance(upd, dict):
+            skipped += 1
+            continue
+        item = await _process_zalo_update(upd, send_live=send_live)
+        if item is None:
+            skipped += 1
+        else:
+            processed.append(item)
+    return {
+        "status": "EVENT_RECEIVED",
+        "processed_count": len(processed),
+        "skipped_count": skipped,
+        "processed": processed,
+    }
+
+
+@app.post("/webhook/zalo")
+async def zalo_webhook_receive(request: Request) -> dict[str, Any]:
+    """Nhận update từ Zalo Bot; xác thực header X-Bot-Api-Secret-Token nếu đã đặt secret."""
+    if settings.zalo_bot_webhook_secret and not verify_webhook_secret(
+        request.headers.get("x-bot-api-secret-token")
+    ):
+        raise HTTPException(status_code=403, detail="Sai hoặc thiếu X-Bot-Api-Secret-Token")
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ") from None
+    return await _process_zalo_body(body, send_live=True)
+
+
+@app.post("/api/webhook/zalo/simulate")
+async def api_zalo_webhook_simulate(req: ZaloSimulateRequest) -> dict[str, Any]:
+    """Giả lập update Zalo Bot (không gửi tin thật) để kiểm chứng luồng xử lý."""
+    payload = build_simulated_update(req.chat_id, req.text, req.image_url)
+    result = await _process_zalo_body(payload, send_live=False)
+    return {"simulated_payload": payload, **result}

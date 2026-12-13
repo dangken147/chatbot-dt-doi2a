@@ -19,6 +19,21 @@ def now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+PRODUCT_CSV_FIELDNAMES = [
+    "sku",
+    "stt",
+    "barcode",
+    "name",
+    "brand",
+    "category",
+    "retail_price",
+    "retail_price_no_vat",
+    "target_users",
+    "synonyms",
+    "buy_url",
+    "notes",
+]
+
 QA_CSV_FIELDNAMES = [
     "id",
     "category",
@@ -276,6 +291,22 @@ class Database:
             item["synonyms"] = json.loads(item.pop("synonyms_json") or "[]")
             result.append(item)
         return result
+
+    def export_products_csv(self) -> str:
+        """Xuất toàn bộ kho SKU theo thứ tự hiển thị; danh sách được giữ nguyên dưới dạng JSON UTF-8."""
+        buf = io.StringIO(newline="")
+        writer = csv.DictWriter(buf, fieldnames=PRODUCT_CSV_FIELDNAMES, extrasaction="ignore")
+        writer.writeheader()
+        for product in self.get_all_products():
+            row = {key: product.get(key, "") for key in PRODUCT_CSV_FIELDNAMES}
+            row["target_users"] = json.dumps(
+                product.get("target_users") or [], ensure_ascii=False, separators=(",", ":")
+            )
+            row["synonyms"] = json.dumps(
+                product.get("synonyms") or [], ensure_ascii=False, separators=(",", ":")
+            )
+            writer.writerow(row)
+        return buf.getvalue()
 
     def get_product_by_sku(self, sku: str) -> dict[str, Any] | None:
         with self._connect() as conn:
