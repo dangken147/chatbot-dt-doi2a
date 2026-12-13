@@ -660,7 +660,8 @@ class Database:
                 m.message AS last_message,
                 m.intent AS last_intent,
                 COALESCE(s.customer_pronoun, '') AS customer_pronoun,
-                COALESCE(s.customer_region, '') AS customer_region
+                COALESCE(s.customer_region, '') AS customer_region,
+                COALESCE(s.order_state_json, '{{}}') AS order_state_json
             FROM (
                 SELECT
                     user_id,
@@ -677,7 +678,21 @@ class Database:
         """
         with self._connect() as conn:
             rows = conn.execute(sql, tuple(params)).fetchall()
-        return [dict(r) for r in rows]
+        items: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            raw_order = item.pop("order_state_json", "{}") or "{}"
+            try:
+                order_state = json.loads(raw_order)
+            except ValueError:
+                order_state = {}
+            if not isinstance(order_state, dict):
+                order_state = {}
+            item["customer_name"] = str(order_state.get("customer_name") or "").strip()
+            item["order_active"] = bool(order_state.get("active"))
+            item["order_step"] = str(order_state.get("step") or "").strip() if item["order_active"] else ""
+            items.append(item)
+        return items
 
     def get_conversation_messages(self, user_id: str, limit: int = 200) -> list[dict[str, Any]]:
         with self._connect() as conn:

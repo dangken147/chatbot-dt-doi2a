@@ -237,3 +237,39 @@ def test_order_confirm_defers_sheet_sync_to_async_thread(
     orders = db.list_orders()
     assert len(orders) == 1
     assert orders[0]["sheet_synced"] == 1
+
+
+def test_conversations_api_exposes_order_state_and_ui_variant_a_guards(isolated_client):
+    client, db = isolated_client
+    db.append_chat_message("zalo_cust_01", "zalo", "user", "Cho anh đặt đơn")
+    db.save_session(
+        "zalo_cust_01",
+        [],
+        order_state={
+            "active": True,
+            "step": "address",
+            "customer_name": "Nguyễn Văn Test",
+        },
+        last_products=[],
+    )
+
+    conv_res = client.get("/api/conversations?channel=zalo")
+    assert conv_res.status_code == 200
+    items = conv_res.json()["items"]
+    assert len(items) == 1
+    assert items[0]["user_id"] == "zalo_cust_01"
+    assert items[0]["customer_name"] == "Nguyễn Văn Test"
+    assert items[0]["order_active"] is True
+    assert items[0]["order_step"] == "address"
+
+    html = client.get("/").text
+    assert '<option value="zalo">Zalo</option>' in html
+    assert 'id="convSearchInput"' in html
+    assert 'id="contextPillBar"' in html
+    assert '.msg-body' in html
+    assert 'requestSubmit()' in html
+    assert 'id="apiHubGrid"' in html
+    assert '<dialog id="apiConfigDrawer"' in html
+    assert 'id="simZaloText"' in html
+    assert "META_APP_SECRET" in html
+    assert "testAllConns()" in html

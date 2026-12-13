@@ -24,10 +24,23 @@
       --fb: #1877f2;
       --fb-hover: #1464cc;
       --fb-soft: #eef5ff;
+      --zalo: #0052cc;
+      --zalo-soft: #e8f3ff;
       --radius: 10px;
     }
 
     * { box-sizing: border-box; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
@@ -37,7 +50,11 @@
       background: var(--bg);
       display: flex;
       min-height: 100vh;
+      min-height: 100dvh;
+      overflow-wrap: break-word;
     }
+    h1, h2, h3 { text-wrap: balance; }
+    p { text-wrap: pretty; }
 
     /* Inline SVG icons */
     .ic {
@@ -63,6 +80,9 @@
       position: sticky;
       top: 0;
       height: 100vh;
+      height: 100dvh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
       transition: width 0.18s ease, padding 0.18s ease;
     }
     .brand {
@@ -180,10 +200,11 @@
     /* Main */
     .main {
       flex: 1;
-      padding: 22px 28px 36px;
-      max-width: 1320px;
+      min-width: 0;
+      container: main / inline-size;
+      padding: 20px 26px 32px;
+      max-width: 1560px;
       width: 100%;
-      overflow-x: hidden;
     }
     .page-header {
       display: flex;
@@ -292,6 +313,7 @@
     input[type="url"],
     input[type="number"],
     input[type="password"],
+    input[type="search"],
     select,
     textarea {
       width: 100%;
@@ -380,13 +402,15 @@
       display: inline-block;
       padding: 2px 8px;
       border-radius: 999px;
-      font-size: 11.5px;
+      font-size: 12px;
       font-weight: 600;
     }
     .badge-ok { background: var(--ok-soft); color: var(--ok); }
     .badge-warn { background: var(--warn-soft); color: var(--warn); }
     .badge-danger { background: var(--danger-soft); color: var(--danger); }
     .badge-fb { background: var(--fb-soft); color: var(--fb); }
+    .badge-zalo { background: var(--zalo-soft); color: var(--zalo); }
+    .badge-accent { background: var(--accent-soft); color: var(--accent); }
     .badge-muted { background: var(--surface-2); color: var(--muted); }
 
     /* Tables */
@@ -463,6 +487,7 @@
       text-align: left;
     }
     @container (width < 640px) {
+      .table-wrap.table-scroll { max-block-size: none; }
       .table-wrap table, .table-wrap thead, .table-wrap tbody, .table-wrap tr, .table-wrap td {
         display: block;
         width: 100%;
@@ -585,7 +610,7 @@
     /* Chat History Layout */
     .chat-layout {
       display: grid;
-      grid-template-columns: 290px minmax(0, 1fr);
+      grid-template-columns: clamp(240px, 28%, 290px) minmax(0, 1fr);
       gap: 14px;
       min-height: 440px;
     }
@@ -595,9 +620,40 @@
       background: var(--surface);
       display: flex;
       flex-direction: column;
-      overflow: hidden;
+      overflow: clip;
+      min-inline-size: 0;
     }
-    .conv-items { overflow-y: auto; max-height: clamp(320px, calc(100vh - 260px), 480px); }
+    .conv-head {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .conv-head-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 600;
+      font-size: 13.5px;
+    }
+    .conv-search-row {
+      display: flex;
+      gap: 6px;
+    }
+    .conv-search-row input[type="search"] {
+      flex: 1;
+      min-inline-size: 0;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    .conv-items {
+      flex: 1;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      overscroll-behavior: contain;
+      max-block-size: clamp(340px, calc(100dvh - 280px), 560px);
+    }
     .conv-item {
       display: block;
       width: 100%;
@@ -607,10 +663,11 @@
       color: inherit;
       font: inherit;
       text-align: left;
-      padding: 11px 13px;
+      padding: 10px 12px;
       cursor: pointer;
     }
-    .conv-item:hover { background: var(--surface-2); }
+    .conv-item:hover:not(:disabled) { background: var(--surface-2); }
+    .conv-item:disabled { opacity: 0.55; cursor: not-allowed; }
     .conv-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .conv-item.active { background: var(--accent-soft); border-left: 3px solid var(--accent); }
     .conv-top {
@@ -620,6 +677,21 @@
       gap: 6px;
       font-weight: 600;
       font-size: 13.5px;
+      min-inline-size: 0;
+    }
+    .conv-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-inline-size: 0;
+    }
+    .conv-subid {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .conv-preview {
       font-size: 12.5px;
@@ -629,13 +701,24 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .conv-meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
     .chat-pane {
       border: 1px solid var(--border);
       border-radius: var(--radius);
       background: var(--surface);
       display: flex;
       flex-direction: column;
-      overflow: hidden;
+      overflow: clip;
+      min-inline-size: 0;
+      position: relative;
     }
     .chat-pane-head {
       padding: 10px 14px;
@@ -644,23 +727,68 @@
       justify-content: space-between;
       align-items: center;
       gap: 8px;
+      min-inline-size: 0;
+    }
+    .chat-head-id {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-inline-size: 0;
+    }
+    .context-pill-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      padding: 7px 14px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .context-pill-bar[hidden] { display: none; }
+    .meter-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-inline-start: auto;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .meter-track {
+      inline-size: 64px;
+      block-size: 6px;
+      border-radius: 999px;
+      background: var(--border);
+      overflow: hidden;
+    }
+    .meter-fill {
+      block-size: 100%;
+      background: var(--accent);
+      border-radius: 999px;
     }
     .chat-log {
       flex: 1;
-      padding: 14px;
+      padding: 14px 16px;
       overflow-y: auto;
-      max-height: clamp(270px, calc(100vh - 310px), 420px);
+      scrollbar-gutter: stable;
+      overscroll-behavior: contain;
+      max-block-size: clamp(340px, calc(100dvh - 280px), 560px);
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 8px;
       background: #fafbfc;
     }
     .msg {
-      max-width: 82%;
-      padding: 9px 13px;
+      max-width: 78%;
+      padding: 8px 12px;
       border-radius: 12px;
       font-size: 14.5px;
+      line-height: 1.45;
+    }
+    .msg-body {
       white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
     .msg-user {
       align-self: flex-end;
@@ -676,9 +804,9 @@
       border-bottom-left-radius: 4px;
     }
     .msg-meta {
-      font-size: 11.5px;
+      font-size: 12px;
       margin-top: 4px;
-      opacity: 0.78;
+      opacity: 0.8;
     }
     .chat-composer {
       padding: 10px 12px;
@@ -688,7 +816,32 @@
       align-items: center;
       background: var(--surface);
     }
-    .chat-pane { position: relative; }
+    .chat-composer input[type="text"] { flex: 1; min-inline-size: 0; }
+    .composer-hint-bar {
+      padding: 4px 12px 8px;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .sandbox-warn {
+      color: var(--warn);
+      background: var(--warn-soft);
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-weight: 600;
+    }
+    .sandbox-warn[hidden] { display: none; }
+    #sub-history-chats .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    @media (pointer: coarse) {
+      #sub-history-chats .btn, #sub-history-chats .btn-sm {
+        min-block-size: 38px;
+        min-inline-size: 38px;
+      }
+    }
     .chat-pane.is-drag-over { outline: 2px dashed var(--accent); outline-offset: -5px; }
     .chat-drop-hint {
       display: none;
@@ -760,9 +913,13 @@
       margin-bottom: 5px;
       padding: 3px 7px;
       border-radius: 999px;
-      background: rgba(255,255,255,.16);
-      font-size: 11.5px;
+      background: rgba(255,255,255,.2);
+      font-size: 12px;
       font-weight: 700;
+    }
+    .msg-bot .msg-attachment-badge {
+      background: var(--surface-2);
+      color: var(--text);
     }
     .chat-composer.is-sending { opacity: .76; }
 
@@ -793,6 +950,58 @@
       z-index: 1000;
     }
     .toast.show { opacity: 1; }
+
+    /* Integration Hub + Drawer (Tab 4 API) */
+    .btn-zalo { background: var(--zalo); color: #ffffff; border-color: var(--zalo); }
+    .btn-zalo:hover:not(:disabled) { background: #0041a8; border-color: #0041a8; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0; display: inline-block; }
+    .seg-group { display: inline-flex; background: var(--surface-2); padding: 3px; border-radius: 8px; gap: 3px; }
+    .seg-btn { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+    .seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .seg-btn[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
+    .check-inline { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+    .check-inline input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+    .hub-routing-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); margin-bottom: 14px;
+    }
+    .hub-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(285px, 100%), 1fr));
+      gap: 14px; margin-bottom: 16px;
+    }
+    .hub-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 15px 16px; display: flex; flex-direction: column; gap: 10px; min-inline-size: 0;
+    }
+    .hub-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .hub-card h3 { margin: 0; font-size: 14.5px; font-weight: 700; }
+    .hub-card-desc { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+    .hub-meta {
+      font-size: 12.5px; color: var(--muted); display: flex; flex-direction: column; gap: 3px;
+      padding: 8px 10px; background: #fafbfc; border-radius: 7px; border: 1px solid var(--border);
+    }
+    .hub-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hub-card-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 4px; }
+    .secret-wrap { display: flex; gap: 6px; align-items: stretch; }
+    .secret-wrap input { flex: 1; min-inline-size: 0; }
+    .inline-status { margin-top: 10px; padding: 8px 11px; border-radius: 8px; background: var(--surface-2); font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .inline-status[hidden] { display: none; }
+    .section-divider { margin: 14px 0 10px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .section-divider h3 { margin: 0 0 10px; font-size: 13.5px; font-weight: 700; }
+    dialog.drawer {
+      margin: 0 0 0 auto; inline-size: min(480px, 100%); block-size: 100dvh; max-block-size: 100dvh; max-inline-size: 100%;
+      padding: 0; border: 0; border-left: 1px solid var(--border); background: var(--surface); color: var(--text);
+      box-shadow: -12px 0 32px rgba(15, 23, 42, 0.16);
+    }
+    dialog.drawer::backdrop { background: rgba(15, 23, 42, 0.35); }
+    dialog.drawer:modal { overscroll-behavior: contain; }
+    .drawer-inner { display: flex; flex-direction: column; block-size: 100%; }
+    .drawer-head { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .drawer-head h2 { margin: 0; font-size: 16px; font-weight: 700; }
+    .drawer-body { flex: 1; padding: 16px 18px; overflow-y: auto; overscroll-behavior: contain; }
+    .drawer-foot { padding: 12px 18px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #fafbfc; }
+    @media (pointer: coarse) { #tab-api .btn, #apiConfigDrawer .btn { min-block-size: 38px; min-inline-size: 38px; } }
 
     /* Modal (Native <dialog>) */
     dialog.modal {
@@ -947,23 +1156,49 @@
     }
     .promo-preview-row:last-child { border-bottom: 0; }
     .promo-preview-row span { color: var(--muted); }
-    @media (max-width: 960px) {
+    @container main (width < 760px) {
+      .grid-2, .promo-layout { grid-template-columns: 1fr; }
+    }
+    @container main (width < 700px) {
+      .chat-layout { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 1200px) {
+      .sidebar { width: 216px; padding: 16px 10px; }
+      .main { padding: 18px 20px 28px; }
       .promo-layout, .promo-stats { grid-template-columns: 1fr; }
     }
 
     @media (max-width: 960px) {
       body { flex-direction: column; }
-      .sidebar, body.sidebar-collapsed .sidebar { width: 100%; height: auto; position: static; padding: 14px 12px; }
+      .sidebar, body.sidebar-collapsed .sidebar { width: 100%; height: auto; position: static; padding: 10px 12px; overflow-y: visible; }
       .sidebar-toggle { display: none; }
-      body.sidebar-collapsed .brand { justify-content: flex-start; padding: 2px 10px 12px; }
+      body.sidebar-collapsed .brand { justify-content: flex-start; padding: 2px 10px 10px; }
       body.sidebar-collapsed .brand-text,
       body.sidebar-collapsed .nav-text,
       body.sidebar-collapsed .nav-count { display: block; }
       body.sidebar-collapsed .nav-btn { justify-content: space-between; padding: 10px 11px; }
       body.sidebar-collapsed .nav-label { gap: 9px; }
-      .nav { flex-direction: row; overflow-x: auto; }
-      .nav-btn { white-space: nowrap; }
-      .grid-2, .grid-3, .chat-layout { grid-template-columns: 1fr; }
+      .nav { flex-direction: row; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+      .nav-btn { white-space: nowrap; flex-shrink: 0; }
+      .main { padding: 14px 16px 28px; }
+      .grid-2, .grid-3, .chat-layout, .promo-layout, .promo-stats { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 640px) {
+      .main { padding: 12px 12px 24px; }
+      .card { padding: 14px; }
+      .page-header h1 { font-size: 18.5px; }
+      .chat-log, .conv-items { max-block-size: clamp(260px, 48dvh, 420px); }
+    }
+
+    @media (max-width: 768px), (pointer: coarse) {
+      input[type="text"], input[type="url"], input[type="number"], input[type="password"], input[type="search"], select, textarea {
+        font-size: max(16px, 1rem);
+      }
+      .btn, .btn-sm, .subtab-btn, .nav-btn, .seg-btn {
+        min-block-size: 44px;
+      }
     }
   </style>
 </head>
@@ -991,6 +1226,9 @@
     <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
   </svg>
 
   <!-- SIDEBAR: 5 PHÂN HỆ QUẢN TRỊ -->
@@ -1391,155 +1629,47 @@
     <section id="tab-api" class="section">
       <div class="page-header">
         <div>
-          <h1>API & Kết nối Fanpage</h1>
+          <h1>API &amp; Kết nối Fanpage</h1>
           <p>Cấu hình nóng vào <code>.env</code> cục bộ (khóa bí mật được ẩn và chặn commit Git).</p>
+        </div>
+        <div class="btn-row">
+          <span id="apiDirtyBadge" class="badge badge-warn" hidden>Có thay đổi chưa lưu</span>
+          <button type="button" class="btn btn-primary" onclick="saveSettings()"><svg class="ic" aria-hidden="true"><use href="#i-save"/></svg>Lưu cấu hình</button>
         </div>
       </div>
 
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-head">
-            <h2>Cấu hình kết nối</h2>
-            <div class="btn-row">
-              <button type="button" class="btn" onclick="testLlmConn()">Test AI</button>
-              <button type="button" class="btn" onclick="testUpbaseConn()">Test Upbase AI</button>
-              <button type="button" class="btn" onclick="testVisionConn()">Test Vision</button>
-              <button type="button" class="btn btn-fb" onclick="testMetaConn()">Test Meta</button>
-              <button type="button" class="btn" onclick="testZaloConn()">Test Zalo</button>
-              <button type="button" class="btn btn-primary" onclick="saveSettings()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
-            </div>
+      <div class="hub-routing-bar">
+        <div class="btn-row" style="gap:14px;">
+          <div class="seg-group" role="group" aria-label="Chọn AI chính">
+            <button type="button" class="seg-btn" id="hubPriOpenai" aria-pressed="true" onclick="setHubPrimary('openai')">Chính: OpenAI/Groq</button>
+            <button type="button" class="seg-btn" id="hubPriUpbase" aria-pressed="false" onclick="setHubPrimary('upbase')">Chính: Upbase</button>
           </div>
+          <label class="check-inline"><input type="checkbox" id="hubFallbackChk" checked onchange="setHubFallback(this.checked)" /> Dự phòng tự động</label>
+          <div class="seg-group" id="hubModeGroup" role="group" aria-label="Chế độ AI">
+            <button type="button" class="seg-btn" data-hub-mode="auto" aria-pressed="true" onclick="setHubMode('auto')">auto</button>
+            <button type="button" class="seg-btn" data-hub-mode="live" aria-pressed="false" onclick="setHubMode('live')">live</button>
+            <button type="button" class="seg-btn" data-hub-mode="offline" aria-pressed="false" onclick="setHubMode('offline')">offline</button>
+          </div>
+        </div>
+        <button type="button" class="btn btn-sm" id="btnTestAllHub" onclick="testAllConns()">Kiểm tra tất cả cổng</button>
+      </div>
 
-          <fieldset class="field" style="border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:14px;">
-            <legend style="font-size:13px; font-weight:600; padding:0 6px;">Định tuyến AI song song (Dual-Provider)</legend>
-            <div style="display:flex; flex-direction:column; gap:6px; font-size:13.5px;">
-              <div style="display:flex; align-items:center; gap:8px;">
-                <input type="radio" id="setPrimaryOpenai" name="setLlmPrimary" value="openai" checked />
-                <label for="setPrimaryOpenai" style="margin:0; font-weight:500;">OpenAI / Groq (Hỗ trợ đầy đủ đa lượt &amp; Vision)</label>
-              </div>
-              <div style="display:flex; align-items:center; gap:8px;">
-                <input type="radio" id="setPrimaryUpbase" name="setLlmPrimary" value="upbase" />
-                <label for="setPrimaryUpbase" style="margin:0; font-weight:500;">Upbase AI (ai.upbase.vn)</label>
-              </div>
-            </div>
-            <div style="display:flex; align-items:center; gap:8px; margin-top:8px; padding-top:8px; border-top:1px dashed var(--border); font-size:13.5px;">
-              <input type="checkbox" id="setLlmFallback" checked />
-              <label for="setLlmFallback" style="margin:0;">Tự động dự phòng sang AI còn lại nếu AI chính lỗi hoặc bị chặn</label>
-            </div>
-          </fieldset>
+      <div id="connTestResult" role="status" aria-live="polite" style="margin-bottom:12px; font-size:13.5px;"></div>
+      <div class="hub-grid" id="apiHubGrid"></div>
 
-          <h3>A1. OpenAI-compatible (Groq / VPS — Chat &amp; Vision OCR)</h3>
-          <div class="grid-2">
-            <div class="field">
-              <label for="setLlmMode">Chế độ AI</label>
-              <select id="setLlmMode">
-                <option value="auto">auto (Tự dự phòng Offline)</option>
-                <option value="offline">offline (Nội bộ 100%)</option>
-                <option value="live">live (Ưu tiên API)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="setLlmModel">Model</label>
-              <input type="text" id="setLlmModel" placeholder="VD: qwen-4b" autocorrect="off" autocapitalize="none" spellcheck="false" />
-            </div>
+      <section class="card" aria-labelledby="simHubTitle">
+        <div class="card-head">
+          <div>
+            <h2 id="simHubTitle">Giả lập Webhook (Sandbox)</h2>
+            <p class="hint" style="margin:2px 0 0;">Đóng gói payload chuẩn Meta hoặc Zalo chạy qua engine (không gửi tin ra khách thật).</p>
           </div>
-          <div class="field">
-            <label for="setLlmUrl">Base URL</label>
-            <input type="text" id="setLlmUrl" placeholder="http://.../v1" autocorrect="off" autocapitalize="none" spellcheck="false" />
+          <div class="seg-group" role="group" aria-label="Chọn kênh giả lập">
+            <button type="button" class="seg-btn" id="btnSimTabMeta" aria-pressed="true" onclick="switchSimTab('meta')">Meta Messenger</button>
+            <button type="button" class="seg-btn" id="btnSimTabZalo" aria-pressed="false" onclick="switchSimTab('zalo')">Zalo Bot</button>
           </div>
-          <div class="field">
-            <label for="setVisionProvider">Vision Provider (chỉ xử lý ảnh)</label>
-            <select id="setVisionProvider" onchange="updateVisionProviderUi()">
-              <option value="auto">Tự chọn (Gemini nếu đã cấu hình)</option>
-              <option value="gemini">Google Gemini</option>
-              <option value="groq">Groq · Qwen 3.8 27B Vision</option>
-              <option value="openai_compatible">OpenAI-compatible</option>
-            </select>
-            <div class="hint" id="visionProviderHint">Groq dùng Base URL/API Key chat hiện tại nhưng chỉ đổi provider cho Vision.</div>
-          </div>
-          <div class="field">
-            <label for="setVisionModel">Vision Model (đọc ảnh SP)</label>
-            <input type="text" id="setVisionModel" placeholder="Gemini: gemini-flash-latest · Groq: qwen/qwen3.8-27b" autocorrect="off" autocapitalize="none" spellcheck="false" />
-            <div class="hint">Để trống model riêng, hệ thống chọn model mặc định phù hợp với provider.</div>
-          </div>
-          <div class="field" id="visionGeminiBaseField">
-            <label for="setVisionBaseUrl">Gemini Vision Base URL</label>
-            <input type="url" id="setVisionBaseUrl" placeholder="https://generativelanguage.googleapis.com/v1beta" autocorrect="off" autocapitalize="none" spellcheck="false" />
-          </div>
-          <div class="field" id="visionGeminiKeyField">
-            <label for="setVisionKey">Gemini API Key (chỉ dùng đọc ảnh)</label>
-            <input type="password" id="setVisionKey" placeholder="Dán key mới đã tạo lại; giữ chuỗi che nếu không đổi" autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false" />
-            <div class="hint">Không dùng lại key đã dán trong chat. Key được che khi tải cấu hình và không dùng cho hội thoại.</div>
-          </div>
-          <div class="field">
-            <label for="setLlmKey">API Key (OpenAI / Groq)</label>
-            <input type="text" id="setLlmKey" placeholder="Nhập key mới (giữ nguyên chuỗi che nếu không đổi)" autocorrect="off" autocapitalize="none" spellcheck="false" />
-          </div>
-          <div class="grid-2">
-            <div class="field">
-              <label for="setCompactAfter">Tự nén sau (tin · 0 = tắt)</label>
-              <input type="number" id="setCompactAfter" min="0" step="2" value="6" />
-              <div class="hint">4B: 6 · 7–14B: 10–12 · Lớn: 20+</div>
-            </div>
-            <div class="field">
-              <label for="setCompactKeep">Giữ gần nhất (tin)</label>
-              <input type="number" id="setCompactKeep" min="2" step="2" value="4" />
-              <div class="hint">Mặc định 4 tin (2 lượt)</div>
-            </div>
-          </div>
-
-          <h3 style="margin-top:16px;">A2. Upbase Managed AI (ai.upbase.vn)</h3>
-          <div class="field">
-            <label for="setUpbaseUrl">Upbase Base URL</label>
-            <input type="url" id="setUpbaseUrl" placeholder="https://ai.upbase.vn/v1" autocorrect="off" autocapitalize="none" spellcheck="false" />
-          </div>
-          <div class="field">
-            <label for="setUpbaseKey">Upbase AI Key (tạo từ /v1/clients)</label>
-            <input type="text" id="setUpbaseKey" placeholder="Dán Key AI tạo bước 1 (giữ nguyên chuỗi che nếu không đổi)" autocorrect="off" autocapitalize="none" spellcheck="false" />
-          </div>
-
-          <h3 style="margin-top:16px;">B. Facebook Fanpage (Meta Webhook)</h3>
-          <div class="field">
-            <label for="setMetaVerify">Verify Token</label>
-            <input type="text" id="setMetaVerify" placeholder="Chuỗi xác minh khớp Meta Developer" />
-          </div>
-          <div class="field">
-            <label for="setMetaToken">Page Access Token</label>
-            <input type="text" id="setMetaToken" placeholder="Dán Page Access Token" />
-          </div>
-
-          <h3 style="margin-top:16px;">C. Zalo Bot cá nhân (Bot Platform)</h3>
-          <div class="field">
-            <label for="setZaloToken">Bot Token</label>
-            <input type="text" id="setZaloToken" placeholder="Dán Bot Token ở bot.zaloplatforms.com" autocorrect="off" autocapitalize="none" spellcheck="false" />
-          </div>
-          <div class="field">
-            <label for="setZaloSecret">Webhook Secret Token</label>
-            <input type="text" id="setZaloSecret" placeholder="Chuỗi tự đặt, khớp ô Secret Token bên Zalo (8-256 ký tự)" autocorrect="off" autocapitalize="none" spellcheck="false" />
-          </div>
-          <div class="field">
-            <label for="setZaloWebhookUrl">Webhook URL công khai</label>
-            <input type="text" id="setZaloWebhookUrl" placeholder="https://…/webhook/zalo — dán đúng link này vào trang quản lý Bot" />
-            <p class="hint" style="margin:6px 0 0;">Link phải là HTTPS công khai (qua tunnel) kết thúc bằng <code>/webhook/zalo</code>. Lưu cấu hình rồi bấm Test Zalo; muốn server tự đăng ký webhook với Zalo thì gọi nút dưới sau khi lưu.</p>
-            <div class="btn-row" style="margin-top:8px;">
-              <button type="button" class="btn" onclick="setZaloWebhook()">Đăng ký Webhook với Zalo</button>
-            </div>
-          </div>
-
-          <h3 style="margin-top:16px;">D. Google Sheets (Tùy chọn)</h3>
-          <div class="field" style="margin-bottom:0;">
-            <label for="setGsheetId">Spreadsheet ID</label>
-            <input type="text" id="setGsheetId" placeholder="ID giữa /d/ và /edit" />
-          </div>
-          <div id="connTestResult" role="status" aria-live="polite" style="margin-top:12px; font-size:13.5px;"></div>
         </div>
 
-        <div class="card">
-          <div class="card-head">
-            <h2>Giả lập Meta Webhook</h2>
-            <span class="badge badge-fb">POST /api/webhook/simulate</span>
-          </div>
-          <p class="hint" style="margin:0 0 12px;">Đóng gói đúng payload JSON chuẩn Facebook gửi vào Webhook và kiểm tra chốt chặn lặp tin <code>is_echo</code> (không gửi tin ra Fanpage thật).</p>
+        <div id="simMetaPanel">
           <div class="grid-2">
             <div class="field">
               <label for="simSenderId">ID khách Facebook (PSID)</label>
@@ -1555,27 +1685,22 @@
           </div>
           <div class="field">
             <label for="simText">Nội dung khách nhắn vào Fanpage</label>
-            <input type="text" id="simText" value="Xin chào, tư vấn giúp mình sản phẩm" placeholder="Nhập tin nhắn giả lập... (Enter để bắn)" onkeydown="if(event.key==='Enter') simulateWebhook()" />
+            <input type="text" id="simText" value="Xin chào, tư vấn giúp mình sản phẩm" placeholder="Nhập tin nhắn giả lập... (Enter để bắn)" />
           </div>
           <div class="field">
             <label for="simImageUrl">Link ảnh đính kèm (tùy chọn)</label>
             <input type="text" id="simImageUrl" placeholder="https://... (để trống nếu chỉ nhắn chữ)" />
           </div>
           <div class="btn-row">
-            <button class="btn btn-fb" id="btnSimWebhook" onclick="simulateWebhook()"><svg class="ic"><use href="#i-play"/></svg>Bắn Webhook giả lập</button>
-            <button class="btn" onclick="document.getElementById('simIsEcho').value='true'; simulateWebhook();">Thử chặn is_echo</button>
-            <button class="btn" onclick="simulateWebhookSticker()">Thử gửi Sticker</button>
+            <button type="button" class="btn btn-fb" id="btnSimWebhook" onclick="simulateWebhook()"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>Bắn Webhook giả lập</button>
+            <button type="button" class="btn" onclick="document.getElementById('simIsEcho').value='true'; simulateWebhook();">Thử chặn is_echo</button>
+            <button type="button" class="btn" onclick="simulateWebhookSticker()">Thử gửi Sticker</button>
           </div>
           <div id="simSummary" role="status" aria-live="polite" style="margin-top:12px; font-size:13.5px;"></div>
           <pre class="code-box" id="simOutput">Chưa bắn thử Webhook.</pre>
         </div>
 
-        <div class="card" style="margin-top:16px;">
-          <div class="card-head">
-            <h2>Giả lập Zalo Bot Webhook</h2>
-            <span class="badge badge-fb">POST /api/webhook/zalo/simulate</span>
-          </div>
-          <p class="hint" style="margin:0 0 12px;">Đóng gói update chuẩn Zalo Bot (<code>message.text.received</code>) và chạy qua engine (không gửi tin thật ra Zalo).</p>
+        <div id="simZaloPanel" hidden>
           <div class="grid-2">
             <div class="field">
               <label for="simZaloChatId">Chat ID khách Zalo</label>
@@ -1588,15 +1713,40 @@
           </div>
           <div class="field">
             <label for="simZaloText">Nội dung khách nhắn qua Zalo</label>
-            <input type="text" id="simZaloText" value="Xin chào, tư vấn giúp mình sản phẩm" placeholder="Nhập tin nhắn giả lập... (Enter để bắn)" onkeydown="if(event.key==='Enter') simulateZaloWebhook()" />
+            <input type="text" id="simZaloText" value="Xin chào, tư vấn giúp mình sản phẩm" placeholder="Nhập tin nhắn giả lập... (Enter để bắn)" />
           </div>
           <div class="btn-row">
-            <button class="btn btn-fb" id="btnSimZalo" onclick="simulateZaloWebhook()"><svg class="ic"><use href="#i-play"/></svg>Bắn Zalo giả lập</button>
+            <button type="button" class="btn btn-zalo" id="btnSimZalo" onclick="simulateZaloWebhook()"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>Bắn Zalo giả lập</button>
           </div>
           <div id="simZaloSummary" role="status" aria-live="polite" style="margin-top:12px; font-size:13.5px;"></div>
           <pre class="code-box" id="simZaloOutput">Chưa bắn thử Zalo Webhook.</pre>
         </div>
-      </div>
+      </section>
+
+      <dialog id="apiConfigDrawer" class="drawer" aria-labelledby="apiDrawerTitle">
+        <div class="drawer-inner">
+          <div class="drawer-head">
+            <div>
+              <h2 id="apiDrawerTitle" tabindex="-1">Cấu hình cổng</h2>
+              <div id="apiDrawerSub" class="card-head-sub"></div>
+            </div>
+            <button type="button" class="btn btn-icon btn-sm" onclick="closeApiDrawer()" aria-label="Đóng ngăn kéo">
+              <svg class="ic" aria-hidden="true"><use href="#i-close"/></svg>
+            </button>
+          </div>
+          <form class="drawer-body" id="apiDrawerForm" onsubmit="event.preventDefault(); saveApiDrawer();">
+            <div id="apiDrawerFields"></div>
+            <div id="apiDrawerStatus" class="inline-status" role="status" aria-live="polite" hidden></div>
+          </form>
+          <div class="drawer-foot">
+            <button type="button" class="btn" id="apiDrawerTestBtn" onclick="testFromApiDrawer()">Test kết nối</button>
+            <div class="btn-row">
+              <button type="button" class="btn" onclick="closeApiDrawer()">Hủy</button>
+              <button type="submit" form="apiDrawerForm" class="btn btn-primary" id="apiDrawerSaveBtn">Lưu cấu hình</button>
+            </div>
+          </div>
+        </div>
+      </dialog>
     </section>
 
     <!-- ================================================================= -->
@@ -1623,39 +1773,52 @@
       <div id="sub-history-chats" class="subpanel active">
         <div class="toolbar">
           <div class="toolbar-left">
+            <label for="channelFilter" class="sr-only">Lọc theo kênh</label>
             <select id="channelFilter" onchange="loadConversations()">
               <option value="all">Tất cả kênh</option>
+              <option value="zalo">Zalo</option>
               <option value="messenger">Messenger</option>
               <option value="web">Web API</option>
             </select>
-            <input type="text" id="newSessionUserId" placeholder="ID khách thử (VD: fb_khach_01)" style="max-width:260px;" onkeydown="if(event.key==='Enter') startNewTestThread()" />
-            <button class="btn" onclick="startNewTestThread()"><svg class="ic"><use href="#i-plus"/></svg>Luồng test</button>
+            <form class="row-actions" onsubmit="event.preventDefault(); startNewTestThread()">
+              <label for="newSessionUserId" class="sr-only">ID khách thử</label>
+              <input type="text" id="newSessionUserId" placeholder="ID khách thử (VD: fb_khach_01)" style="max-width:260px;" />
+              <button type="submit" id="newSessionBtn" class="btn"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Luồng test</button>
+            </form>
           </div>
         </div>
 
         <div class="chat-layout">
-          <div class="conv-list">
-            <div style="padding:11px 13px; border-bottom:1px solid var(--border); font-weight:600; font-size:13.5px;">
-              Khách hàng (<span id="convCountLabel">0</span>)
+          <aside class="conv-list" aria-label="Danh sách khách hàng">
+            <div class="conv-head">
+              <div class="conv-head-row">
+                <span>Khách hàng (<span id="convCountLabel">0</span>)</span>
+              </div>
+              <div class="conv-search-row">
+                <label for="convSearchInput" class="sr-only">Tìm khách theo tên hoặc ID</label>
+                <input type="search" id="convSearchInput" placeholder="Tìm tên khách, ID hoặc tin nhắn..." oninput="renderConversationList()" />
+              </div>
             </div>
             <div class="conv-items" id="convItems"></div>
-          </div>
+          </aside>
 
-          <div class="chat-pane" id="chatPane">
+          <section class="chat-pane" id="chatPane" aria-labelledby="activeUserLabel">
             <div class="chat-pane-head">
-              <div>
-                <strong id="activeUserLabel" style="font-size:14.5px;">Chưa chọn khách</strong>
-                <span class="badge badge-fb" id="activeChannelBadge" style="margin-left:6px;">messenger</span>
+              <div class="chat-head-id">
+                <h2 id="activeUserLabel" style="margin:0; font-size:14.5px; font-weight:700;">Chưa chọn khách</h2>
+                <span class="badge badge-fb" id="activeChannelBadge">messenger</span>
+                <span class="badge badge-warn" id="activeOrderBadge" hidden>Đang đặt đơn</span>
               </div>
               <div class="row-actions">
-                <button class="btn btn-icon btn-sm" onclick="resetActiveOrderState()" title="Reset phiên đặt đơn & bộ nhớ ngắn" aria-label="Reset phiên">
-                  <svg class="ic"><use href="#i-rotate"/></svg>
+                <button type="button" id="resetOrderBtn" class="btn btn-icon btn-sm" onclick="resetActiveOrderState()" title="Reset phiên đặt đơn & bộ nhớ ngắn" aria-label="Reset phiên">
+                  <svg class="ic" aria-hidden="true"><use href="#i-rotate"/></svg>
                 </button>
-                <button class="btn btn-icon btn-sm btn-danger" onclick="deleteActiveConversation()" title="Xóa lịch sử khách này" aria-label="Xóa hội thoại">
-                  <svg class="ic"><use href="#i-trash"/></svg>
+                <button type="button" id="deleteConvBtn" class="btn btn-icon btn-sm btn-danger" onclick="deleteActiveConversation()" title="Xóa lịch sử khách này" aria-label="Xóa hội thoại">
+                  <svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>
                 </button>
               </div>
             </div>
+            <div class="context-pill-bar" id="contextPillBar" hidden></div>
             <div id="compactSummaryBar" style="display:none; padding:7px 14px; background:var(--accent-soft); border-bottom:1px solid #bfe3dc; color:var(--accent); font-size:12.5px; font-weight:600;"></div>
 
             <div class="chat-log" id="chatLog">
@@ -1672,22 +1835,27 @@
                 </div>
               </div>
               <button type="button" class="btn btn-icon btn-sm" id="chatImageRemoveBtn" onclick="clearPendingChatImage()" title="Gỡ ảnh" aria-label="Gỡ ảnh đính kèm">
-                <svg class="ic"><use href="#i-close"/></svg>
+                <svg class="ic" aria-hidden="true"><use href="#i-close"/></svg>
               </button>
             </div>
             <div class="chat-send-status" id="chatSendStatus" role="status" aria-live="polite" hidden></div>
-            <div class="chat-composer" id="chatComposer">
+            <form class="chat-composer" id="chatComposer" onsubmit="event.preventDefault(); sendTestMessage();">
               <input type="file" id="chatImageFile" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden onchange="onSelectChatImage(event)" />
               <button type="button" class="btn btn-icon" id="chatImageBtn" onclick="document.getElementById('chatImageFile').click()" title="Đính kèm JPEG, PNG hoặc WebP (tối đa 4 MB)" aria-label="Đính kèm ảnh sản phẩm">
-                <svg class="ic"><use href="#i-image"/></svg>
+                <svg class="ic" aria-hidden="true"><use href="#i-image"/></svg>
               </button>
-              <input type="text" id="chatInput" placeholder="Nhập tin nhắn hoặc gửi ảnh (Enter để gửi)" onkeydown="if(event.key==='Enter' && !event.shiftKey) { event.preventDefault(); sendTestMessage(); }" />
-              <button class="btn btn-icon btn-primary" id="chatSendBtn" onclick="sendTestMessage()" title="Gửi tin (Enter)" aria-label="Gửi tin">
-                <svg class="ic"><use href="#i-send"/></svg>
+              <label for="chatInput" class="sr-only">Nhập tin nhắn hoặc gửi ảnh</label>
+              <input type="text" id="chatInput" placeholder="Nhập tin nhắn hoặc gửi ảnh (Enter để gửi)" />
+              <button type="submit" class="btn btn-icon btn-primary" id="chatSendBtn" title="Gửi tin (Enter)" aria-label="Gửi tin">
+                <svg class="ic" aria-hidden="true"><use href="#i-send"/></svg>
               </button>
+            </form>
+            <div class="composer-hint-bar">
+              <span>JPEG / PNG / WebP · tối đa 4 MB · có thể kéo-thả hoặc dán ảnh</span>
+              <span id="sandboxWarning" class="sandbox-warn" hidden>Chế độ test nội bộ — không gửi ra Zalo/Messenger thật</span>
             </div>
-            <div class="hint" style="padding:0 12px 8px; margin:0;">JPEG / PNG / WebP · tối đa 4 MB · có thể kéo-thả hoặc dán ảnh</div>
-          </div>
+            <div class="sr-only" id="convLiveAnnouncer" aria-live="polite"></div>
+          </section>
         </div>
       </div>
 
@@ -1943,13 +2111,13 @@
 
       <div id="sub-graph-flow" class="subpanel active">
         <div class="card" style="padding:0; overflow:hidden; margin-bottom:0;">
-          <iframe id="graphFrame" src="/graph?embed=1" title="Live Execution Graph" style="width:100%; height:calc(100vh - 168px); min-height:640px; border:0; display:block; background:#ffffff;"></iframe>
+          <iframe id="graphFrame" src="/graph?embed=1" title="Live Execution Graph" style="width:100%; height:clamp(460px, calc(100dvh - 160px), 860px); border:0; display:block; background:#ffffff;"></iframe>
         </div>
       </div>
 
       <div id="sub-graph-aimap" class="subpanel">
         <div class="card" style="padding:0; overflow:hidden; margin-bottom:0;">
-          <iframe id="aiMapFrame" src="/ai-map?embed=1" title="Sơ đồ AI &amp; Cấu hình Live" style="width:100%; height:calc(100vh - 168px); min-height:640px; border:0; display:block; background:#ffffff;"></iframe>
+          <iframe id="aiMapFrame" src="/ai-map?embed=1" title="Sơ đồ AI &amp; Cấu hình Live" style="width:100%; height:clamp(460px, calc(100dvh - 160px), 860px); border:0; display:block; background:#ffffff;"></iframe>
         </div>
       </div>
     </section>
@@ -2122,7 +2290,13 @@
       promotions: {},
       conversations: [],
       activeUserId: "",
+      renderedUserId: "",
       activeChannel: "messenger",
+      testSeq: 1001,
+      settings: null,
+      settingsDirty: false,
+      connStatuses: {},
+      apiDrawerKey: "",
       editingQaId: null,
       editingSku: null,
       qaTestResults: {},
@@ -2222,7 +2396,8 @@
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
     function fmtVnd(n) {
@@ -2996,6 +3171,149 @@
     }
 
     /* ==================== PHÂN HỆ 4: API & KẾT NỐI ==================== */
+    function _setSettingsDirty(flag) {
+      state.settingsDirty = Boolean(flag);
+      const b = document.getElementById("apiDirtyBadge");
+      if (b) b.hidden = !state.settingsDirty;
+    }
+
+    function _syncHubRoutingUi() {
+      const s = state.settings || {};
+      const pri = s.LLM_PRIMARY_PROVIDER === "upbase" ? "upbase" : "openai";
+      const mode = s.LLM_MODE || "auto";
+      document.getElementById("hubPriOpenai")?.setAttribute("aria-pressed", String(pri === "openai"));
+      document.getElementById("hubPriUpbase")?.setAttribute("aria-pressed", String(pri === "upbase"));
+      const fbChk = document.getElementById("hubFallbackChk");
+      if (fbChk) fbChk.checked = s.LLM_FALLBACK_ENABLED !== false;
+      document.querySelectorAll("[data-hub-mode]").forEach(btn => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.hubMode === mode));
+      });
+    }
+
+    function setHubPrimary(pri) {
+      if (!state.settings) return;
+      state.settings.LLM_PRIMARY_PROVIDER = pri === "upbase" ? "upbase" : "openai";
+      _setSettingsDirty(true);
+      _syncHubRoutingUi();
+      renderApiHub();
+    }
+
+    function setHubFallback(checked) {
+      if (!state.settings) return;
+      state.settings.LLM_FALLBACK_ENABLED = Boolean(checked);
+      _setSettingsDirty(true);
+    }
+
+    function setHubMode(mode) {
+      if (!state.settings) return;
+      state.settings.LLM_MODE = mode;
+      _setSettingsDirty(true);
+      _syncHubRoutingUi();
+      renderApiHub();
+    }
+
+    function _hubBadgeHtml(tone, text) {
+      const cls = tone === "ok" ? "badge-ok" : tone === "warn" ? "badge-warn" : tone === "danger" ? "badge-danger" : "badge-muted";
+      return `<span class="badge ${cls}"><span class="dot" aria-hidden="true"></span>${esc(text)}</span>`;
+    }
+
+    function _secretInputHtml(key, id, label, placeholder, hint = "") {
+      const val = state.settings?.[key] || "";
+      return `<div class="field">` +
+        `<label for="${id}">${label}</label>` +
+        `<div class="secret-wrap">` +
+          `<input type="password" id="${id}" data-drawer-key="${key}" value="${esc(val)}" placeholder="${esc(placeholder)}" autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false" />` +
+          `<button type="button" class="btn btn-icon" data-toggle-secret="${id}" aria-pressed="false" aria-label="Hiện ${esc(label)}" title="Hiện/ẩn khóa bí mật">` +
+            `<svg class="ic" aria-hidden="true"><use href="#i-eye"/></svg>` +
+          `</button>` +
+        `</div>` +
+        (hint ? `<div class="hint">${hint}</div>` : "") +
+      `</div>`;
+    }
+
+    function _textInputHtml(key, id, label, placeholder, type = "text", hint = "") {
+      const val = state.settings?.[key] ?? "";
+      return `<div class="field">` +
+        `<label for="${id}">${label}</label>` +
+        `<input type="${type}" id="${id}" data-drawer-key="${key}" value="${esc(val)}" placeholder="${esc(placeholder)}" autocorrect="off" autocapitalize="none" spellcheck="false" />` +
+        (hint ? `<div class="hint">${hint}</div>` : "") +
+      `</div>`;
+    }
+
+    function renderApiHub() {
+      const grid = document.getElementById("apiHubGrid");
+      if (!grid || !state.settings) return;
+      const s = state.settings;
+      const openaiOk = Boolean(s.LLM_BASE_URL && (s.LLM_API_KEY_SET || s.LLM_API_KEY));
+      const upbaseOk = Boolean(s.UPBASE_BASE_URL && (s.UPBASE_API_KEY_SET || s.UPBASE_API_KEY));
+      const vp = s.VISION_PROVIDER || "auto";
+      const visionOk = vp === "gemini"
+        ? Boolean(s.VISION_API_KEY_SET || s.VISION_API_KEY)
+        : (vp === "groq" ? openaiOk : Boolean(s.VISION_API_KEY_SET || s.VISION_API_KEY || openaiOk));
+      const metaOk = Boolean(s.META_VERIFY_TOKEN && (s.META_PAGE_ACCESS_TOKEN_SET || s.META_PAGE_ACCESS_TOKEN));
+      const metaHmac = Boolean(s.META_APP_SECRET_SET || s.META_APP_SECRET);
+      const zaloOk = Boolean(s.ZALO_BOT_CONFIGURED || ((s.ZALO_BOT_TOKEN_SET || s.ZALO_BOT_TOKEN) && (s.ZALO_BOT_WEBHOOK_SECRET_SET || s.ZALO_BOT_WEBHOOK_SECRET) && s.ZALO_BOT_WEBHOOK_URL));
+      const sheetOk = Boolean(s.GSHEET_CONFIGURED || s.GSHEET_ID);
+
+      const cards = [
+        {
+          key: "openai", title: "OpenAI / Groq Chat", desc: "Lõi hội thoại đa lượt & dự phòng",
+          tone: openaiOk ? "ok" : "muted",
+          badge: openaiOk ? (s.LLM_PRIMARY_PROVIDER === "openai" ? "AI chính" : "Dự phòng") : "Chưa cấu hình",
+          lines: [`Model: ${s.LLM_MODEL || "Chưa đặt"}`, `URL: ${s.LLM_BASE_URL || "Chưa đặt"}`],
+          testFn: "testLlmConn('openai')",
+        },
+        {
+          key: "upbase", title: "Upbase Managed AI", desc: "Cụm AI doanh nghiệp ai.upbase.vn",
+          tone: upbaseOk ? "ok" : "muted",
+          badge: upbaseOk ? (s.LLM_PRIMARY_PROVIDER === "upbase" ? "AI chính" : "Dự phòng") : "Chưa cấu hình",
+          lines: [`URL: ${s.UPBASE_BASE_URL || "https://ai.upbase.vn/v1"}`, `Key: ${(s.UPBASE_API_KEY_SET || s.UPBASE_API_KEY) ? "Đã lưu (đã che)" : "Chưa nhập"}`],
+          testFn: "testUpbaseConn()",
+        },
+        {
+          key: "vision", title: "Vision OCR", desc: "Nhận diện bao bì & mã vạch từ ảnh",
+          tone: visionOk ? "ok" : "warn",
+          badge: visionOk ? `Sẵn sàng (${vp})` : "Thiếu khóa Vision",
+          lines: [`Provider: ${vp} (thực chạy: ${s.EFFECTIVE_VISION_PROVIDER || vp})`, `Model: ${s.VISION_MODEL || s.EFFECTIVE_VISION_MODEL || "Mặc định"}`],
+          testFn: "testVisionConn()",
+        },
+        {
+          key: "meta", title: "Facebook Fanpage (Meta)", desc: "Nhận/gửi Messenger qua POST /webhook",
+          tone: metaOk ? (metaHmac ? "ok" : "warn") : "muted",
+          badge: metaOk ? (metaHmac ? "Sẵn sàng + HMAC" : "Sẵn sàng (chưa HMAC)") : "Chưa kết nối",
+          lines: [`Verify Token: ${s.META_VERIFY_TOKEN || "Chưa đặt"}`, `HMAC App Secret: ${metaHmac ? "Đã bật" : "Chưa bật"}`],
+          testFn: "testMetaConn()",
+        },
+        {
+          key: "zalo", title: "Zalo Bot Platform", desc: "Kênh chăm sóc khách qua POST /webhook/zalo",
+          tone: zaloOk ? "ok" : "muted",
+          badge: zaloOk ? "Sẵn sàng" : "Thiếu Token / URL",
+          lines: [`Webhook: ${s.ZALO_BOT_WEBHOOK_URL || "Chưa đặt"}`, `Secret: ${(s.ZALO_BOT_WEBHOOK_SECRET_SET || s.ZALO_BOT_WEBHOOK_SECRET) ? "Đã lưu" : "Chưa nhập"}`],
+          testFn: "testZaloConn()",
+        },
+        {
+          key: "storage", title: "Google Sheets & Bộ nhớ", desc: "Đồng bộ đơn bất đồng bộ & Auto-Compact",
+          tone: sheetOk ? "ok" : "muted",
+          badge: sheetOk ? "Sheets đã nối" : "Chưa nối Sheets",
+          lines: [`Auto-Compact: sau ${s.COMPACT_AFTER_MESSAGES ?? 6} tin (giữ ${s.COMPACT_KEEP_RECENT ?? 4})`, `Sheet ID: ${s.GSHEET_ID ? s.GSHEET_ID : "Chưa đặt"}`],
+          testFn: "",
+        },
+      ];
+
+      grid.innerHTML = cards.map(c => {
+        const st = state.connStatuses[c.key];
+        return `<article class="hub-card">` +
+          `<div class="hub-card-top"><div><h3>${c.title}</h3><div class="hub-card-desc">${c.desc}</div></div>${_hubBadgeHtml(c.tone, c.badge)}</div>` +
+          `<div class="hub-meta">${c.lines.map(l => `<span>${esc(l)}</span>`).join("")}</div>` +
+          (st ? `<div style="font-size:12.5px;">${_hubBadgeHtml(st.ok ? "ok" : "warn", st.ok ? "OK" : "Cảnh báo")} <span style="color:var(--muted);">${esc(st.message)}</span></div>` : "") +
+          `<div class="hub-card-foot">` +
+            (c.testFn ? `<button type="button" class="btn btn-sm" onclick="${c.testFn}">Test nhanh</button>` : `<span class="hint">Cấu hình nội bộ</span>`) +
+            `<button type="button" class="btn btn-sm btn-primary" onclick="openApiDrawer('${c.key}')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>Cấu hình</button>` +
+          `</div>` +
+        `</article>`;
+      }).join("");
+    }
+
     function updateVisionProviderUi() {
       const provider = document.getElementById("setVisionProvider")?.value || "auto";
       const modelInput = document.getElementById("setVisionModel");
@@ -3021,32 +3339,144 @@
       }
     }
 
+    function openApiDrawer(key) {
+      if (!state.settings) return;
+      state.apiDrawerKey = key;
+      const s = state.settings;
+      const vp = s.VISION_PROVIDER || "auto";
+      let title = "Cấu hình cổng";
+      let sub = "";
+      let fieldsHtml = "";
+      let testKey = key;
+
+      if (key === "openai") {
+        title = "OpenAI / Groq Chat";
+        sub = "Base URL, Model và API Key cho luồng OpenAI-compatible.";
+        fieldsHtml =
+          _textInputHtml("LLM_BASE_URL", "setLlmUrl", "Base URL (OpenAI / Groq)", "http://.../v1", "url") +
+          _textInputHtml("LLM_MODEL", "setLlmModel", "Model Chat", "VD: qwen-4b") +
+          _secretInputHtml("LLM_API_KEY", "setLlmKey", "API Key (OpenAI / Groq)", "Nhập key mới (giữ chuỗi che nếu không đổi)");
+      } else if (key === "upbase") {
+        title = "Upbase Managed AI";
+        sub = "Endpoint và khóa doanh nghiệp ai.upbase.vn.";
+        fieldsHtml =
+          _textInputHtml("UPBASE_BASE_URL", "setUpbaseUrl", "Upbase Base URL", "https://ai.upbase.vn/v1", "url") +
+          _secretInputHtml("UPBASE_API_KEY", "setUpbaseKey", "Upbase AI Key (tạo từ /v1/clients)", "Dán Key AI (giữ chuỗi che nếu không đổi)");
+      } else if (key === "vision") {
+        title = "Vision OCR (Đọc ảnh sản phẩm)";
+        sub = "Hoạt động độc lập với AI Chat chính.";
+        fieldsHtml =
+          `<div class="field">` +
+            `<label for="setVisionProvider">Vision Provider (chỉ xử lý ảnh)</label>` +
+            `<select id="setVisionProvider" data-drawer-key="VISION_PROVIDER" onchange="updateVisionProviderUi()">` +
+              `<option value="auto" ${vp === "auto" ? "selected" : ""}>Tự chọn (Gemini nếu đã cấu hình)</option>` +
+              `<option value="gemini" ${vp === "gemini" ? "selected" : ""}>Google Gemini</option>` +
+              `<option value="groq" ${vp === "groq" ? "selected" : ""}>Groq · Qwen 3.8 27B Vision</option>` +
+              `<option value="openai_compatible" ${vp === "openai_compatible" ? "selected" : ""}>OpenAI-compatible</option>` +
+            `</select>` +
+            `<div class="hint" id="visionProviderHint"></div>` +
+          `</div>` +
+          `<div class="field">` +
+            `<label for="setVisionModel">Vision Model (đọc ảnh SP)</label>` +
+            `<input type="text" id="setVisionModel" data-drawer-key="VISION_MODEL" value="${esc(s.VISION_MODEL || "")}" placeholder="Gemini: gemini-flash-latest · Groq: qwen/qwen3.8-27b" autocorrect="off" autocapitalize="none" spellcheck="false" />` +
+            `<div class="hint">Để trống model riêng để dùng mặc định theo provider.</div>` +
+          `</div>` +
+          _textInputHtml("VISION_BASE_URL", "setVisionBaseUrl", "Gemini Vision Base URL", "https://generativelanguage.googleapis.com/v1beta", "url") +
+          _secretInputHtml("VISION_API_KEY", "setVisionKey", "Gemini API Key (chỉ dùng đọc ảnh)", "Dán key mới; giữ chuỗi che nếu không đổi", "Key được che khi tải cấu hình và không dùng cho hội thoại.");
+      } else if (key === "meta") {
+        title = "Facebook Fanpage (Meta Webhook)";
+        sub = "Endpoint nhận tin: POST /webhook";
+        fieldsHtml =
+          _textInputHtml("META_VERIFY_TOKEN", "setMetaVerify", "Verify Token", "Chuỗi xác minh khớp Meta Developer") +
+          _secretInputHtml("META_PAGE_ACCESS_TOKEN", "setMetaToken", "Page Access Token", "Dán Page Access Token") +
+          _secretInputHtml("META_APP_SECRET", "setMetaAppSecret", "App Secret (Xác thực HMAC X-Hub-Signature-256)", "Tùy chọn — bật để xác thực chữ ký POST /webhook");
+      } else if (key === "zalo") {
+        title = "Zalo Bot Platform";
+        sub = "Endpoint nhận tin: POST /webhook/zalo";
+        fieldsHtml =
+          _secretInputHtml("ZALO_BOT_TOKEN", "setZaloToken", "Bot Token", "Dán Bot Token ở bot.zaloplatforms.com") +
+          _secretInputHtml("ZALO_BOT_WEBHOOK_SECRET", "setZaloSecret", "Webhook Secret Token", "Chuỗi tự đặt khớp ô Secret Token bên Zalo (8-256 ký tự)") +
+          _textInputHtml("ZALO_BOT_WEBHOOK_URL", "setZaloWebhookUrl", "Webhook URL công khai", "https://…/webhook/zalo", "url", "Link HTTPS công khai kết thúc bằng /webhook/zalo.") +
+          `<div class="btn-row" style="margin-top:8px;"><button type="button" class="btn btn-zalo btn-sm" onclick="setZaloWebhook()">Đăng ký Webhook với Zalo</button></div>`;
+      } else if (key === "storage") {
+        title = "Google Sheets &amp; Bộ nhớ hội thoại";
+        sub = "Ngưỡng nén tin cũ (Auto-Compact) và đồng bộ đơn hàng.";
+        testKey = "";
+        fieldsHtml =
+          `<div class="grid-2">` +
+            _textInputHtml("COMPACT_AFTER_MESSAGES", "setCompactAfter", "Tự nén sau (tin · 0 = tắt)", "6", "number", "4B: 6 · 7–14B: 10–12 · Lớn: 20+") +
+            _textInputHtml("COMPACT_KEEP_RECENT", "setCompactKeep", "Giữ gần nhất (tin)", "4", "number", "Mặc định 4 tin (2 lượt)") +
+          `</div>` +
+          `<div class="section-divider"><h3>Google Sheets (Tùy chọn)</h3>` +
+            _textInputHtml("GSHEET_ID", "setGsheetId", "Spreadsheet ID", "ID giữa /d/ và /edit") +
+          `</div>`;
+      }
+
+      document.getElementById("apiDrawerTitle").innerHTML = title;
+      document.getElementById("apiDrawerSub").textContent = sub;
+      document.getElementById("apiDrawerFields").innerHTML = fieldsHtml;
+      if (key === "vision") updateVisionProviderUi();
+
+      const testBtn = document.getElementById("apiDrawerTestBtn");
+      testBtn.hidden = !testKey;
+      const stEl = document.getElementById("apiDrawerStatus");
+      const st = state.connStatuses[key];
+      if (st) {
+        stEl.innerHTML = `${_hubBadgeHtml(st.ok ? "ok" : "warn", st.ok ? "OK" : "Cảnh báo")}<span>${esc(st.message)}</span>`;
+        stEl.hidden = false;
+      } else {
+        stEl.hidden = true;
+      }
+      const dlg = document.getElementById("apiConfigDrawer");
+      if (!dlg.open) dlg.showModal();
+      document.getElementById("apiDrawerTitle").focus();
+    }
+
+    function closeApiDrawer() {
+      const dlg = document.getElementById("apiConfigDrawer");
+      if (dlg?.open) dlg.close();
+    }
+
+    function _syncDrawerInputsIntoState() {
+      if (!state.settings) return;
+      document.querySelectorAll("#apiDrawerFields [data-drawer-key]").forEach(el => {
+        const k = el.dataset.drawerKey;
+        state.settings[k] = el.type === "number" ? Number(el.value || 0) : el.value.trim();
+      });
+    }
+
+    async function saveApiDrawer() {
+      _syncDrawerInputsIntoState();
+      const ok = await saveSettings();
+      if (ok) closeApiDrawer();
+    }
+
+    async function testFromApiDrawer() {
+      const key = state.apiDrawerKey;
+      if (key === "openai") await testLlmConn("openai");
+      else if (key === "upbase") await testUpbaseConn();
+      else if (key === "vision") await testVisionConn();
+      else if (key === "meta") await testMetaConn();
+      else if (key === "zalo") await testZaloConn();
+    }
+
+    function switchSimTab(tab) {
+      const isZalo = tab === "zalo";
+      document.getElementById("btnSimTabMeta")?.setAttribute("aria-pressed", String(!isZalo));
+      document.getElementById("btnSimTabZalo")?.setAttribute("aria-pressed", String(isZalo));
+      const mPanel = document.getElementById("simMetaPanel");
+      const zPanel = document.getElementById("simZaloPanel");
+      if (mPanel) mPanel.hidden = isZalo;
+      if (zPanel) zPanel.hidden = !isZalo;
+    }
+
     async function loadSettings() {
       try {
         const s = await api("/api/settings");
-        const pri = s.LLM_PRIMARY_PROVIDER === "upbase" ? "upbase" : "openai";
-        document.getElementById("setPrimaryOpenai").checked = pri === "openai";
-        document.getElementById("setPrimaryUpbase").checked = pri === "upbase";
-        document.getElementById("setLlmFallback").checked = s.LLM_FALLBACK_ENABLED !== false;
-        document.getElementById("setLlmMode").value = s.LLM_MODE || "auto";
-        document.getElementById("setLlmModel").value = s.LLM_MODEL || "";
-        document.getElementById("setVisionProvider").value = s.VISION_PROVIDER || "auto";
-        document.getElementById("setVisionModel").value = s.VISION_MODEL || "";
-        updateVisionProviderUi();
-        document.getElementById("setVisionBaseUrl").value = s.VISION_BASE_URL || "";
-        document.getElementById("setVisionKey").value = s.VISION_API_KEY || "";
-        document.getElementById("setLlmUrl").value = s.LLM_BASE_URL || "";
-        document.getElementById("setLlmKey").value = s.LLM_API_KEY || "";
-        document.getElementById("setUpbaseUrl").value = s.UPBASE_BASE_URL || "https://ai.upbase.vn/v1";
-        document.getElementById("setUpbaseKey").value = s.UPBASE_API_KEY || "";
-        document.getElementById("setCompactAfter").value = s.COMPACT_AFTER_MESSAGES ?? 6;
-        document.getElementById("setCompactKeep").value = s.COMPACT_KEEP_RECENT ?? 4;
-        document.getElementById("setMetaVerify").value = s.META_VERIFY_TOKEN || "";
-        document.getElementById("setMetaToken").value = s.META_PAGE_ACCESS_TOKEN || "";
-        document.getElementById("setZaloToken").value = s.ZALO_BOT_TOKEN || "";
-        document.getElementById("setZaloSecret").value = s.ZALO_BOT_WEBHOOK_SECRET || "";
-        document.getElementById("setZaloWebhookUrl").value = s.ZALO_BOT_WEBHOOK_URL || "";
-        document.getElementById("setGsheetId").value = s.GSHEET_ID || "";
+        state.settings = s;
+        _setSettingsDirty(false);
+        _syncHubRoutingUi();
+        renderApiHub();
       } catch (e) {
         renderLoadError("connTestResult", e.message, "loadSettings()");
         toast("Không tải được cấu hình API: " + e.message);
@@ -3054,40 +3484,44 @@
     }
 
     async function saveSettings() {
-      const pri = document.getElementById("setPrimaryUpbase").checked ? "upbase" : "openai";
-      const fallback = document.getElementById("setLlmFallback").checked;
-      const llmMode = document.getElementById("setLlmMode").value;
-      const llmUrl = document.getElementById("setLlmUrl").value.trim();
-      const llmKey = document.getElementById("setLlmKey").value.trim();
-      const upbaseUrl = document.getElementById("setUpbaseUrl").value.trim();
-      const upbaseKey = document.getElementById("setUpbaseKey").value.trim();
-      const compactAfter = Number(document.getElementById("setCompactAfter").value || 0);
-      const compactKeep = Number(document.getElementById("setCompactKeep").value || 4);
+      const s = state.settings;
+      if (!s) return false;
+      const pri = s.LLM_PRIMARY_PROVIDER === "upbase" ? "upbase" : "openai";
+      const fallback = s.LLM_FALLBACK_ENABLED !== false;
+      const llmMode = s.LLM_MODE || "auto";
+      const llmUrl = String(s.LLM_BASE_URL || "").trim();
+      const llmKey = String(s.LLM_API_KEY || "").trim();
+      const upbaseUrl = String(s.UPBASE_BASE_URL || "").trim();
+      const upbaseKey = String(s.UPBASE_API_KEY || "").trim();
+      const compactAfter = Number(s.COMPACT_AFTER_MESSAGES ?? 6);
+      const compactKeep = Number(s.COMPACT_KEEP_RECENT ?? 4);
 
-      const openaiReady = Boolean(llmUrl && llmKey);
-      const upbaseReady = Boolean(upbaseUrl && upbaseKey);
+      const openaiReady = Boolean(llmUrl && (llmKey || s.LLM_API_KEY_SET));
+      const upbaseReady = Boolean(upbaseUrl && (upbaseKey || s.UPBASE_API_KEY_SET));
       if (llmMode === "live") {
         const priReady = pri === "upbase" ? upbaseReady : openaiReady;
         if (!fallback && !priReady) {
           toast(pri === "upbase" ? "Chế độ live (Upbase) yêu cầu nhập đủ Upbase URL và Key." : "Chế độ live yêu cầu nhập đủ Base URL và API Key.");
-          document.getElementById(pri === "upbase" ? (!upbaseUrl ? "setUpbaseUrl" : "setUpbaseKey") : (!llmUrl ? "setLlmUrl" : "setLlmKey")).focus();
-          return;
+          openApiDrawer(pri);
+          return false;
         }
         if (fallback && !openaiReady && !upbaseReady) {
           toast("Chế độ live yêu cầu nhập đủ Base URL và API Key của ít nhất 1 cụm AI.");
-          document.getElementById(pri === "upbase" ? "setUpbaseKey" : "setLlmUrl").focus();
-          return;
+          openApiDrawer(pri);
+          return false;
         }
       }
       if (compactKeep < 2) {
         toast("Số tin giữ gần nhất phải tối thiểu là 2.");
-        document.getElementById("setCompactKeep").focus();
-        return;
+        openApiDrawer("storage");
+        document.getElementById("setCompactKeep")?.focus();
+        return false;
       }
       if (compactAfter > 0 && compactKeep > compactAfter) {
         toast("Số tin giữ gần nhất không được lớn hơn ngưỡng Tự nén sau.");
-        document.getElementById("setCompactKeep").focus();
-        return;
+        openApiDrawer("storage");
+        document.getElementById("setCompactKeep")?.focus();
+        return false;
       }
 
       try {
@@ -3098,38 +3532,56 @@
             LLM_PRIMARY_PROVIDER: pri,
             LLM_FALLBACK_ENABLED: fallback,
             LLM_MODE: llmMode,
-            LLM_MODEL: document.getElementById("setLlmModel").value.trim(),
-            VISION_PROVIDER: document.getElementById("setVisionProvider").value,
-            VISION_MODEL: document.getElementById("setVisionModel").value.trim(),
-            VISION_BASE_URL: document.getElementById("setVisionBaseUrl").value.trim(),
-            VISION_API_KEY: document.getElementById("setVisionKey").value.trim(),
+            LLM_MODEL: String(s.LLM_MODEL || "").trim(),
+            VISION_PROVIDER: s.VISION_PROVIDER || "auto",
+            VISION_MODEL: String(s.VISION_MODEL || "").trim(),
+            VISION_BASE_URL: String(s.VISION_BASE_URL || "").trim(),
+            VISION_API_KEY: String(s.VISION_API_KEY || "").trim(),
             LLM_BASE_URL: llmUrl,
             LLM_API_KEY: llmKey,
             UPBASE_BASE_URL: upbaseUrl,
             UPBASE_API_KEY: upbaseKey,
             COMPACT_AFTER_MESSAGES: compactAfter,
             COMPACT_KEEP_RECENT: compactKeep,
-            META_VERIFY_TOKEN: document.getElementById("setMetaVerify").value.trim(),
-            META_PAGE_ACCESS_TOKEN: document.getElementById("setMetaToken").value.trim(),
-            ZALO_BOT_TOKEN: document.getElementById("setZaloToken").value.trim(),
-            ZALO_BOT_WEBHOOK_SECRET: document.getElementById("setZaloSecret").value.trim(),
-            ZALO_BOT_WEBHOOK_URL: document.getElementById("setZaloWebhookUrl").value.trim(),
-            GSHEET_ID: document.getElementById("setGsheetId").value.trim(),
+            META_VERIFY_TOKEN: String(s.META_VERIFY_TOKEN || "").trim(),
+            META_PAGE_ACCESS_TOKEN: String(s.META_PAGE_ACCESS_TOKEN || "").trim(),
+            META_APP_SECRET: String(s.META_APP_SECRET || "").trim(),
+            ZALO_BOT_TOKEN: String(s.ZALO_BOT_TOKEN || "").trim(),
+            ZALO_BOT_WEBHOOK_SECRET: String(s.ZALO_BOT_WEBHOOK_SECRET || "").trim(),
+            ZALO_BOT_WEBHOOK_URL: String(s.ZALO_BOT_WEBHOOK_URL || "").trim(),
+            GSHEET_ID: String(s.GSHEET_ID || "").trim(),
           }),
         });
         await loadSettings();
         await loadHealth();
         toast("Đã lưu cấu hình.");
-      } catch (e) { toast("Lỗi: " + e.message); }
+        return true;
+      } catch (e) {
+        toast("Lỗi: " + e.message);
+        return false;
+      }
+    }
+
+    function _setConnTestResult(key, res) {
+      state.connStatuses[key] = res;
+      renderApiHub();
+      const drawerEl = document.getElementById("apiDrawerStatus");
+      if (drawerEl && document.getElementById("apiConfigDrawer")?.open && state.apiDrawerKey === key) {
+        drawerEl.innerHTML = `${_hubBadgeHtml(res.ok ? "ok" : "warn", res.ok ? "OK" : "Cảnh báo")}<span>${esc(res.message)}</span>`;
+        drawerEl.hidden = false;
+      }
+      const el = document.getElementById("connTestResult");
+      if (el) el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Cảnh báo"}</span> ${esc(res.message)}`;
     }
 
     async function testLlmConn(provider = "primary") {
+      const targetKey = provider === "upbase" ? "upbase" : "openai";
       const el = document.getElementById("connTestResult");
-      el.textContent = provider === "upbase" ? "Đang kiểm tra Upbase AI..." : "Đang kiểm tra AI...";
+      if (el) el.textContent = provider === "upbase" ? "Đang kiểm tra Upbase AI..." : "Đang kiểm tra AI...";
       try {
         const qs = provider && provider !== "primary" ? `?provider=${encodeURIComponent(provider)}` : "";
         const res = await api(`/api/settings/test-llm${qs}`, { method: "POST" });
-        el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Cảnh báo"}</span> ${esc(res.message)}`;
+        _setConnTestResult(targetKey, res);
       } catch (e) {
         renderLoadError("connTestResult", e.message, `testLlmConn('${provider}')`);
       }
@@ -3141,10 +3593,10 @@
 
     async function testVisionConn() {
       const el = document.getElementById("connTestResult");
-      el.textContent = "Đang kiểm tra Vision...";
+      if (el) el.textContent = "Đang kiểm tra Vision...";
       try {
         const res = await api("/api/settings/test-vision", { method: "POST" });
-        el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Cảnh báo"}</span> ${esc(res.message)}`;
+        _setConnTestResult("vision", res);
       } catch (e) {
         renderLoadError("connTestResult", e.message, "testVisionConn()");
       }
@@ -3152,10 +3604,10 @@
 
     async function testMetaConn() {
       const el = document.getElementById("connTestResult");
-      el.textContent = "Đang kiểm tra Meta...";
+      if (el) el.textContent = "Đang kiểm tra Meta...";
       try {
         const res = await api("/api/settings/test-meta", { method: "POST" });
-        el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Chưa kết nối"}</span> ${esc(res.message)}`;
+        _setConnTestResult("meta", res);
       } catch (e) {
         renderLoadError("connTestResult", e.message, "testMetaConn()");
       }
@@ -3163,21 +3615,32 @@
 
     async function testZaloConn() {
       const el = document.getElementById("connTestResult");
-      el.textContent = "Đang kiểm tra Zalo Bot...";
+      if (el) el.textContent = "Đang kiểm tra Zalo Bot...";
       try {
         const res = await api("/api/settings/test-zalo", { method: "POST" });
-        el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Chưa kết nối"}</span> ${esc(res.message)}`;
+        _setConnTestResult("zalo", res);
       } catch (e) {
         renderLoadError("connTestResult", e.message, "testZaloConn()");
       }
     }
 
+    async function testAllConns() {
+      await Promise.all([
+        testLlmConn("openai"),
+        testUpbaseConn(),
+        testVisionConn(),
+        testMetaConn(),
+        testZaloConn(),
+      ]);
+      toast("Đã kiểm tra toàn bộ cổng kết nối.");
+    }
+
     async function setZaloWebhook() {
       const el = document.getElementById("connTestResult");
-      el.textContent = "Đang đăng ký webhook với Zalo (nhớ Lưu cấu hình trước)...";
+      if (el) el.textContent = "Đang đăng ký webhook với Zalo (nhớ Lưu cấu hình trước)...";
       try {
         const res = await api("/api/settings/zalo/set-webhook", { method: "POST" });
-        el.innerHTML = `<span class="badge ${res.ok ? "badge-ok" : "badge-warn"}">${res.ok ? "OK" : "Cảnh báo"}</span> ${esc(res.message)}`;
+        _setConnTestResult("zalo", res);
       } catch (e) {
         renderLoadError("connTestResult", e.message, "setZaloWebhook()");
       }
@@ -3264,48 +3727,137 @@
       await Promise.all([loadConversations(), loadOrdersAndSupport(), loadHealth()]);
     }
 
+    function channelBadgeClass(ch) {
+      if (ch === "messenger") return "badge-fb";
+      if (ch === "zalo") return "badge-zalo";
+      return "badge-muted";
+    }
+
+    function fmtShortTime(ts) {
+      const m = String(ts || "").match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
+      return m ? `${m[3]}/${m[2]} ${m[4]}` : String(ts || "");
+    }
+
+    function fmtRegionLabel(r) {
+      if (r === "bac") return "Miền Bắc";
+      if (r === "trung") return "Miền Trung";
+      if (r === "nam") return "Miền Nam";
+      return "Trung tính";
+    }
+
+    function announceConv(msg) {
+      const el = document.getElementById("convLiveAnnouncer");
+      if (el) el.textContent = msg;
+    }
+
+    function setActiveConvControlsDisabled(disabled) {
+      ["resetOrderBtn", "deleteConvBtn", "chatInput", "chatSendBtn", "chatImageBtn"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = disabled;
+      });
+    }
+
+    function clearConvFilters() {
+      const search = document.getElementById("convSearchInput");
+      if (search) search.value = "";
+      const ch = document.getElementById("channelFilter");
+      if (ch && ch.value !== "all") {
+        ch.value = "all";
+        loadConversations();
+        return;
+      }
+      renderConversationList();
+    }
+
     async function loadConversations() {
       try {
         const ch = document.getElementById("channelFilter").value;
         const res = await api(`/api/conversations?channel=${encodeURIComponent(ch)}`);
         state.conversations = res.items || [];
-        document.getElementById("convCountLabel").textContent = state.conversations.length;
-
-        const list = document.getElementById("convItems");
-        list.innerHTML = state.conversations.map(c => {
-          const isActive = c.user_id === state.activeUserId;
-          return `
-            <button type="button" class="conv-item ${isActive ? "active" : ""}" aria-current="${isActive ? "true" : "false"}" onclick="selectConversation('${esc(c.user_id)}', '${esc(c.channel)}')">
-              <div class="conv-top">
-                <span>${esc(c.user_id)}</span>
-                <span class="badge ${c.channel === "messenger" ? "badge-fb" : "badge-muted"}">${esc(c.channel)}</span>
-              </div>
-              <div class="conv-preview">${esc(c.last_message || "")}</div>
-              <div class="hint" style="margin:3px 0 0;">${c.message_count} tin · ${esc(c.last_at)}</div>
-            </button>
-          `;
-        }).join("") || '<div class="empty-cell">Chưa có hội thoại nào.</div>';
-
-        if (state.conversations.length && !state.conversations.some(c => c.user_id === state.activeUserId)) {
-          await selectConversation(state.conversations[0].user_id, state.conversations[0].channel);
-        } else if (state.activeUserId) {
-          await loadConversationDetail(state.activeUserId);
-        }
+        state.renderedUserId = "";
+        await renderConversationList();
       } catch (e) {
         renderLoadError("convItems", e.message, "loadConversations()");
         toast("Không tải được danh sách hội thoại: " + e.message);
       }
     }
 
+    async function renderConversationList() {
+      const searchEl = document.getElementById("convSearchInput");
+      const q = (searchEl?.value || "").trim().toLowerCase();
+      const ch = document.getElementById("channelFilter")?.value || "all";
+      const items = state.conversations.filter(c => {
+        if (!q) return true;
+        return (
+          String(c.user_id || "").toLowerCase().includes(q) ||
+          String(c.customer_name || "").toLowerCase().includes(q) ||
+          String(c.last_message || "").toLowerCase().includes(q)
+        );
+      });
+
+      document.getElementById("convCountLabel").textContent = items.length;
+      const list = document.getElementById("convItems");
+      if (!items.length) {
+        const hasFilter = ch !== "all" || Boolean(q);
+        list.innerHTML = `<div class="empty-cell" style="padding:20px;">` +
+          `<p style="margin:0 0 10px;">${state.conversations.length ? "Không tìm thấy hội thoại khớp bộ lọc." : "Chưa có hội thoại nào."}</p>` +
+          (hasFilter ? `<button type="button" class="btn btn-sm" onclick="clearConvFilters()">Xóa bộ lọc</button>` : "") +
+        `</div>`;
+        state.activeUserId = "";
+        state.renderedUserId = "";
+        setActiveConvControlsDisabled(true);
+        document.getElementById("activeUserLabel").textContent = "Chưa chọn khách";
+        document.getElementById("activeChannelBadge").hidden = true;
+        document.getElementById("activeOrderBadge").hidden = true;
+        document.getElementById("contextPillBar").hidden = true;
+        document.getElementById("compactSummaryBar").style.display = "none";
+        document.getElementById("sandboxWarning").hidden = true;
+        document.getElementById("chatLog").innerHTML = '<div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>';
+        announceConv("Không có hội thoại phù hợp.");
+        return;
+      }
+
+      let switched = false;
+      const isCustomNewThread = Boolean(state.activeUserId) && !state.conversations.some(c => c.user_id === state.activeUserId) && state.renderedUserId === state.activeUserId;
+      if (!isCustomNewThread && !items.some(c => c.user_id === state.activeUserId)) {
+        state.activeUserId = items[0].user_id;
+        state.activeChannel = items[0].channel || "messenger";
+        switched = true;
+      }
+
+      list.innerHTML = items.map(c => {
+        const isActive = c.user_id === state.activeUserId;
+        const title = c.customer_name ? c.customer_name : c.user_id;
+        return `<button type="button" class="conv-item ${isActive ? "active" : ""}" aria-current="${isActive ? "true" : "false"}" data-user-id="${esc(c.user_id)}" data-channel="${esc(c.channel || "messenger")}">` +
+          `<div class="conv-top">` +
+            `<span class="conv-title">${esc(title)}</span>` +
+            `<span class="badge ${channelBadgeClass(c.channel)}">${esc(c.channel)}</span>` +
+          `</div>` +
+          (c.customer_name ? `<div class="conv-subid">${esc(c.user_id)}</div>` : "") +
+          `<div class="conv-preview">${esc(c.last_message || "")}</div>` +
+          `<div class="conv-meta-row">` +
+            `<span>${c.message_count} tin · ${esc(fmtShortTime(c.last_at))}</span>` +
+            (c.order_active ? `<span class="badge badge-warn">Đơn: ${esc(c.order_step || "đang điền")}</span>` : "") +
+          `</div>` +
+        `</button>`;
+      }).join("");
+
+      if (switched || (state.activeUserId && state.renderedUserId !== state.activeUserId)) {
+        await selectConversation(state.activeUserId, state.activeChannel);
+      }
+    }
+
     async function selectConversation(userId, channel = "messenger") {
       state.activeUserId = userId;
       state.activeChannel = channel;
+      setActiveConvControlsDisabled(false);
       document.getElementById("activeUserLabel").textContent = userId;
       const badge = document.getElementById("activeChannelBadge");
+      badge.hidden = false;
       badge.textContent = channel;
-      badge.className = `badge ${channel === "messenger" ? "badge-fb" : "badge-muted"}`;
-      document.querySelectorAll(".conv-item").forEach(el => {
-        const active = el.querySelector(".conv-top span")?.textContent === userId;
+      badge.className = `badge ${channelBadgeClass(channel)}`;
+      document.querySelectorAll("#convItems .conv-item").forEach(el => {
+        const active = el.dataset.userId === userId;
         el.classList.toggle("active", active);
         el.setAttribute("aria-current", active ? "true" : "false");
       });
@@ -3315,15 +3867,47 @@
     async function loadConversationDetail(userId) {
       try {
         const res = await api(`/api/conversations/${encodeURIComponent(userId)}`);
+        state.renderedUserId = userId;
+        const convMeta = state.conversations.find(c => c.user_id === userId);
         const log = document.getElementById("chatLog");
         const bar = document.getElementById("compactSummaryBar");
-        document.getElementById("activeUserLabel").textContent = userId;
+        const pillBar = document.getElementById("contextPillBar");
+        const orderBadge = document.getElementById("activeOrderBadge");
+        const warnEl = document.getElementById("sandboxWarning");
+
+        const displayName = convMeta?.customer_name ? `${convMeta.customer_name} (${userId})` : userId;
+        document.getElementById("activeUserLabel").textContent = displayName;
+
+        const orderActive = Boolean(res.order_active);
+        orderBadge.hidden = !orderActive;
+        if (orderActive) {
+          orderBadge.textContent = convMeta?.order_step ? `Đơn: bước ${convMeta.order_step}` : "Đang đặt đơn";
+        }
+
+        const isRealChannel = (state.activeChannel === "zalo" || state.activeChannel === "messenger") && !String(userId).includes("test");
+        warnEl.hidden = !isRealChannel;
+
+        const meter = res.context_meter || {};
+        const usagePct = Number(meter.usage_pct || 0);
+        const meterHtml = meter.enabled
+          ? `<span class="meter-inline" title="Độ đầy bộ nhớ hội thoại trước khi tự động nén">` +
+              `<span>Ngữ cảnh ${meter.active_messages}/${meter.threshold_messages} (${usagePct}%)</span>` +
+              `<span class="meter-track"><span class="meter-fill" style="inline-size:${usagePct}%;"></span></span>` +
+            `</span>`
+          : "";
+        pillBar.innerHTML =
+          `<span class="badge badge-accent">Xưng hô: ${esc(res.customer_pronoun || "anh/chị")}</span>` +
+          `<span class="badge badge-muted">Vùng: ${fmtRegionLabel(res.customer_region)}</span>` +
+          meterHtml;
+        pillBar.hidden = false;
+
         if (res.compact_summary) {
           bar.textContent = "Tóm tắt ngữ cảnh: " + res.compact_summary;
           bar.style.display = "block";
         } else {
           bar.style.display = "none";
         }
+
         if (!res.messages.length) {
           log.innerHTML = '<div class="empty-cell">Luồng mới chưa có tin nhắn.</div>';
           return;
@@ -3332,15 +3916,12 @@
           const imagePrefix = "[Khách gửi hình ảnh]";
           const hasImage = m.role === "user" && String(m.message || "").startsWith(imagePrefix);
           const messageText = hasImage ? String(m.message).slice(imagePrefix.length).trim() : String(m.message || "");
-          return `
-            <div class="msg ${m.role === "user" ? "msg-user" : "msg-bot"}">
-              ${hasImage ? '<div class="msg-attachment-badge" aria-label="Tin nhắn có ảnh đính kèm">▧ Ảnh đính kèm</div>' : ""}
-              ${messageText ? `<div>${esc(messageText)}</div>` : ""}
-              <div class="msg-meta">
-                ${esc(m.created_at)}${m.role === "assistant" ? ` · ${fmtIntent(m.intent)} · ${fmtMode(m.mode_used)} · ${m.latency_ms}ms` : ""}
-              </div>
-            </div>
-          `;
+          const metaText = `${esc(m.created_at)}${m.role === "assistant" ? ` · ${fmtIntent(m.intent)} · ${fmtMode(m.mode_used)} · ${m.latency_ms}ms` : ""}`;
+          return `<div class="msg ${m.role === "user" ? "msg-user" : "msg-bot"}">` +
+            (hasImage ? '<div class="msg-attachment-badge" aria-label="Tin nhắn có ảnh đính kèm">Ảnh đính kèm</div>' : "") +
+            (messageText ? `<div class="msg-body">${esc(messageText)}</div>` : "") +
+            `<div class="msg-meta">${metaText}</div>` +
+          `</div>`;
         }).join("");
         log.scrollTop = log.scrollHeight;
       } catch (e) {
@@ -3350,15 +3931,50 @@
 
     function startNewTestThread() {
       const raw = document.getElementById("newSessionUserId").value.trim();
-      const uid = raw || `fb_test_${Math.floor(1000 + Math.random() * 9000)}`;
+      const chFilter = document.getElementById("channelFilter")?.value || "all";
+      const defaultPrefix = chFilter === "zalo" ? "zalo_test" : (chFilter === "web" ? "web_test" : "fb_test");
+      const uid = raw || `${defaultPrefix}_${state.testSeq++}`;
+      const channel = chFilter !== "all"
+        ? chFilter
+        : (uid.startsWith("zalo") ? "zalo" : (uid.startsWith("web") ? "web" : "messenger"));
       document.getElementById("newSessionUserId").value = "";
-      selectConversation(uid, "messenger");
+      state.renderedUserId = uid;
+      selectConversation(uid, channel);
       toast(`Mở luồng ${uid}`);
     }
 
     function simulateWebhookSticker() {
       simulateWebhook({ isSticker: true });
     }
+
+    // Drawer backdrop close, secret show/hide toggles, & IME-safe simulator Enter
+    document.getElementById("apiConfigDrawer")?.addEventListener("click", event => {
+      if (event.target === event.currentTarget) closeApiDrawer();
+    });
+    document.getElementById("apiDrawerFields")?.addEventListener("click", event => {
+      const btn = event.target.closest("[data-toggle-secret]");
+      if (!btn) return;
+      const inp = document.getElementById(btn.dataset.toggleSecret);
+      if (!inp) return;
+      const showing = inp.type === "text";
+      inp.type = showing ? "password" : "text";
+      btn.setAttribute("aria-pressed", String(!showing));
+      btn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#${showing ? "i-eye" : "i-eye-off"}"/></svg>`;
+    });
+    document.getElementById("simText")?.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (event.isComposing || event.keyCode === 229) return;
+        simulateWebhook();
+      }
+    });
+    document.getElementById("simZaloText")?.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (event.isComposing || event.keyCode === 229) return;
+        simulateZaloWebhook();
+      }
+    });
 
     const CHAT_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
     const CHAT_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -3495,6 +4111,18 @@
           addPendingChatImage(file);
         }
       });
+      // Event delegation for conversation list & IME-safe Enter submit for chat input
+      document.getElementById("convItems")?.addEventListener("click", event => {
+        const btn = event.target.closest("button[data-user-id]");
+        if (btn && !btn.disabled) selectConversation(btn.dataset.userId, btn.dataset.channel || "messenger");
+      });
+      input?.addEventListener("keydown", event => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          if (event.isComposing || event.keyCode === 229) return;
+          document.getElementById("chatComposer")?.requestSubmit();
+        }
+      });
     }
     initChatImageDropAndPaste();
 
@@ -3545,6 +4173,7 @@
           body: JSON.stringify({ user_id: state.activeUserId }),
         });
         toast("Đã reset phiên đặt đơn.");
+        await loadConversations();
       } catch (e) { toast("Lỗi reset phiên: " + e.message); }
     }
 
@@ -3554,8 +4183,7 @@
       try {
         await api(`/api/conversations/${encodeURIComponent(state.activeUserId)}`, { method: "DELETE" });
         state.activeUserId = "";
-        document.getElementById("activeUserLabel").textContent = "Chưa chọn khách";
-        document.getElementById("chatLog").innerHTML = '<div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>';
+        state.renderedUserId = "";
         toast("Đã xóa hội thoại.");
         await loadHistoryBundle();
       } catch (e) { toast("Lỗi xóa hội thoại: " + e.message); }
@@ -3712,7 +4340,7 @@
           return `
             <tr>
               <td data-label="Khách hàng"><strong>${esc(s.user_id)}</strong></td>
-              <td data-label="Kênh"><span class="badge ${s.channel === "messenger" ? "badge-fb" : "badge-muted"}">${esc(ch)}</span></td>
+              <td data-label="Kênh"><span class="badge ${channelBadgeClass(s.channel)}">${esc(ch)}</span></td>
               <td data-label="Tin cuối" style="max-width:340px;">${esc((s.last_message || "").slice(0, 90))}</td>
               <td data-label="Xưng hô"><select aria-label="Xưng hô cho ${esc(s.user_id)}" onchange="overrideCustomerProfile('${esc(s.user_id)}', this.value, null)">${pOpts}</select></td>
               <td data-label="Vùng giọng"><select aria-label="Vùng giọng cho ${esc(s.user_id)}" onchange="overrideCustomerProfile('${esc(s.user_id)}', null, this.value)">${rOpts}</select></td>
