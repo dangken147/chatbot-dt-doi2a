@@ -116,7 +116,7 @@ def test_round2_side_question_keeps_order_and_never_becomes_name(live_client):
     assert not state.get("customer_name"), "Câu hỏi ship không được lưu thành tên"
     assert state["product_sku"] == "TTRN500" and state["step"] == "name"
     assert "ship" in r2["reply"].lower() or "giao hàng" in r2["reply"].lower()
-    assert "Bước 1/6" in r2["reply"], "Phải nhắc quay lại bước đang dở"
+    assert "họ tên người nhận" in r2["reply"].lower(), "Phải nhắc quay lại bước đang dở"
 
     r3, _ = _chat(client, uid, "shop có bán trà sữa trân châu không?")
     state = _state(db, uid)

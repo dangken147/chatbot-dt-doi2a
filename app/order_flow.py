@@ -7,7 +7,15 @@ from typing import Any
 
 from app.config import load_bot_identity
 from app.database import Database
-from app.pricing import QTY_UNITS_PATTERN, format_vnd, normalize_text, parse_cart_items, strip_pack_spec_phrases
+from app.pricing import (
+    QTY_UNITS_PATTERN,
+    format_vnd,
+    get_sku_promo,
+    infer_product_unit,
+    normalize_text,
+    parse_cart_items,
+    strip_pack_spec_phrases,
+)
 from app.sheets_sync import sync_order_to_sheet
 
 PHONE_REGEX = re.compile(r"^0\d{9}$")
@@ -83,7 +91,7 @@ def _cart_has_product_tokens(segment: str, cart: list[dict[str, Any]]) -> bool:
         return False
     for item in cart:
         p = item.get("product") or {}
-        pool = [p.get("name", "")] + list(p.get("synonyms") or [])
+        pool = [p.get("sku", ""), p.get("name", "")] + list(p.get("synonyms") or [])
         for cand in pool:
             if seg_toks & _content_tokens(normalize_text(str(cand))):
                 return True
@@ -186,25 +194,59 @@ def parse_product_change(text: str, products: list[dict[str, Any]]) -> list[dict
     return cart
 
 
-def _format_confirm_message(state: dict[str, Any]) -> str:
+def _format_order_item_lines(
+    state: dict[str, Any], promotions: dict[str, Any] | None = None
+) -> str:
     items = state.get("items") or []
+    rows = (
+        items
+        if len(items) > 1
+        else [
+            {
+                "sku": state.get("product_sku", ""),
+                "name": state.get("product_name", ""),
+                "quantity": int(state.get("quantity") or 1),
+                "unit_price": int(state.get("unit_price") or 0),
+            }
+        ]
+    )
+    out: list[str] = []
+    for it in rows:
+        qty = int(it["quantity"])
+        name = str(it["name"])
+        unit_lbl = infer_product_unit(name)
+        qty_str = f"{qty} {unit_lbl}" if unit_lbl != "sản phẩm" else f"{qty} ×"
+        line_total = qty * int(it.get("unit_price") or 0)
+        out.append(f"- {qty_str} {name}: {format_vnd(line_total)}")
+        rule = get_sku_promo(str(it.get("sku") or ""), promotions)
+        if rule:
+            buy_qty = int(rule.get("buy_qty") or 0)
+            free_qty = int(rule.get("free_qty") or 0)
+            if buy_qty >= 1 and free_qty >= 1 and qty >= buy_qty:
+                earned = (qty // buy_qty) * free_qty
+                gift_type = str(rule.get("gift_type") or "same_sku").strip().lower()
+                gift_unit = str(rule.get("gift_unit") or "gói cùng loại").strip()
+                gift_txt = f"tặng {earned} {gift_unit}" if gift_type == "bonus_item" else f"tặng {earned} {unit_lbl} cùng loại"
+                out.append(f"  + Ưu đãi: {gift_txt}")
+    return "\n".join(out)
+
+
+def _format_confirm_message(
+    state: dict[str, Any], promotions: dict[str, Any] | None = None
+) -> str:
     total = _state_total(state)
     state["total_price"] = total
-    if len(items) > 1:
-        product_lines = "\n".join(
-            f"- Sản phẩm: {i['quantity']} × {i['name']}" for i in items
-        )
-    else:
-        qty = int(state["quantity"])
-        product_lines = f"- Sản phẩm: {qty} × {state['product_name']}"
+    product_lines = _format_order_item_lines(state, promotions=promotions)
     return (
-        "Dạ em xin đọc lại thông tin đơn hàng trước khi lưu:\n"
+        "Dạ em gửi lại thông tin đơn hàng để anh/chị kiểm tra trước khi chốt:\n\n"
+        "Thông tin nhận hàng:\n"
         f"- Người nhận: {state['customer_name']}\n"
         f"- SĐT: {state['phone']}\n"
-        f"- Địa chỉ: {state['address']}\n"
+        f"- Địa chỉ: {state['address']}\n\n"
+        "Sản phẩm đặt mua:\n"
         f"{product_lines}\n"
-        f"- Tổng tiền hàng: {format_vnd(total)}\n"
-        "Anh/chị xác nhận đặt đơn này nhé? (Nhắn 'Xác nhận' để chốt hoặc 'Hủy' để bỏ qua)"
+        f"- Tổng tiền hàng: {format_vnd(total)} (chưa gồm phí ship)\n\n"
+        "Anh/chị nhắn 'Xác nhận' để chốt đơn hoặc 'Hủy' nếu cần chỉnh lại nhé!"
     )
 
 
@@ -260,13 +302,13 @@ def start_order_flow(
             state["step"] = "choose_product"
             state["candidate_skus"] = [p["sku"] for p in candidates]
             choices = "\n".join(
-                f"- {p['name']} — {format_vnd(int(p['retail_price']))}"
+                f"- {p['name']}: {format_vnd(int(p['retail_price']))}"
                 for p in candidates
             )
             return (
                 state,
-                "Dạ em sẵn sàng lên đơn ạ. Em vừa tư vấn nhiều mẫu nên chưa tự chọn thay anh/chị; "
-                f"mình muốn đặt mẫu nào?\n{choices}\nAnh/chị nhắn tên hoặc mã SKU của mẫu cần đặt nhé!",
+                "Dạ em sẵn sàng lên đơn ạ. Em vừa gửi nhiều mẫu nên chưa tự chọn thay anh/chị:\n"
+                f"{choices}\n\nAnh/chị nhắn tên hoặc mã sản phẩm muốn đặt nhé!",
             )
 
     if cart:
@@ -296,27 +338,28 @@ def start_order_flow(
     if "product_sku" in state:
         items = state.get("items") or []
         if len(items) > 1:
-            items_str = ", ".join(
-                f"{i['quantity']} × {i['name']} ({format_vnd(i['unit_price'])})" for i in items
+            item_lines = "\n".join(
+                f"- {i['quantity']} {infer_product_unit(i['name'])} {i['name']}: {format_vnd(int(i['quantity']) * int(i['unit_price']))}"
+                for i in items
             )
             intro = (
-                f"Dạ em hỗ trợ lên đơn gồm {items_str} ạ. "
-                f"Tổng tiền hàng {format_vnd(_state_total(state))}. "
+                f"Dạ em lên đơn gồm:\n{item_lines}\n"
+                f"- Tổng tiền hàng: {format_vnd(_state_total(state))}\n\n"
             )
         else:
+            unit_lbl = infer_product_unit(state["product_name"])
+            qty = int(state.get("quantity", 1))
+            qty_str = f"{qty} {unit_lbl}" if unit_lbl != "sản phẩm" else f"{qty} ×"
             price_part = (
-                f"({state['product_sku']} — {format_vnd(state['unit_price'])})"
+                f"(mã {state['product_sku']}, {format_vnd(state['unit_price'])})"
                 if show_sku
                 else f"({format_vnd(state['unit_price'])})"
             )
-            intro = (
-                f"Dạ em hỗ trợ lên đơn {state.get('quantity', 1)} × {state['product_name']} "
-                f"{price_part} ạ. "
-            )
+            intro = f"Dạ em lên đơn {qty_str} {state['product_name']} {price_part} ạ.\n\n"
     else:
-        intro = "Dạ em hỗ trợ lên đơn giao hàng tận nơi cho anh/chị ạ. "
+        intro = "Dạ em hỗ trợ lên đơn giao tận nơi ạ.\n\n"
 
-    return state, intro + "Bước 1/6: Anh/chị cho em xin họ tên người nhận ạ?"
+    return state, intro + "Anh/chị cho em xin họ tên người nhận nhé?"
 
 
 def _extract_phone(text: str) -> str | None:
@@ -418,16 +461,16 @@ def side_question_reminder(state: dict[str, Any]) -> str:
     """Câu nhắc quay lại đúng bước đặt hàng đang dở sau khi trả lời câu hỏi ngang."""
     step = state.get("step", "name")
     prompts = {
-        "choose_product": "Anh/chị muốn chốt mẫu nào trong các mẫu vừa xem ạ?",
-        "name": "Bước 1/6: Anh/chị cho em xin họ tên người nhận ạ?",
-        "phone": "Bước 2/6: Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) ạ?",
-        "address": "Bước 3/6: Anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) ạ?",
-        "product": "Bước 4/6: Anh/chị muốn đặt sản phẩm nào ạ?",
-        "confirm": "Mình quay lại đơn nhé: anh/chị nhắn 'Xác nhận' để chốt đơn (hoặc 'Hủy' nếu muốn bỏ qua) ạ!",
+        "choose_product": "Mình tiếp tục đơn nhé: anh/chị muốn chốt mẫu nào trong các mẫu vừa xem ạ?",
+        "name": "Mình tiếp tục đơn nhé: anh/chị cho em xin họ tên người nhận ạ?",
+        "phone": "Mình tiếp tục đơn nhé: anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) ạ?",
+        "address": "Mình tiếp tục đơn nhé: anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) ạ?",
+        "product": "Mình tiếp tục đơn nhé: anh/chị muốn đặt sản phẩm nào ạ?",
+        "confirm": "Mình quay lại đơn nhé: anh/chị nhắn 'Xác nhận' để chốt đơn hoặc 'Hủy' nếu cần chỉnh lại ạ!",
     }
     if step == "quantity":
         prod = state.get("product_name") or "sản phẩm này"
-        return f"Bước 5/6: Anh/chị muốn đặt số lượng bao nhiêu cho {prod} ạ?"
+        return f"Mình tiếp tục đơn nhé: anh/chị muốn đặt số lượng bao nhiêu cho {prod} ạ?"
     return prompts.get(step, prompts["name"])
 
 
@@ -481,6 +524,7 @@ def handle_order_step(
     db: Database,
     dry_run: bool = False,
     defer_sheet_sync: bool = False,
+    promotions: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str, dict[str, Any] | None]:
     """Xử lý lần lượt 6 bước đặt đơn: Tên -> SĐT -> Địa chỉ -> SP -> SL -> Xác nhận."""
     norm = normalize_text(text)
@@ -494,11 +538,11 @@ def handle_order_step(
         cart = pick_cart_by_brand(text, parse_cart_items(text, allowed), allowed)
         if not cart:
             choices = "\n".join(
-                f"- {p['name']} — {format_vnd(int(p['retail_price']))}" for p in allowed
+                f"- {p['name']}: {format_vnd(int(p['retail_price']))}" for p in allowed
             )
             return (
                 state,
-                "Dạ em chưa xác định được mẫu mình chọn. Anh/chị nhắn tên hoặc mã SKU của một mẫu trong danh sách nhé:\n"
+                "Dạ em chưa rõ mẫu anh/chị chọn. Mình nhắn tên hoặc mã sản phẩm trong danh sách nhé:\n"
                 + choices,
                 None,
             )
@@ -508,7 +552,7 @@ def handle_order_step(
         selected = cart_display_name(state)
         return (
             state,
-            f"Dạ em đã ghi nhận {selected} ạ. Bước 1/6: Anh/chị cho em xin họ tên người nhận nhé?",
+            f"Dạ em đã ghi nhận {selected} ạ.\n\nAnh/chị cho em xin họ tên người nhận nhé?",
             None,
         )
 
@@ -516,7 +560,7 @@ def handle_order_step(
     # parse_product_change đã chặn cụm trơ kiểu "5 hộp"/"-5 hộp" (không token sản phẩm)
     # để khi nhập số lượng không bị tự ý đổi sang SKU khác.
     cart = parse_product_change(text, products)
-    change_intent = bool(re.search(r"\b(doi y|doi san pham|doi lai|thoi lay|lay|chon|doi qua|doi thanh)\b", norm))
+    change_intent = bool(re.search(r"\b(doi y|doi san pham|doi lai|thoi lay|lay|chon|doi qua|doi thanh|thay bang)\b", norm))
     product_changed_this_turn = False
     if cart and (change_intent or state.get("step") in {"product", "quantity", "confirm"}):
         cart = pick_cart_by_brand(text, cart, products)
@@ -559,23 +603,23 @@ def handle_order_step(
             return state, "Dạ anh/chị cho em xin họ tên người nhận ạ?", None
         if not state.get("phone"):
             state["step"] = "phone"
-            return state, f"Dạ em ghi nhận tên {state['customer_name']} ạ. Bước 2/6: Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) ạ?", None
+            return state, f"Dạ em ghi nhận tên {state['customer_name']} ạ. Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) nhé?", None
         if not state.get("address"):
             state["step"] = "address"
-            return state, "Dạ em đã lưu SĐT ạ. Bước 3/6: Anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) ạ?", None
+            return state, "Dạ em đã lưu SĐT ạ. Anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) nhé?", None
         # all contact fields present
         if state.get("product_sku") and state.get("quantity"):
             state["step"] = "confirm"
             # if this message also asked to change product, mention it
             if cart and change_intent:
-                return state, "Dạ em đã cập nhật sản phẩm theo ý anh/chị và giữ lại thông tin nhận hàng đã có.\n" + _format_confirm_message(state), None
-            return state, _format_confirm_message(state), None
+                return state, "Dạ em đã cập nhật sản phẩm mới và giữ nguyên thông tin nhận hàng ạ.\n\n" + _format_confirm_message(state, promotions=promotions), None
+            return state, _format_confirm_message(state, promotions=promotions), None
         if state.get("product_sku"):
             state["step"] = "quantity"
-            return state, f"Bước 5/6: Anh/chị muốn đặt số lượng bao nhiêu cho {state['product_name']} ({format_vnd(state['unit_price'])}) ạ?", None
+            return state, f"Anh/chị muốn đặt số lượng bao nhiêu cho {state['product_name']} ({format_vnd(state['unit_price'])}) ạ?", None
         state["step"] = "product"
         hint = _sample_sku_hint(products)
-        return state, f"Bước 4/6: Anh/chị muốn đặt sản phẩm nào ạ{hint}?", None
+        return state, f"Anh/chị muốn đặt sản phẩm nào ạ{hint}?", None
 
     step = state.get("step", "name")
 
@@ -585,7 +629,7 @@ def handle_order_step(
             return state, "Dạ anh/chị vui lòng nhập lại họ tên người nhận giúp em nhé (ví dụ: Nguyễn Văn A).", None
         state["customer_name"] = name
         state["step"] = "phone"
-        return state, f"Dạ em ghi nhận tên {name} ạ. Bước 2/6: Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) ạ?", None
+        return state, f"Dạ em ghi nhận tên {name} ạ. Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) nhé?", None
 
     if step == "phone":
         ok, cleaned = validate_vn_phone(text)
@@ -602,7 +646,7 @@ def handle_order_step(
             )
         state["phone"] = cleaned
         state["step"] = "address"
-        return state, "Dạ em đã lưu SĐT ạ. Bước 3/6: Anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) ạ?", None
+        return state, "Dạ em đã lưu SĐT ạ. Anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) nhé?", None
 
     if step == "address":
         addr = text.strip()
@@ -613,17 +657,17 @@ def handle_order_step(
         state["address"] = addr
         if state.get("product_sku") and state.get("quantity"):
             state["step"] = "confirm"
-            return state, _format_confirm_message(state), None
+            return state, _format_confirm_message(state, promotions=promotions), None
         if state.get("product_sku"):
             state["step"] = "quantity"
             return (
                 state,
-                f"Bước 5/6: Anh/chị muốn đặt số lượng bao nhiêu cho {state['product_name']} ({format_vnd(state['unit_price'])}) ạ?",
+                f"Anh/chị muốn đặt số lượng bao nhiêu cho {state['product_name']} ({format_vnd(state['unit_price'])}) ạ?",
                 None,
             )
         state["step"] = "product"
         hint = _sample_sku_hint(products)
-        return state, f"Bước 4/6: Anh/chị muốn đặt sản phẩm nào ạ{hint}?", None
+        return state, f"Anh/chị muốn đặt sản phẩm nào ạ{hint}?", None
     if step == "product":
         cart = parse_cart_items(text, products)
         if not cart:
@@ -646,11 +690,11 @@ def handle_order_step(
         )
         if explicit_unit_qty and cart[0]["qty"] >= 1:
             state["step"] = "confirm"
-            return state, _format_confirm_message(state), None
+            return state, _format_confirm_message(state, promotions=promotions), None
         state["step"] = "quantity"
         return (
             state,
-            f"Dạ em chọn {p['name']} ({format_vnd(p['retail_price'])}). Bước 5/6: Anh/chị đặt số lượng bao nhiêu ạ?",
+            f"Dạ em chọn {p['name']} ({format_vnd(p['retail_price'])}). Anh/chị đặt số lượng bao nhiêu ạ?",
             None,
         )
 
@@ -672,9 +716,16 @@ def handle_order_step(
             items[0]["quantity"] = int(m.group(1))
             state["items"] = items
         state["step"] = "confirm"
-        return state, _format_confirm_message(state), None
+        return state, _format_confirm_message(state, promotions=promotions), None
 
     if step == "confirm":
+        if product_changed_this_turn:
+            return (
+                state,
+                "Dạ em đã cập nhật sản phẩm mới và giữ nguyên thông tin nhận hàng ạ.\n\n"
+                + _format_confirm_message(state, promotions=promotions),
+                None,
+            )
         has_negative_or_edit = bool(re.search(r"\b(?:khong|ko|chua|sua|doi|nham|sai|them|bot)\b", norm))
         is_confirmed = not has_negative_or_edit and (
             norm in STRICT_CONFIRM_EXACT
@@ -715,19 +766,17 @@ def handle_order_step(
                 return {}, "Dạ em đã ghi nhận đơn hàng (chế độ test) thành công ạ!", order_payload
 
             saved = db.create_order(order_payload)
-            extra = ""
             if not defer_sheet_sync:
                 sheet_res = sync_order_to_sheet(saved)
                 if sheet_res.get("synced"):
                     db.mark_order_synced(saved["id"])
                     saved["sheet_synced"] = 1
-                    extra = " và đã đồng bộ Google Sheet"
             brand = load_bot_identity().get("brand_name") or "cửa hàng"
             return (
                 {},
                 (
-                    f"Dạ em đã lưu đơn hàng #{saved['id']} thành công (trạng thái: Mới{extra}) ạ! "
-                    f"Tổng tiền hàng {format_vnd(saved['total_price'])}, nhân viên {brand} sẽ sớm liên hệ SĐT {saved['phone']} để xác nhận giao hàng cho anh/chị ạ."
+                    f"Dạ em đã tiếp nhận đơn hàng #{saved['id']} thành công (tổng tiền hàng {format_vnd(saved['total_price'])}).\n"
+                    f"Nhân viên {brand} sẽ sớm liên hệ số {saved['phone']} để xác nhận giao hàng cho anh/chị ạ!"
                 ),
                 saved,
             )

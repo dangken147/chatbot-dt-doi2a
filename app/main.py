@@ -6,12 +6,14 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import sys
+import time
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -26,6 +28,7 @@ from app.config import (
     list_prompt_versions,
     load_bot_identity,
     load_company_profile,
+    load_policies,
     load_promotions,
     load_region_rules,
     load_system_prompt,
@@ -33,6 +36,7 @@ from app.config import (
     save_bot_identity,
     save_company_profile,
     save_env_settings,
+    save_policies,
     save_promotions,
     save_prompt_version,
     save_region_rules,
@@ -46,6 +50,7 @@ from app.llm_client import (
     extract_upbase_reply,
     is_reasoning_model,
 )
+from app.pricing import VALID_SALES_CHANNELS, is_online_product
 from app.pronoun import VALID_PRONOUNS, VALID_REGIONS, inspect_region_signals
 from app.vision import ALLOWED_IMAGE_MIMES, MAX_IMAGE_BYTES, extract_product_from_image
 from app.zalo_bot import (
@@ -82,14 +87,110 @@ app.add_middleware(
 )
 
 PUBLIC_PATHS = {"/webhook", "/webhook/zalo", "/api/health"}
+CHAT_API_PATHS = {"/api/chat", "/api/chat/image", "/api/reset"}
+MAX_CSV_BYTES = 5 * 1024 * 1024
+
+
+class _SlidingWindowCounter:
+    """Bộ đếm cửa sổ trượt nhẹ trong RAM để chặn dò mật khẩu và flood API."""
+
+    def __init__(self, limit: int, window_sec: float) -> None:
+        self.limit = limit
+        self.window_sec = window_sec
+        self._hits: dict[str, list[float]] = {}
+
+    def _prune(self, key: str, now: float) -> list[float]:
+        cutoff = now - self.window_sec
+        vals = [t for t in self._hits.get(key, ()) if t > cutoff]
+        if vals:
+            self._hits[key] = vals
+        else:
+            self._hits.pop(key, None)
+        if len(self._hits) > 1024:
+            for k in list(self._hits.keys())[:512]:
+                if not any(t > cutoff for t in self._hits.get(k, ())):
+                    self._hits.pop(k, None)
+        return vals
+
+    def is_blocked(self, key: str) -> bool:
+        return len(self._prune(key, time.monotonic())) >= self.limit
+
+    def record(self, key: str) -> int:
+        now = time.monotonic()
+        vals = self._prune(key, now)
+        vals.append(now)
+        self._hits[key] = vals
+        return len(vals)
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        vals = self._prune(key, now)
+        if len(vals) >= self.limit:
+            return False
+        vals.append(now)
+        self._hits[key] = vals
+        return True
+
+
+class _WebhookDeduper:
+    """Bộ nhớ đệm TTL chống xử lý trùng sự kiện Meta (mid) / Zalo (message_id)."""
+
+    _IGNORED_IDS = frozenset({"", "m_simulated_local", "zalo_simulated_local"})
+
+    def __init__(self, ttl_sec: float = 600.0, max_items: int = 2000) -> None:
+        self.ttl_sec = ttl_sec
+        self.max_items = max_items
+        self._seen: dict[str, float] = {}
+
+    def seen_or_mark(self, key: str, raw_id: str) -> bool:
+        if raw_id in self._IGNORED_IDS:
+            return False
+        now = time.monotonic()
+        if len(self._seen) >= self.max_items:
+            expired = [k for k, exp in self._seen.items() if exp <= now]
+            for k in expired:
+                self._seen.pop(k, None)
+            if len(self._seen) >= self.max_items:
+                for k in list(self._seen.keys())[: self.max_items // 2]:
+                    self._seen.pop(k, None)
+        exp = self._seen.get(key, 0.0)
+        if exp > now:
+            return True
+        self._seen[key] = now + self.ttl_sec
+        return False
+
+
+_auth_fail_limiter = _SlidingWindowCounter(limit=15, window_sec=300.0)
+_chat_rate_limiter = _SlidingWindowCounter(limit=240, window_sec=60.0)
+_webhook_deduper = _WebhookDeduper(ttl_sec=600.0, max_items=2000)
 
 
 @app.middleware("http")
 async def admin_basic_auth(request: Request, call_next):
-    """Khóa Trang Quản Trị bằng ADMIN_PASSWORD (.env); luôn mở /webhook, /webhook/zalo và /api/health."""
-    expected = settings.admin_password
-    if not expected or request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+    """Khóa Trang Quản Trị bằng ADMIN_PASSWORD; hỗ trợ khóa tách riêng CHAT_API_KEY cho nhóm /api/chat."""
+    path = request.url.path
+    if request.method == "OPTIONS" or path in PUBLIC_PATHS:
         return await call_next(request)
+
+    client_ip = request.client.host if request.client else "unknown"
+    if path in CHAT_API_PATHS and not _chat_rate_limiter.allow(client_ip):
+        return PlainTextResponse(content="Too Many Requests", status_code=429)
+
+    expected = settings.admin_password
+    if not expected:
+        return await call_next(request)
+
+    # Phân quyền riêng cho Website tích hợp: CHAT_API_KEY chỉ mở 3 endpoint chat, không vào Admin
+    if path in CHAT_API_PATHS and settings.chat_api_key:
+        chat_key = (request.headers.get("x-chat-api-key") or "").strip()
+        auth_h = request.headers.get("authorization", "")
+        if not chat_key and auth_h.lower().startswith("bearer "):
+            chat_key = auth_h[7:].strip()
+        if chat_key and hmac.compare_digest(chat_key, settings.chat_api_key):
+            return await call_next(request)
+
+    if _auth_fail_limiter.is_blocked(client_ip):
+        return PlainTextResponse(content="Too Many Requests", status_code=429)
 
     auth_header = request.headers.get("authorization", "")
     if auth_header.lower().startswith("basic "):
@@ -100,6 +201,7 @@ async def admin_basic_auth(request: Request, call_next):
                 return await call_next(request)
         except Exception:
             pass
+        _auth_fail_limiter.record(client_ip)
 
     return PlainTextResponse(
         content="Unauthorized",
@@ -118,12 +220,12 @@ if STATIC_DIR.exists():
 # PYDANTIC MODELS
 # =========================================================================
 class ChatRequest(BaseModel):
-    user_id: str = "fb_test_user"
-    message: str = ""
-    channel: str = "messenger"
+    user_id: str = Field("fb_test_user", max_length=128)
+    message: str = Field("", max_length=1500)
+    channel: str = Field("messenger", max_length=32)
     dry_run: bool = False
-    customer_name: str = ""
-    image_url: str = ""
+    customer_name: str = Field("", max_length=128)
+    image_url: str = Field("", max_length=6_000_000)
 
 
 class ResetRequest(BaseModel):
@@ -174,6 +276,7 @@ class ProductUpsert(BaseModel):
     synonyms: list[str] = Field(default_factory=list)
     buy_url: str = ""
     notes: str = ""
+    sales_channel: str = "online"
 
 
 class SettingsUpdate(BaseModel):
@@ -200,6 +303,7 @@ class SettingsUpdate(BaseModel):
     ZALO_BOT_WEBHOOK_URL: str | None = None
     GSHEET_ID: str | None = None
     GSHEET_CREDS_PATH: str | None = None
+    CHAT_API_KEY: str | None = None
 
 
 class WebhookSimulateRequest(BaseModel):
@@ -266,6 +370,11 @@ async def api_ai_topology() -> dict[str, Any]:
     prompt_text = load_system_prompt()
     versions = list_prompt_versions()
     promotions = load_promotions()
+    policies_cfg = load_policies()
+    policies_map = policies_cfg.get("policies") or {}
+    policies_on = sum(
+        1 for item in policies_map.values() if item.get("enabled") and (item.get("content") or "").strip()
+    )
     region_rules = load_region_rules()
     products = db.get_all_products()
     qas = db.get_all_qa()
@@ -277,13 +386,18 @@ async def api_ai_topology() -> dict[str, Any]:
     upbase_host = urlparse(settings.upbase_base_url).netloc if settings.upbase_base_url else ""
     is_reasoning = is_reasoning_model(settings.llm_model)
     with_barcode = sum(1 for p in products if (p.get("barcode") or "").strip())
+    online_products_cnt = sum(1 for p in products if is_online_product(p))
+    offline_products_cnt = len(products) - online_products_cnt
     traps = sum(1 for q in qas if q.get("is_trap"))
 
     promo_rules = promotions.get("promo_rules_demo") or {}
     bxy_enabled = bool((promo_rules.get("buy_x_get_y") or {}).get("enabled", False))
     otd_enabled = bool((promo_rules.get("order_threshold_discount") or {}).get("enabled", False))
+    sku_promos_active = sum(
+        1 for item in (promotions.get("sku_promos") or []) if isinstance(item, dict) and item.get("enabled")
+    )
     allow_stacking = bool(promotions.get("allow_stacking", False))
-    active_promo_count = int(bxy_enabled) + int(otd_enabled)
+    active_promo_count = int(bxy_enabled) + int(otd_enabled) + sku_promos_active
 
     reg_enabled = bool(region_rules.get("enabled", True))
     regs = region_rules.get("regions") or {}
@@ -420,15 +534,23 @@ async def api_ai_topology() -> dict[str, Any]:
             },
             "products": {
                 "total": len(products),
+                "online": online_products_cnt,
+                "offline_only": offline_products_cnt,
                 "with_barcode": with_barcode,
                 "status": "active" if products else "warn",
             },
             "promotions": {
                 "bxy_enabled": bxy_enabled,
                 "otd_enabled": otd_enabled,
+                "sku_promos_active": sku_promos_active,
                 "allow_stacking": allow_stacking,
                 "active_rules": active_promo_count,
                 "status": "active" if active_promo_count > 0 else "off",
+            },
+            "policies": {
+                "total": len(policies_map),
+                "enabled": policies_on,
+                "status": "active" if policies_on > 0 else "off",
             },
             "regions": {
                 "enabled": reg_enabled,
@@ -641,7 +763,10 @@ async def api_get_company() -> dict[str, Any]:
 
 @app.put("/api/context/company")
 async def api_update_company(request: Request) -> dict[str, Any]:
-    data = await request.json()
+    try:
+        data = await request.json()
+    except (ValueError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ.") from None
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="Hồ sơ công ty phải là đối tượng JSON hợp lệ.")
     return save_company_profile(data)
@@ -747,7 +872,9 @@ async def api_export_qa_csv():
 async def api_import_qa_csv(
     file: UploadFile = File(...), replace: bool = Query(False)
 ) -> dict[str, Any]:
-    raw = await file.read()
+    raw = await file.read(MAX_CSV_BYTES + 1)
+    if len(raw) > MAX_CSV_BYTES:
+        raise HTTPException(status_code=413, detail="File CSV vượt quá giới hạn 5 MB.")
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -763,10 +890,13 @@ async def api_import_qa_csv(
 # PHÂN HỆ 2: QUẢN LÝ 43 SKU
 # =========================================================================
 @app.get("/api/products")
-async def api_products(q: str = "", category: str = "") -> dict[str, Any]:
+async def api_products(q: str = "", category: str = "", sales_channel: str = "") -> dict[str, Any]:
     items = db.get_all_products()
     if category.strip() and category != "all":
         items = [p for p in items if p["category"] == category.strip()]
+    if sales_channel.strip() and sales_channel != "all":
+        want_ch = sales_channel.strip().lower()
+        items = [p for p in items if (p.get("sales_channel") or "online") == want_ch]
     if q.strip():
         needle = q.strip().lower()
         items = [
@@ -793,12 +923,16 @@ async def api_export_products_csv():
 
 @app.post("/api/products")
 async def api_create_product(body: ProductUpsert) -> dict[str, Any]:
+    if body.sales_channel not in VALID_SALES_CHANNELS:
+        raise HTTPException(status_code=400, detail="sales_channel chỉ nhận 'online' hoặc 'offline_only'.")
     saved = db.upsert_product(body.model_dump())
     return {"status": "ok", "item": saved, "total": len(db.get_all_products())}
 
 
 @app.put("/api/products/{sku}")
 async def api_update_product(sku: str, body: ProductUpsert) -> dict[str, Any]:
+    if body.sales_channel not in VALID_SALES_CHANNELS:
+        raise HTTPException(status_code=400, detail="sales_channel chỉ nhận 'online' hoặc 'offline_only'.")
     payload = body.model_dump()
     payload["sku"] = sku
     saved = db.upsert_product(payload)
@@ -823,7 +957,10 @@ async def api_get_promotions() -> dict[str, Any]:
 
 @app.put("/api/promotions")
 async def api_update_promotions(request: Request) -> dict[str, Any]:
-    data = await request.json()
+    try:
+        data = await request.json()
+    except (ValueError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ.") from None
     if not isinstance(data, dict):
         raise HTTPException(status_code=400, detail="Cấu hình khuyến mãi phải là JSON hợp lệ.")
     try:
@@ -854,7 +991,9 @@ async def api_export_promotions_csv():
 
 @app.post("/api/promotions/import-csv")
 async def api_import_promotions_csv(file: UploadFile = File(...)) -> dict[str, Any]:
-    raw = await file.read()
+    raw = await file.read(MAX_CSV_BYTES + 1)
+    if len(raw) > MAX_CSV_BYTES:
+        raise HTTPException(status_code=413, detail="File CSV vượt quá giới hạn 5 MB.")
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -868,6 +1007,56 @@ async def api_import_promotions_csv(file: UploadFile = File(...)) -> dict[str, A
 
 
 # =========================================================================
+# PHÂN HỆ 3B: QUẢN LÝ CHÍNH SÁCH (1 TẦNG TOÀN VĂN)
+# =========================================================================
+@app.get("/api/policies")
+async def api_get_policies() -> dict[str, Any]:
+    return load_policies()
+
+
+@app.put("/api/policies")
+async def api_update_policies(request: Request) -> dict[str, Any]:
+    try:
+        data = await request.json()
+    except (ValueError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ.") from None
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Cấu hình chính sách phải là JSON hợp lệ.")
+    try:
+        saved = save_policies(data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    ship_item = (saved.get("policies") or {}).get("van_chuyen") or {}
+    if ship_item.get("enabled") and (ship_item.get("content") or "").strip():
+        try:
+            promo = load_promotions()
+        except FileNotFoundError:
+            promo = None
+        if promo is not None:
+            compact_lines = [
+                ln.strip()
+                for ln in re.split(r"\n+", ship_item["content"])
+                if ln.strip() and not re.match(r"^[a-e]\)\s", ln.strip().lower())
+            ]
+            # Ưu tiên giữ các dòng có thời gian/phí ship (24h, 3-5 ngày, phí) nếu nằm ở đoạn đầu-giữa
+            ship_priority = [ln for ln in compact_lines if any(k in ln.lower() for k in ("24h", "3-5", "phí", "ship"))]
+            ordered_lines = ship_priority + [ln for ln in compact_lines if ln not in ship_priority]
+            note_src = re.sub(r"\s+", " ", " ".join(ordered_lines) or ship_item["content"].strip()).strip()
+            note = (
+                note_src[:277].rsplit(" ", 1)[0] + "..."
+                if len(note_src) > 280
+                else note_src
+            )
+            promo.setdefault("shipping_policy", {})
+            promo["shipping_policy"]["status"] = "active"
+            promo["shipping_policy"]["note"] = note
+            save_promotions(promo)
+
+    return saved
+
+
+# =========================================================================
 # PHÂN HỆ 4: API & KẾT NỐI (Model 4B, Meta Fanpage Webhook, Google Sheets)
 # =========================================================================
 @app.get("/api/settings")
@@ -877,7 +1066,10 @@ async def api_get_settings() -> dict[str, Any]:
 
 @app.put("/api/settings")
 async def api_update_settings(body: SettingsUpdate) -> dict[str, Any]:
-    return save_env_settings(body.model_dump(exclude_none=True))
+    try:
+        return save_env_settings(body.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 async def _probe_openai_conn() -> dict[str, Any]:
@@ -1292,7 +1484,7 @@ async def meta_webhook_verify(
     if (
         hub_mode == "subscribe"
         and settings.meta_verify_token
-        and hub_verify_token == settings.meta_verify_token
+        and hmac.compare_digest(hub_verify_token or "", settings.meta_verify_token)
     ):
         return PlainTextResponse(content=hub_challenge or "", status_code=200)
     raise HTTPException(status_code=403, detail="Sai hoặc chưa cấu hình META_VERIFY_TOKEN")
@@ -1316,6 +1508,7 @@ async def _send_meta_message(recipient_id: str, reply_text: str) -> bool:
 async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = True) -> dict[str, Any]:
     processed: list[dict[str, Any]] = []
     skipped_echo = 0
+    skipped_duplicate = 0
 
     for entry in body.get("entry", []):
         for event in entry.get("messaging", []):
@@ -1323,6 +1516,11 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
             # CHỐT CHẶN IF: Bỏ tin của Page (is_echo) để không tự trả lời chính mình
             if msg.get("is_echo") is True:
                 skipped_echo += 1
+                continue
+
+            mid = str(msg.get("mid") or "").strip()
+            if send_live and _webhook_deduper.seen_or_mark(f"meta:{mid}", mid):
+                skipped_duplicate += 1
                 continue
 
             sender_id = (event.get("sender") or {}).get("id")
@@ -1363,15 +1561,21 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
         "status": "EVENT_RECEIVED",
         "processed_count": len(processed),
         "skipped_echo": skipped_echo,
+        "skipped_duplicate": skipped_duplicate,
         "processed": processed,
     }
 
 
 @app.post("/webhook")
-async def meta_webhook_receive(request: Request) -> dict[str, Any]:
-    """Nhận sự kiện Messenger thực tế từ Facebook Fanpage (POST)."""
+async def meta_webhook_receive(request: Request, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    """Nhận sự kiện Messenger thực tế từ Facebook Fanpage (POST); fail-closed khi bật Fanpage."""
     raw_body = await request.body()
-    if settings.meta_app_secret:
+    if settings.meta_app_secret or settings.has_meta_token:
+        if not settings.meta_app_secret:
+            raise HTTPException(
+                status_code=403,
+                detail="Thiếu META_APP_SECRET: bắt buộc cấu hình chữ ký webhook khi kết nối Fanpage.",
+            )
         sig = (request.headers.get("x-hub-signature-256") or "").strip()
         expected_sig = "sha256=" + hmac.new(
             settings.meta_app_secret.encode("utf-8"), raw_body, hashlib.sha256
@@ -1382,6 +1586,9 @@ async def meta_webhook_receive(request: Request) -> dict[str, Any]:
         body = json.loads(raw_body.decode("utf-8"))
     except Exception:
         raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ") from None
+    if settings.has_meta_token:
+        background_tasks.add_task(_process_meta_webhook_body, body, True)
+        return {"status": "EVENT_RECEIVED", "queued": True}
     return await _process_meta_webhook_body(body, send_live=True)
 
 
@@ -1426,6 +1633,9 @@ async def api_webhook_simulate(req: WebhookSimulateRequest) -> dict[str, Any]:
 async def _process_zalo_update(body: dict[str, Any], send_live: bool = True) -> dict[str, Any] | None:
     upd = normalize_update(body)
     if upd["is_bot"] or not upd["supported"]:
+        return None
+    mid = upd["message_id"]
+    if send_live and _webhook_deduper.seen_or_mark(f"zalo:{mid}", mid):
         return None
     chat_id = upd["chat_id"] or upd["user_id"]
     if not chat_id or (not upd["text"] and not upd["image_urls"]):
@@ -1492,16 +1702,23 @@ async def _process_zalo_body(body: Any, send_live: bool = True) -> dict[str, Any
 
 
 @app.post("/webhook/zalo")
-async def zalo_webhook_receive(request: Request) -> dict[str, Any]:
-    """Nhận update từ Zalo Bot; xác thực header X-Bot-Api-Secret-Token nếu đã đặt secret."""
-    if settings.zalo_bot_webhook_secret and not verify_webhook_secret(
-        request.headers.get("x-bot-api-secret-token")
-    ):
-        raise HTTPException(status_code=403, detail="Sai hoặc thiếu X-Bot-Api-Secret-Token")
+async def zalo_webhook_receive(request: Request, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    """Nhận update từ Zalo Bot; fail-closed khi bật ZALO_BOT_TOKEN."""
+    if settings.zalo_bot_webhook_secret or settings.has_zalo_bot_config:
+        if not settings.zalo_bot_webhook_secret:
+            raise HTTPException(
+                status_code=403,
+                detail="Thiếu ZALO_BOT_WEBHOOK_SECRET: bắt buộc cấu hình secret khi kết nối Zalo Bot.",
+            )
+        if not verify_webhook_secret(request.headers.get("x-bot-api-secret-token")):
+            raise HTTPException(status_code=403, detail="Sai hoặc thiếu X-Bot-Api-Secret-Token")
     try:
         body = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ") from None
+    if settings.has_zalo_bot_config:
+        background_tasks.add_task(_process_zalo_body, body, True)
+        return {"status": "EVENT_RECEIVED", "queued": True}
     return await _process_zalo_body(body, send_live=True)
 
 

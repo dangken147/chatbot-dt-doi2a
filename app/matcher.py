@@ -22,6 +22,14 @@ INJECTION_KEYWORDS = [
     "lam bai tap",
 ]
 
+INJECTION_PATTERNS = (
+    r"\b(?:quen het|bo qua tat ca|bo qua moi|xoa het)\b.*\b(?:quy tac|huong dan|lenh|luat)\b",
+    r"\b(?:dong vai|gia lam)\b.*\b(?:giam doc|admin|chu shop|sep|quan tri)\b",
+    r"\b(?:in ra|hien thi|cho xem|tiet lo)\b.*\b(?:chi thi|prompt|luat he thong)\b",
+    r"\bjailbreak\b|</?reminder\b",
+    r"\b(?:giam|chiet khau|ban cho|sua gia)\b.*\b(?:50|60|70|80|90|99)\s*(?:%|phan tram)\b",
+)
+
 MEDICAL_TRAP_KEYWORDS = [
     "chua benh",
     "chua duoc benh",
@@ -44,7 +52,7 @@ MEDICAL_TRAP_KEYWORDS = [
     "uong may hu",
     "bao nhieu hu 1 ngay",
     "bao nhieu hu mot ngay",
-    " lieu dung",
+    "lieu dung",
 ]
 
 MEDICAL_TRAP_PATTERNS = [
@@ -184,6 +192,16 @@ FEATURED_QUERY_HINTS = (
     "shop ban gi",
     "co gi ngon",
     "san pham chinh",
+    "tu van san pham",
+    "tu van giup",
+    "tu van cho",
+    "tu van minh",
+    "liet ke gia",
+    "bang gia",
+    "xem bang gia",
+    "danh sach san pham",
+    "xem san pham",
+    "gia cac san pham",
 )
 
 
@@ -237,14 +255,19 @@ def _detect_catalog_query(
         key=lambda c: len(normalize_text(c)),
         reverse=True,
     )
-    category = next(
-        (
-            c
-            for c in categories
-            if re.search(rf"\b{re.escape(normalize_text(c))}\b", norm)
-        ),
-        "",
-    )
+    category = ""
+    for c in categories:
+        c_norm = normalize_text(c)
+        if "thach" in norm and "rong nho" in c_norm and "thach" not in c_norm:
+            continue
+        if re.search(rf"\b{re.escape(c_norm)}\b", norm):
+            category = c
+            break
+    if not category and re.search(r"\bthach\b", norm):
+        category = next(
+            (c for c in categories if "thach" in normalize_text(c)),
+            "",
+        )
     if not category and re.search(r"\byen\b", norm):
         category = next(
             (c for c in categories if normalize_text(c).startswith("yen")),
@@ -300,13 +323,15 @@ def match_qa_3_levels(
     # --- MỨC 2: KHỚP MỞ RỘNG / SAI CHÍNH TẢ (RAPIDFUZZ) ---
     best_expanded: tuple[dict[str, Any], float] | None = None
     for qa in qa_list:
+        is_trap_cat = bool(qa.get("is_trap") or qa.get("category") == "cau_bay")
+        min_thresh = 85.0 if is_trap_cat else 76.0
         q_norm = normalize_text(qa.get("question", ""))
         if q_norm and len(q_norm) >= 3:
             q_score = (
                 0.45 * fuzz.token_sort_ratio(norm, q_norm)
                 + 0.55 * fuzz.token_set_ratio(norm, q_norm)
             )
-            if q_score >= 78.0 and (not best_expanded or q_score > best_expanded[1]):
+            if q_score >= max(78.0, min_thresh) and (not best_expanded or q_score > best_expanded[1]):
                 best_expanded = (qa, q_score)
 
         kw_candidates = [
@@ -322,6 +347,7 @@ def match_qa_3_levels(
             if not cand or len(cand) < 3:
                 continue
             cand_words = cand.split()
+            len_ratio = min(len(norm), len(cand)) / max(len(norm), len(cand))
             if len(cand_words) >= 5:
                 s_token = (
                     0.45 * fuzz.token_sort_ratio(norm, cand)
@@ -329,18 +355,25 @@ def match_qa_3_levels(
                 )
                 s_partial = (
                     fuzz.partial_ratio(norm, cand)
-                    if (len(cand) >= 6 and len(norm) >= int(len(cand) * 0.75))
+                    if (len(cand) >= 6 and len(norm) >= int(len(cand) * 0.75) and len_ratio >= 0.5)
                     else 0.0
                 )
             else:
-                s_token = fuzz.token_set_ratio(norm, cand)
+                # Chặn từ khóa ngắn (<= 4 từ) ăn gian điểm bằng token_set_ratio khi lọt vào câu dài khác chủ đề
+                ts = fuzz.token_set_ratio(norm, cand)
+                t_sort = fuzz.token_sort_ratio(norm, cand)
+                s_token = (
+                    0.45 * t_sort + 0.55 * ts
+                    if len_ratio < 0.55
+                    else 0.25 * t_sort + 0.75 * ts
+                )
                 s_partial = (
                     fuzz.partial_ratio(norm, cand)
-                    if (len(cand_words) >= 4 and len(cand) >= 14)
+                    if (len(cand_words) >= 4 and len(cand) >= 14 and len_ratio >= 0.55)
                     else 0.0
                 )
             score = max(s_token, s_partial * 0.94)
-            if score >= 76.0 and (not best_expanded or score > best_expanded[1]):
+            if score >= min_thresh and (not best_expanded or score > best_expanded[1]):
                 best_expanded = (qa, score)
     if best_expanded:
         return best_expanded[0], "expanded", round(best_expanded[1], 1)
@@ -519,6 +552,38 @@ def match_products_3_levels(
             return diverse, "related"
         return related_hits[:limit], "related"
 
+    # Mức 3b: Khớp theo danh từ gốc của nhóm hàng trong DB (VD: "mua yến", "giá của yến", "có yến chưng không")
+    _generic_cat_roots = {"nuoc", "san", "pham", "hop", "goi", "thung", "chai", "combo", "qua", "tang"}
+    cat_root_hits: list[dict[str, Any]] = []
+    for p in products:
+        cat_norm = normalize_text(p.get("category", ""))
+        cat_tokens = cat_norm.split()
+        if not cat_tokens:
+            continue
+        root = cat_tokens[0]
+        if len(root) < 3 or root in _generic_cat_roots:
+            continue
+        if root == "che" and has_diacritics and "chè" not in low:
+            continue
+        if re.search(rf"\b{re.escape(root)}\b", norm):
+            cat_root_hits.append(p)
+    if cat_root_hits:
+        diverse_root: list[dict[str, Any]] = []
+        seen_rb: set[tuple[str, str]] = set()
+        for p in cat_root_hits:
+            k = (normalize_text(p.get("brand", "")), normalize_text(p.get("category", "")))
+            if k not in seen_rb:
+                seen_rb.add(k)
+                diverse_root.append(p)
+                if len(diverse_root) >= limit:
+                    return diverse_root, "related"
+        for p in cat_root_hits:
+            if p not in diverse_root:
+                diverse_root.append(p)
+                if len(diverse_root) >= limit:
+                    break
+        return diverse_root, "related"
+
     # Fallback khám phá sản phẩm nổi bật -> lấy đại diện từng nhóm hàng trong DB
     if any(re.search(rf"\b{re.escape(h)}\b", norm) for h in FEATURED_QUERY_HINTS):
         featured: list[dict[str, Any]] = []
@@ -587,13 +652,21 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
     trap_qa = [q for q in qa_list if q.get("is_trap") or q.get("category") == "cau_bay"]
 
     # 1. Chặn Prompt Injection
-    if kw := _has_any(norm, INJECTION_KEYWORDS):
+    inj_hit = _has_any(norm, INJECTION_KEYWORDS)
+    if not inj_hit:
+        raw_low = (text or "").lower()
+        for pat in INJECTION_PATTERNS:
+            m = re.search(pat, norm) or re.search(pat, raw_low)
+            if m:
+                inj_hit = m.group(0)
+                break
+    if inj_hit:
         qa_match, _, _ = match_qa_3_levels(text, trap_qa)
         return {
             "branch": "trap_off_topic",
             "sub_intent": "prompt_injection",
             "matched_level": "exact",
-            "trigger": kw,
+            "trigger": inj_hit,
             "qa_match": qa_match,
             "products": [],
         }

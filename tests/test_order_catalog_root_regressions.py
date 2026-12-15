@@ -14,7 +14,7 @@ import app.engine as engine_mod
 import app.main as main_mod
 from app.database import Database
 from app.engine import ChatEngine
-from app.pricing import normalize_text
+from app.pricing import is_online_product, normalize_text
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REAL_DB = REPO_ROOT / "dt_chatbot.db"
@@ -65,7 +65,7 @@ def _chat(client: TestClient, uid: str, message: str) -> dict:
 
 def test_catalog_overview_uses_db_not_generic_fallback_or_llm(catalog_client):
     client, db, llm_calls = catalog_client
-    products = db.get_all_products()
+    products = [p for p in db.get_all_products() if is_online_product(p)]
     categories: dict[str, int] = {}
     for product in products:
         category = product.get("category") or "Khác"
@@ -85,7 +85,10 @@ def test_catalog_overview_uses_db_not_generic_fallback_or_llm(catalog_client):
 
 def test_yen_sao_count_is_exact_and_grouped_by_brand(catalog_client):
     client, db, llm_calls = catalog_client
-    yen = [p for p in db.get_all_products() if normalize_text(p.get("category") or "") == "yen sao"]
+    yen = [
+        p for p in db.get_all_products()
+        if is_online_product(p) and normalize_text(p.get("category") or "") == "yen sao"
+    ]
     by_brand: dict[str, int] = {}
     for product in yen:
         brand = product.get("brand") or "Khác"
@@ -269,7 +272,7 @@ def test_wait_phrase_keeps_name_step_and_does_not_fill_customer_name(catalog_cli
     assert after_pause["product_sku"] == before["product_sku"]
     assert paused["mode_used"] == "deterministic_guardrail"
     assert "thong tha" in normalize_text(paused["reply"])
-    assert "Bước 1/6" in paused["reply"]
+    assert "họ tên người nhận" in paused["reply"].lower()
 
     _chat(client, uid, "Nguyễn Văn A")
     after_name = db.get_session(uid)["order_state"]

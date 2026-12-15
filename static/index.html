@@ -405,6 +405,7 @@
       font-size: 12px;
       font-weight: 600;
     }
+    .badge[hidden] { display: none; }
     .badge-ok { background: var(--ok-soft); color: var(--ok); }
     .badge-warn { background: var(--warn-soft); color: var(--warn); }
     .badge-danger { background: var(--danger-soft); color: var(--danger); }
@@ -607,11 +608,65 @@
       flex-shrink: 0;
     }
 
-    /* Chat History Layout */
+    /* Chat History Layout — Phương án A (1 Hàng Gọn + Zero-Scroll 100dvh) */
+    .history-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .history-topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .history-topbar-left h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .history-topbar .subtabs {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      gap: 4px;
+    }
+    .history-topbar .subtab-btn {
+      padding: 6px 11px;
+      font-size: 13px;
+    }
+    .history-topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .history-test-form[hidden] { display: none; }
+    .history-test-input {
+      width: 175px;
+      padding: 5px 9px;
+      font-size: 12.5px;
+    }
+    .conv-channel-sel {
+      padding: 3px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 6px;
+      background: var(--surface-2);
+      width: auto;
+    }
     .chat-layout {
       display: grid;
-      grid-template-columns: clamp(240px, 28%, 290px) minmax(0, 1fr);
-      gap: 14px;
+      grid-template-columns: clamp(248px, 27%, 296px) minmax(0, 1fr);
+      gap: 12px;
       min-height: 440px;
     }
     .conv-list {
@@ -624,18 +679,20 @@
       min-inline-size: 0;
     }
     .conv-head {
-      padding: 10px 12px;
+      padding: 9px 11px;
       border-bottom: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 7px;
+      flex-shrink: 0;
     }
     .conv-head-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 6px;
       font-weight: 600;
-      font-size: 13.5px;
+      font-size: 13px;
     }
     .conv-search-row {
       display: flex;
@@ -644,15 +701,15 @@
     .conv-search-row input[type="search"] {
       flex: 1;
       min-inline-size: 0;
-      padding: 6px 10px;
-      font-size: 13px;
+      padding: 5px 9px;
+      font-size: 12.5px;
     }
     .conv-items {
       flex: 1;
       overflow-y: auto;
       scrollbar-gutter: stable;
       overscroll-behavior: contain;
-      max-block-size: clamp(340px, calc(100dvh - 280px), 560px);
+      max-block-size: clamp(340px, calc(100dvh - 260px), 560px);
     }
     .conv-item {
       display: block;
@@ -721,13 +778,15 @@
       position: relative;
     }
     .chat-pane-head {
-      padding: 10px 14px;
+      padding: 8px 12px;
       border-bottom: 1px solid var(--border);
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
       min-inline-size: 0;
+      flex-shrink: 0;
+      min-height: 44px;
     }
     .chat-head-id {
       display: flex;
@@ -735,29 +794,53 @@
       gap: 6px;
       flex-wrap: wrap;
       min-inline-size: 0;
+      flex: 1;
     }
     .context-pill-bar {
-      display: flex;
+      display: inline-flex;
       flex-wrap: wrap;
       gap: 6px;
       align-items: center;
-      padding: 7px 14px;
-      background: #f8fafc;
-      border-bottom: 1px solid var(--border);
       font-size: 12px;
+      margin-inline-start: auto;
     }
     .context-pill-bar[hidden] { display: none; }
+    .compact-summary-strip {
+      padding: 5px 12px;
+      background: var(--accent-soft);
+      border-bottom: 1px solid #bfe3dc;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .compact-summary-strip .compact-summary-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .compact-summary-strip.is-expanded .compact-summary-text { white-space: normal; }
+    .compact-summary-strip .compact-summary-toggle {
+      flex-shrink: 0;
+      font-size: 11px;
+      opacity: 0.8;
+    }
     .meter-inline {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      margin-inline-start: auto;
+      gap: 5px;
       color: var(--muted);
       font-weight: 600;
     }
     .meter-track {
-      inline-size: 64px;
-      block-size: 6px;
+      inline-size: 54px;
+      block-size: 5px;
       border-radius: 999px;
       background: var(--border);
       overflow: hidden;
@@ -769,15 +852,51 @@
     }
     .chat-log {
       flex: 1;
-      padding: 14px 16px;
+      padding: 12px 14px;
       overflow-y: auto;
       scrollbar-gutter: stable;
       overscroll-behavior: contain;
-      max-block-size: clamp(340px, calc(100dvh - 280px), 560px);
+      max-block-size: clamp(340px, calc(100dvh - 260px), 560px);
       display: flex;
       flex-direction: column;
       gap: 8px;
       background: #fafbfc;
+    }
+    @media (min-width: 961px) {
+      body.history-chat-locked {
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
+      }
+      body.history-chat-locked .main {
+        height: 100%;
+        padding: 12px 20px 14px;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      body.history-chat-locked #tab-history.active,
+      body.history-chat-locked #sub-history-chats.active {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+      }
+      body.history-chat-locked .chat-layout {
+        flex: 1;
+        min-height: 0;
+      }
+      body.history-chat-locked .conv-list,
+      body.history-chat-locked .chat-pane {
+        min-height: 0;
+        height: 100%;
+      }
+      body.history-chat-locked .conv-items,
+      body.history-chat-locked .chat-log {
+        flex: 1;
+        min-height: 0;
+        max-block-size: none;
+      }
     }
     .msg {
       max-width: 78%;
@@ -809,30 +928,25 @@
       opacity: 0.8;
     }
     .chat-composer {
-      padding: 10px 12px;
+      padding: 8px 10px;
       border-top: 1px solid var(--border);
       display: flex;
       gap: 8px;
       align-items: center;
       background: var(--surface);
+      flex-shrink: 0;
     }
     .chat-composer input[type="text"] { flex: 1; min-inline-size: 0; }
-    .composer-hint-bar {
-      padding: 4px 12px 8px;
-      font-size: 12px;
-      color: var(--muted);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
     .sandbox-warn {
+      display: block;
+      margin: 0 10px 7px;
+      font-size: 12px;
       color: var(--warn);
       background: var(--warn-soft);
-      padding: 2px 8px;
+      padding: 3px 9px;
       border-radius: 6px;
       font-weight: 600;
+      flex-shrink: 0;
     }
     .sandbox-warn[hidden] { display: none; }
     #sub-history-chats .btn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -961,28 +1075,46 @@
     .seg-btn[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
     .check-inline { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 500; cursor: pointer; }
     .check-inline input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+    .main:has(> #tab-api.active) { padding-block: 16px 20px; }
+    #tab-api.active { display: flex; flex-direction: column; }
+    #tab-api .page-header { margin-bottom: 10px; }
+    #tab-api .hub-routing-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); margin-bottom: 10px;
+    }
     .hub-routing-bar {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 12px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border);
       border-radius: var(--radius); margin-bottom: 14px;
     }
+    #connTestResult { margin-bottom: 10px; font-size: 13px; }
+    #connTestResult:empty { display: none; }
     .hub-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(285px, 100%), 1fr));
-      gap: 14px; margin-bottom: 16px;
+      display: grid; grid-template-columns: 1fr;
+      gap: 12px; margin-bottom: 0;
+    }
+    @container main (inline-size >= 500px) {
+      .hub-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @container main (inline-size >= 740px) {
+      .hub-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
     .hub-card {
       background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-      padding: 15px 16px; display: flex; flex-direction: column; gap: 10px; min-inline-size: 0;
+      padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-inline-size: 0;
     }
     .hub-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
     .hub-card h3 { margin: 0; font-size: 14.5px; font-weight: 700; }
     .hub-card-desc { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
     .hub-meta {
       font-size: 12.5px; color: var(--muted); display: flex; flex-direction: column; gap: 3px;
-      padding: 8px 10px; background: #fafbfc; border-radius: 7px; border: 1px solid var(--border);
+      padding: 7px 10px; background: #fafbfc; border-radius: 7px; border: 1px solid var(--border);
     }
     .hub-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .hub-card-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 4px; }
+    .hub-card-status { font-size: 12px; display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
+    .hub-card-status-msg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hub-card-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 2px; }
     .secret-wrap { display: flex; gap: 6px; align-items: stretch; }
     .secret-wrap input { flex: 1; min-inline-size: 0; }
     .inline-status { margin-top: 10px; padding: 8px 11px; border-radius: 8px; background: var(--surface-2); font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -1074,7 +1206,7 @@
     }
     .modal-head h2 { margin: 0; font-size: 17.5px; }
 
-    /* Scoped Tab 3 Khuyến mãi */
+    /* Scoped Tab 3 Khuyến mãi — Phương án A (Accordion 3 cột + Sticky Aside) */
     .promo-stats {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1087,18 +1219,227 @@
       border-radius: var(--radius);
       background: var(--surface);
     }
-    .promo-stat span { display: block; color: var(--muted); font-size: 12.5px; }
-    .promo-stat strong { display: block; margin-top: 3px; font-size: 15px; color: var(--text); }
+    .promo-stat-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .promo-stat span.promo-stat-lbl { display: block; color: var(--muted); font-size: 12.5px; }
+    .promo-stat strong { display: block; margin-top: 4px; font-size: 16px; color: var(--text); }
+    .promo-stat-sub { margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.4; }
     .promo-layout {
       display: grid;
-      grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.85fr);
+      grid-template-columns: minmax(0, 1.38fr) minmax(290px, 0.82fr);
       gap: 16px;
       align-items: start;
     }
     .promo-col { display: grid; gap: 16px; min-width: 0; }
     .promo-col .card { margin-bottom: 0; }
-    .promo-rule {
+    .promo-aside { position: sticky; top: 16px; align-self: start; }
+
+    .promo-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
       margin-bottom: 12px;
+    }
+    .promo-toolbar input[type="search"] {
+      flex: 1 1 200px;
+      min-width: 160px;
+    }
+    .promo-seg {
+      display: inline-flex;
+      background: var(--surface-2);
+      padding: 2px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    .promo-seg button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .promo-seg button.active {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+
+    .promo-issue-banner {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    .promo-issue-banner.is-danger { background: var(--danger-soft); border: 1px solid #fecaca; color: #991b1b; }
+    .promo-issue-banner.is-warn { background: var(--warn-soft); border: 1px solid #fde68a; color: #92400e; }
+
+    .promo-acc-item {
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+      overflow: hidden;
+      transition: border-color 0.14s, box-shadow 0.14s;
+    }
+    .promo-acc-item.is-open { border-color: #99f6e4; box-shadow: 0 2px 8px rgba(15, 118, 110, 0.08); }
+    .promo-acc-item.has-error { border-color: #fca5a5; }
+    .promo-acc-item.is-disabled { opacity: 0.74; background: #fafbfc; }
+    .promo-acc-summary {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 13px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .promo-acc-summary:hover { background: #fafbfd; }
+    .promo-acc-main { min-width: 0; }
+    .promo-acc-title {
+      font-weight: 700;
+      font-size: 13.5px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .promo-acc-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 3px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .promo-acc-rule-chip {
+      font-weight: 600;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 1px 7px;
+      border-radius: 5px;
+      font-size: 11.5px;
+    }
+    .promo-acc-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .promo-acc-ctrl {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .promo-chev {
+      width: 18px;
+      height: 18px;
+      color: var(--muted);
+      transition: transform 0.16s ease;
+      flex-shrink: 0;
+    }
+    .promo-acc-item.is-open .promo-chev { transform: rotate(180deg); color: var(--accent); }
+    .promo-acc-body {
+      border-top: 1px solid var(--border);
+      padding: 13px 14px 14px;
+      background: #fcfcfd;
+    }
+    .promo-grid-4 {
+      display: grid;
+      grid-template-columns: 88px 88px minmax(0, 1fr) minmax(0, 1fr);
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .promo-sku-area {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.5;
+      min-height: 68px;
+    }
+    .promo-sku-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 7px;
+    }
+    .promo-sku-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+    }
+    .promo-sku-chip.is-unknown { background: var(--danger-soft); border-color: #fca5a5; color: var(--danger); font-weight: 600; }
+    .promo-sku-chip.is-dup { background: var(--warn-soft); border-color: #fcd34d; color: var(--warn); font-weight: 600; }
+    .promo-sku-chip.is-offline { background: var(--surface-2); border-color: var(--border); color: var(--muted); }
+    .promo-sku-chip.is-addable {
+      background: var(--accent-soft);
+      border-color: #99f6e4;
+      color: var(--accent);
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .promo-sku-chip.is-addable:hover { background: #ccfbf1; }
+
+    .promo-adv-details {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .promo-adv-details > summary {
+      list-style: none;
+      padding: 13px 16px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-weight: 700;
+      font-size: 14px;
+      user-select: none;
+    }
+    .promo-adv-details > summary::-webkit-details-marker { display: none; }
+    .promo-adv-details > summary:hover { background: #fafbfd; }
+    .promo-adv-details[open] > summary { border-bottom: 1px solid var(--border); }
+    .promo-adv-body {
+      padding: 14px 16px;
+      background: #fcfcfd;
+      display: grid;
+      gap: 12px;
+    }
+    .promo-dirty-warn {
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--warn-soft);
+      border: 1px solid #fde68a;
+      color: var(--warn);
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    .promo-dirty-warn[hidden] { display: none; }
+    .promo-rule {
+      margin-bottom: 0;
       border: 1px solid var(--border);
       border-radius: 9px;
       overflow: hidden;
@@ -1112,7 +1453,7 @@
       padding: 11px 13px;
       cursor: pointer;
     }
-    .promo-rule-head strong { display: block; font-size: 14.5px; }
+    .promo-rule-head strong { display: block; font-size: 14px; }
     .promo-rule-head .hint { margin-top: 2px; display: block; }
     .promo-rule-head input[type="checkbox"] {
       width: 18px;
@@ -1127,9 +1468,9 @@
       background: var(--surface-2);
     }
     .promo-rule-body[hidden] { display: none; }
-    .promo-presets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+    .promo-presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
     .promo-preset {
-      padding: 5px 10px;
+      padding: 4px 9px;
       border: 1px solid var(--border);
       border-radius: 999px;
       background: var(--surface);
@@ -1138,26 +1479,116 @@
       font-weight: 600;
       cursor: pointer;
     }
-    .promo-preset:hover { border-color: var(--accent); color: var(--accent); }
-    .promo-preview {
-      min-height: 110px;
-      padding: 12px;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--surface-2);
-      font-size: 13.5px;
+    .promo-preset:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+    /* Scoped Tab 3B Chính sách (Grouped Accordion 1 tầng toàn văn) */
+    .switch-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      user-select: none;
+      font-size: 12.5px;
+      font-weight: 700;
     }
-    .promo-preview-row {
+    .switch-input {
+      appearance: none;
+      -webkit-appearance: none;
+      position: relative;
+      inline-size: 42px;
+      block-size: 24px;
+      margin: 0;
+      border-radius: 999px;
+      background: #94a3b8;
+      border: 1px solid #64748b;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+    .switch-input::after {
+      content: "";
+      position: absolute;
+      inset-block-start: 2px;
+      inset-inline-start: 2px;
+      inline-size: 18px;
+      block-size: 18px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+      transition: transform 0.16s ease;
+    }
+    .switch-input:checked {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .switch-input:checked::after {
+      transform: translateX(18px);
+    }
+    .acc-group { margin-bottom: 18px; }
+    .acc-group:last-child { margin-bottom: 0; }
+    .acc-group-title {
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin: 0 0 8px 2px;
+    }
+    .acc-list { display: grid; gap: 8px; }
+    details.acc-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      overflow: hidden;
+    }
+    summary.acc-summary {
+      list-style: none;
+      display: grid;
+      grid-template-columns: minmax(195px, 240px) minmax(0, 1fr) auto auto auto;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 14px;
+      cursor: pointer;
+    }
+    summary.acc-summary::-webkit-details-marker { display: none; }
+    summary.acc-summary:hover { background: #fafbfc; }
+    .acc-snippet {
+      font-size: 13px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .acc-chevron { color: var(--muted); transition: transform 0.16s ease; }
+    details.acc-item[open] .acc-chevron { transform: rotate(180deg); }
+    .acc-body {
+      padding: 12px 14px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+    .acc-body textarea {
+      width: 100%;
+      line-height: 1.55;
+      scrollbar-gutter: stable;
+    }
+    .doc-meta {
       display: flex;
       justify-content: space-between;
-      gap: 10px;
-      padding: 7px 0;
-      border-bottom: 1px solid var(--border);
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 6px;
+      font-size: 12px;
+      color: var(--muted);
     }
-    .promo-preview-row:last-child { border-bottom: 0; }
-    .promo-preview-row span { color: var(--muted); }
+    .doc-count { font-variant-numeric: tabular-nums; font-weight: 600; }
+
     @container main (width < 760px) {
       .grid-2, .promo-layout { grid-template-columns: 1fr; }
+      .promo-aside { position: static; }
+      .promo-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      summary.acc-summary { grid-template-columns: minmax(0, 1fr) auto auto; }
+      .acc-snippet, .acc-len-badge { display: none; }
     }
     @container main (width < 700px) {
       .chat-layout { grid-template-columns: 1fr; }
@@ -1167,6 +1598,7 @@
       .sidebar { width: 216px; padding: 16px 10px; }
       .main { padding: 18px 20px 28px; }
       .promo-layout, .promo-stats { grid-template-columns: 1fr; }
+      .promo-aside { position: static; }
     }
 
     @media (max-width: 960px) {
@@ -1229,6 +1661,8 @@
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+    <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   </svg>
 
   <!-- SIDEBAR: 5 PHÂN HỆ QUẢN TRỊ -->
@@ -1243,7 +1677,7 @@
       </button>
     </div>
 
-    <nav class="nav" aria-label="7 phân hệ quản trị">
+    <nav class="nav" aria-label="8 phân hệ quản trị">
       <button class="nav-btn active" data-tab="context" onclick="switchTab('context')" title="Context">
         <span class="nav-label"><svg class="ic"><use href="#i-book"/></svg><span class="nav-text">Context</span></span>
         <span class="nav-count" id="cntQa">0</span>
@@ -1255,6 +1689,10 @@
       <button class="nav-btn" data-tab="promo" onclick="switchTab('promo')" title="Khuyến mãi">
         <span class="nav-label"><svg class="ic"><use href="#i-tag"/></svg><span class="nav-text">Khuyến mãi</span></span>
         <span class="nav-count" id="cntPromo">Trống</span>
+      </button>
+      <button class="nav-btn" data-tab="policy" onclick="switchTab('policy')" title="Chính sách">
+        <span class="nav-label"><svg class="ic"><use href="#i-shield"/></svg><span class="nav-text">Chính sách</span></span>
+        <span class="nav-count" id="cntPolicy">0/8</span>
       </button>
       <button class="nav-btn" data-tab="api" onclick="switchTab('api')" title="API & Kết nối">
         <span class="nav-label"><svg class="ic"><use href="#i-plug"/></svg><span class="nav-text">API & Kết nối</span></span>
@@ -1462,6 +1900,11 @@
             <select id="skuCatFilter" onchange="state.skuPage=1;renderSkuTable()">
               <option value="all">Tất cả nhóm hàng</option>
             </select>
+            <select id="skuChannelFilter" aria-label="Lọc theo kênh bán" onchange="state.skuPage=1;renderSkuTable()">
+              <option value="all">Tất cả kênh</option>
+              <option value="online">Bán online</option>
+              <option value="offline_only">Chỉ bán offline</option>
+            </select>
           </div>
           <span class="badge badge-muted" id="skuResultCount">0 SKU</span>
         </div>
@@ -1486,141 +1929,216 @@
     </section>
 
     <!-- ================================================================= -->
-    <!-- PHÂN HỆ 3: KHUYẾN MÃI                                             -->
+    <!-- PHÂN HỆ 3: KHUYẾN MÃI (PHƯƠNG ÁN A — ACCORDION 3 CỘT + STICKY)    -->
     <!-- ================================================================= -->
     <section id="tab-promo" class="section">
       <div class="page-header">
         <div>
-          <h1>Khuyến mãi & Giao hàng</h1>
-          <p>Áp dụng nóng ngay vào bộ tính giá tự động.</p>
+          <h1>Khuyến mãi</h1>
         </div>
-        <button class="btn" type="button" onclick="loadPromotions(true)"><svg class="ic"><use href="#i-rotate"/></svg>Khôi phục đã lưu</button>
+        <div class="btn-row">
+          <span id="promoDirtyBadge" class="badge badge-warn" hidden>Có thay đổi chưa lưu</span>
+          <button class="btn" type="button" id="btnPromoRestore" onclick="loadPromotions(true)"><svg class="ic"><use href="#i-rotate"/></svg>Khôi phục đã lưu</button>
+          <button class="btn btn-primary" type="button" id="btnPromoSave" onclick="savePromotions()"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
+        </div>
       </div>
 
       <div class="promo-stats">
-        <div class="promo-stat"><span>Trạng thái</span><strong id="promoStatStatus">Chưa kích hoạt</strong></div>
-        <div class="promo-stat"><span>Ưu đãi đang bật</span><strong id="promoStatCount">0 chương trình</strong></div>
-        <div class="promo-stat"><span>Cách áp dụng</span><strong id="promoStatMethod">Ưu đãi tốt nhất</strong></div>
+        <div class="promo-stat">
+          <div class="promo-stat-head">
+            <span class="promo-stat-lbl">Trạng thái</span>
+            <span class="badge badge-muted" id="promoStatStatusPill">Chưa bật</span>
+          </div>
+          <strong id="promoStatStatus">Chưa kích hoạt</strong>
+          <div class="promo-stat-sub" id="promoStatStatusSub">Bật ít nhất 1 nhóm ưu đãi để áp dụng khi báo giá</div>
+        </div>
+        <div class="promo-stat">
+          <div class="promo-stat-head">
+            <span class="promo-stat-lbl">Ưu đãi đang bật</span>
+          </div>
+          <strong id="promoStatCount">0 chương trình</strong>
+          <div class="promo-stat-sub" id="promoStatCountSub">0 quy tắc toàn cục đang bật</div>
+        </div>
+        <div class="promo-stat">
+          <div class="promo-stat-head">
+            <span class="promo-stat-lbl">Độ phủ kho SKU</span>
+            <span class="badge badge-muted" id="promoStatCoveragePill">Đang tải</span>
+          </div>
+          <strong id="promoStatMethod">0 / 0 SKU</strong>
+          <div class="promo-stat-sub" id="promoStatCoverageSub">Đối chiếu tự động với danh mục kho sản phẩm</div>
+        </div>
       </div>
 
       <div class="promo-layout">
         <div class="promo-col">
+          <!-- CARD 1 (CHÍNH): KHUYẾN MÃI THEO NHÓM SKU -->
           <div class="card">
             <div class="card-head">
-              <h2>Quy tắc ưu đãi</h2>
-              <button class="btn btn-primary" type="button" onclick="savePromotions()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
-            </div>
-
-            <div class="promo-rule">
-              <label class="promo-rule-head" for="promoBxyEnabled">
-                <span><strong>Mua X tặng Y cùng loại</strong><span class="hint">Áp dụng cho sản phẩm cùng đơn giá.</span></span>
-                <input type="checkbox" id="promoBxyEnabled" />
-              </label>
-              <div class="promo-rule-body" id="promoBxyBody" hidden>
-                <div class="grid-2">
-                  <div class="field">
-                    <label for="promoBuyQty">Mua (X)</label>
-                    <input type="number" id="promoBuyQty" min="1" value="2" />
-                  </div>
-                  <div class="field">
-                    <label for="promoFreeQty">Tặng (Y)</label>
-                    <input type="number" id="promoFreeQty" min="1" value="1" />
-                  </div>
-                </div>
-                <div class="promo-presets">
-                  <button class="promo-preset" type="button" onclick="applyBxyPreset(2, 1)">Mua 2 tặng 1</button>
-                  <button class="promo-preset" type="button" onclick="applyBxyPreset(3, 2)">Mua 3 tặng 2</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="promo-rule">
-              <label class="promo-rule-head" for="promoOtdEnabled">
-                <span><strong>Giảm theo ngưỡng đơn</strong><span class="hint">Giảm cố định theo tổng tạm tính.</span></span>
-                <input type="checkbox" id="promoOtdEnabled" />
-              </label>
-              <div class="promo-rule-body" id="promoOtdBody" hidden>
-                <div class="grid-2">
-                  <div class="field">
-                    <label for="promoMinSub">Đơn tối thiểu (VNĐ)</label>
-                    <input type="number" id="promoMinSub" min="1000" step="1000" value="500000" />
-                  </div>
-                  <div class="field">
-                    <label for="promoDiscAmt">Mức giảm (VNĐ)</label>
-                    <input type="number" id="promoDiscAmt" min="1000" step="1000" value="50000" />
-                  </div>
-                </div>
-                <div class="promo-presets">
-                  <button class="promo-preset" type="button" onclick="applyOtdPreset(500000, 50000)">Từ 500k giảm 50k</button>
-                  <button class="promo-preset" type="button" onclick="applyOtdPreset(1000000, 100000)">Từ 1 triệu giảm 100k</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="toggle-row">
               <div>
-                <strong>Cộng dồn khuyến mãi</strong>
-                <div class="hint" style="margin:0;">Tắt = chọn 1 ưu đãi lợi nhất. Bật = cộng dồn tất cả.</div>
+                <h2 style="margin:0; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span>Khuyến mãi theo nhóm SKU</span>
+                  <span class="badge badge-muted" id="promoSkuCountBadge">0 nhóm</span>
+                </h2>
+                <p class="hint" style="margin:4px 0 0;">Mỗi sản phẩm áp dụng 1 nhóm ưu đãi. Hệ thống tự kiểm tra mã lạ hoặc mã trùng theo kho SKU.</p>
               </div>
-              <input type="checkbox" id="promoStack" />
+              <div class="btn-row">
+                <button class="btn btn-sm" type="button" id="btnToggleAllSkuPromos">Mở hết</button>
+                <button class="btn btn-primary btn-sm" type="button" id="btnAddSkuPromo"><svg class="ic"><use href="#i-plus"/></svg>Thêm nhóm SKU</button>
+              </div>
             </div>
 
-            <div class="grid-2">
-              <div class="field" style="margin-bottom:0;">
-                <label for="promoShipNote">Chính sách giao hàng</label>
-                <textarea id="promoShipNote" placeholder="Ví dụ: Miễn phí ship đơn từ 500.000đ"></textarea>
-              </div>
-              <div class="field" style="margin-bottom:0;">
-                <label for="promoRetailNote">Ghi chú khuyến mãi bán lẻ</label>
-                <textarea id="promoRetailNote" placeholder="Điều kiện hoặc thời hạn áp dụng"></textarea>
+            <div class="promo-toolbar">
+              <input type="search" id="promoSkuSearch" placeholder="Tìm theo tên nhóm hoặc mã SKU (VD: KN-YDP70, TM4V, rong nho)..." aria-label="Tìm kiếm nhóm khuyến mãi hoặc mã SKU" />
+              <div class="promo-seg" id="promoSkuFilterGroup" role="group" aria-label="Lọc nhóm khuyến mãi">
+                <button type="button" class="active" data-promo-filter="all">Tất cả</button>
+                <button type="button" data-promo-filter="active">Đang bật</button>
+                <button type="button" data-promo-filter="off">Tạm tắt</button>
+                <button type="button" data-promo-filter="issues">Có lỗi SKU</button>
               </div>
             </div>
+
+            <div id="promoSkuIssueBanner"></div>
+            <div id="skuPromoList" style="display:flex; flex-direction:column; gap:8px;"></div>
           </div>
+
+          <!-- KHỐI NÂNG CAO THU GỌN: QUY TẮC TOÀN CỤC + CỘNG DỒN + CSV -->
+          <details id="promoAdvancedDetails" class="promo-adv-details">
+            <summary>
+              <span style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span>Quy tắc toàn cục &amp; Nhập/Xuất CSV (Nâng cao)</span>
+                <span class="badge badge-muted" id="promoAdvSummaryBadge">2 quy tắc toàn cục đang tắt</span>
+              </span>
+              <span class="hint" style="margin:0;">Bấm để mở rộng ▾</span>
+            </summary>
+            <div class="promo-adv-body">
+              <p class="hint" style="margin:0;">
+                Chỉ dùng khi chạy khuyến mãi chung cho <strong>toàn cửa hàng</strong> (không phân biệt SKU) hoặc nạp nhanh qua CSV.
+                Tùy chọn <strong>Cộng dồn</strong> chỉ áp dụng giữa 2 quy tắc toàn cục bên dưới, không ảnh hưởng nhóm SKU.
+              </p>
+
+              <div class="promo-rule">
+                <label class="promo-rule-head" for="promoBxyEnabled">
+                  <span><strong>Mua X tặng Y toàn cửa hàng</strong><span class="hint">Áp dụng cho sản phẩm cùng đơn giá.</span></span>
+                  <input type="checkbox" id="promoBxyEnabled" />
+                </label>
+                <div class="promo-rule-body" id="promoBxyBody" hidden>
+                  <div class="grid-2">
+                    <div class="field">
+                      <label for="promoBuyQty">Mua (X)</label>
+                      <input type="number" id="promoBuyQty" min="1" value="2" />
+                    </div>
+                    <div class="field">
+                      <label for="promoFreeQty">Tặng (Y)</label>
+                      <input type="number" id="promoFreeQty" min="1" value="1" />
+                    </div>
+                  </div>
+                  <div class="promo-presets">
+                    <button class="promo-preset" type="button" onclick="applyBxyPreset(2, 1)">Mua 2 tặng 1</button>
+                    <button class="promo-preset" type="button" onclick="applyBxyPreset(3, 2)">Mua 3 tặng 2</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="promo-rule">
+                <label class="promo-rule-head" for="promoOtdEnabled">
+                  <span><strong>Giảm theo ngưỡng đơn</strong><span class="hint">Giảm cố định theo tổng tạm tính toàn đơn.</span></span>
+                  <input type="checkbox" id="promoOtdEnabled" />
+                </label>
+                <div class="promo-rule-body" id="promoOtdBody" hidden>
+                  <div class="grid-2">
+                    <div class="field">
+                      <label for="promoMinSub">Đơn tối thiểu (VNĐ)</label>
+                      <input type="number" id="promoMinSub" min="1000" step="1000" value="500000" />
+                    </div>
+                    <div class="field">
+                      <label for="promoDiscAmt">Mức giảm (VNĐ)</label>
+                      <input type="number" id="promoDiscAmt" min="1000" step="1000" value="50000" />
+                    </div>
+                  </div>
+                  <div class="promo-presets">
+                    <button class="promo-preset" type="button" onclick="applyOtdPreset(500000, 50000)">Từ 500k giảm 50k</button>
+                    <button class="promo-preset" type="button" onclick="applyOtdPreset(1000000, 100000)">Từ 1 triệu giảm 100k</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="toggle-row" style="margin:0; padding:10px 12px; border:1px solid var(--border); border-radius:9px; background:var(--surface);">
+                <div>
+                  <strong>Cộng dồn 2 quy tắc toàn cục</strong>
+                  <div class="hint" style="margin:2px 0 0;">Tắt = chọn 1 ưu đãi lợi nhất. Bật = cộng dồn cả Mua X tặng Y và Giảm ngưỡng đơn.</div>
+                </div>
+                <input type="checkbox" id="promoStack" />
+              </div>
+
+              <div style="padding:12px 13px; border:1px solid var(--border); border-radius:9px; background:var(--surface);">
+                <strong style="display:block; font-size:13.5px; margin-bottom:4px;">Nhập / Xuất CSV (2 quy tắc toàn cục)</strong>
+                <p class="hint" style="margin:0 0 10px;">Nạp nhanh 2 dòng cấu hình <code>buy_x_get_y</code> và <code>order_threshold_discount</code>.</p>
+                <div class="btn-row" style="margin-bottom:10px;">
+                  <a class="btn btn-sm" href="/api/promotions/template-csv"><svg class="ic"><use href="#i-download"/></svg>CSV mẫu</a>
+                  <a class="btn btn-sm" href="/api/promotions/export-csv"><svg class="ic"><use href="#i-download"/></svg>Xuất CSV</a>
+                </div>
+                <div class="field" style="margin-bottom:10px;">
+                  <input type="file" id="promoCsvFile" accept=".csv,text/csv" />
+                </div>
+                <button class="btn btn-sm" type="button" onclick="importPromotionsCsv()"><svg class="ic"><use href="#i-upload"/></svg>Nhập CSV áp dụng ngay</button>
+                <p class="hint" id="promoCsvStatus" role="status" aria-live="polite" style="margin-bottom:0;"></p>
+              </div>
+            </div>
+          </details>
         </div>
 
-        <aside class="promo-col">
+        <aside class="promo-col promo-aside">
           <div class="card">
             <div class="card-head">
-              <h2>Xem trước cấu hình</h2>
+              <h2>Kiểm thử tính giá</h2>
             </div>
-            <div class="promo-preview" id="promoPreview">Chưa có quy tắc ưu đãi đang bật.</div>
-            <p class="hint" id="promoPreviewAdvice">Bật quy tắc để xem tóm tắt.</p>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h2>Nhập / Xuất CSV (2 quy tắc)</h2>
+            <p class="hint" style="margin:0 0 10px;">Chạy chế độ dry-run qua <code>/api/chat</code>, không lưu vào Lịch sử chat.</p>
+            <div id="promoTestDirtyWarn" class="promo-dirty-warn" hidden>
+              <strong>Đang có thay đổi chưa lưu:</strong> Khung thử bên dưới chạy theo cấu hình <em>đã lưu trên server</em>. Bấm <strong>Lưu cấu hình</strong> ở góc trên trước khi thử lại.
             </div>
-            <p class="hint" style="margin:0 0 10px;">Nạp nhanh 2 dòng cấu hình <code>buy_x_get_y</code> và <code>order_threshold_discount</code>.</p>
-            <div class="btn-row" style="margin-bottom:10px;">
-              <a class="btn btn-sm" href="/api/promotions/template-csv"><svg class="ic"><use href="#i-download"/></svg>CSV mẫu</a>
-              <a class="btn btn-sm" href="/api/promotions/export-csv"><svg class="ic"><use href="#i-download"/></svg>Xuất CSV</a>
-            </div>
-            <div class="field" style="margin-bottom:10px;">
-              <input type="file" id="promoCsvFile" accept=".csv,text/csv" />
-            </div>
-            <button class="btn" type="button" onclick="importPromotionsCsv()"><svg class="ic"><use href="#i-upload"/></svg>Nhập CSV áp dụng ngay</button>
-            <p class="hint" id="promoCsvStatus" role="status" aria-live="polite" style="margin-bottom:0;"></p>
-          </div>
-
-          <div class="card">
-            <h2>Kiểm thử tính giá</h2>
-            <p class="hint" style="margin:0 0 10px;">Chạy chế độ dry-run, không lưu vào Lịch sử chat.</p>
             <div class="field">
               <div style="display:flex; gap:8px;">
-                <input type="text" id="promoTestInput" placeholder="Nhập câu hỏi tính giá... (Enter để chạy)" onkeydown="if(event.key==='Enter') testPromoQuery()" />
+                <input type="text" id="promoTestInput" placeholder="VD: Tính giúp 7 hũ KN-YDP70 (Enter để chạy)" aria-label="Nhập câu hỏi tính giá để kiểm thử" />
                 <button class="btn btn-primary" type="button" onclick="testPromoQuery()"><svg class="ic"><use href="#i-play"/></svg>Thử</button>
               </div>
-              <div class="promo-presets" style="margin-top:8px;">
-                <button class="promo-preset" type="button" onclick="testPromoQuery('Tính giúp 2 món 22k + 1 món 42k')">Mẫu: 2 món 22k + 1 món 42k</button>
+              <div class="promo-presets" id="promoTestPresets" style="margin-top:8px;">
+                <button class="promo-preset" type="button" data-promo-preset="Tính giúp 7 hũ KN-YDP70">7 hũ KN-YDP70</button>
+                <button class="promo-preset" type="button" data-promo-preset="Tính giúp 2 hộp TM4V">2 hộp TM4V</button>
+                <button class="promo-preset" type="button" data-promo-preset="Mua 5 hộp DT-YDP70HQ bao nhiêu?">5 hộp DT-YDP70HQ</button>
+                <button class="promo-preset" type="button" data-promo-preset="Shop đang có khuyến mãi gì?">Hỏi tổng khuyến mãi</button>
               </div>
             </div>
-            <div id="promoTestOutput" class="card" style="background: var(--surface-2); margin-bottom:0; min-height: 110px; font-size:14px;">
+            <div id="promoTestOutput" class="card" style="background: var(--surface-2); margin-bottom:0; min-height: 110px; font-size:13.5px; white-space: pre-wrap;">
               Chưa chạy kiểm thử.
             </div>
           </div>
         </aside>
       </div>
+    </section>
+
+    <!-- ================================================================= -->
+    <!-- PHÂN HỆ 3B: CHÍNH SÁCH (1 TẦNG TOÀN VĂN)                          -->
+    <!-- ================================================================= -->
+    <section id="tab-policy" class="section">
+      <div class="page-header">
+        <div>
+          <h1>Chính sách &amp; Quy định bán hàng</h1>
+          <p>Quản lý toàn văn 8 mảng chính sách: bật để bot tự trích điều khoản khớp câu hỏi, tắt để hẹn chuyển nhân viên / Hotline.</p>
+        </div>
+        <div class="btn-row">
+          <span id="policyDirtyBadge" class="badge badge-warn" hidden>Có thay đổi chưa lưu</span>
+          <button class="btn" type="button" onclick="loadPolicies(true)"><svg class="ic"><use href="#i-rotate"/></svg>Khôi phục đã lưu</button>
+          <button class="btn btn-primary" type="button" onclick="savePolicies()"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
+        </div>
+      </div>
+
+      <div class="promo-stats">
+        <div class="promo-stat"><span>Mảng đang bật (AI đọc toàn văn)</span><strong id="policyStatOn">0/8 chính sách</strong></div>
+        <div class="promo-stat"><span>Đang tắt (chuyển Nhân viên / Hotline)</span><strong id="policyStatOff">8/8 chính sách</strong></div>
+        <div class="promo-stat"><span>Ngữ cảnh gửi AI / 1 câu hỏi</span><strong>Trích mục khớp nhất (&le; 700 ký tự)</strong></div>
+      </div>
+
+      <div id="policyGroupsHost"></div>
     </section>
 
     <!-- ================================================================= -->
@@ -1654,74 +2172,8 @@
         <button type="button" class="btn btn-sm" id="btnTestAllHub" onclick="testAllConns()">Kiểm tra tất cả cổng</button>
       </div>
 
-      <div id="connTestResult" role="status" aria-live="polite" style="margin-bottom:12px; font-size:13.5px;"></div>
+      <div id="connTestResult" role="status" aria-live="polite"></div>
       <div class="hub-grid" id="apiHubGrid"></div>
-
-      <section class="card" aria-labelledby="simHubTitle">
-        <div class="card-head">
-          <div>
-            <h2 id="simHubTitle">Giả lập Webhook (Sandbox)</h2>
-            <p class="hint" style="margin:2px 0 0;">Đóng gói payload chuẩn Meta hoặc Zalo chạy qua engine (không gửi tin ra khách thật).</p>
-          </div>
-          <div class="seg-group" role="group" aria-label="Chọn kênh giả lập">
-            <button type="button" class="seg-btn" id="btnSimTabMeta" aria-pressed="true" onclick="switchSimTab('meta')">Meta Messenger</button>
-            <button type="button" class="seg-btn" id="btnSimTabZalo" aria-pressed="false" onclick="switchSimTab('zalo')">Zalo Bot</button>
-          </div>
-        </div>
-
-        <div id="simMetaPanel">
-          <div class="grid-2">
-            <div class="field">
-              <label for="simSenderId">ID khách Facebook (PSID)</label>
-              <input type="text" id="simSenderId" value="test_psid_01" placeholder="VD: test_psid_01" />
-            </div>
-            <div class="field">
-              <label for="simIsEcho">Loại sự kiện (is_echo)</label>
-              <select id="simIsEcho">
-                <option value="false">Tin khách gửi — Bot phải trả lời</option>
-                <option value="true">Tin từ chính Page — Bot phải bỏ qua</option>
-              </select>
-            </div>
-          </div>
-          <div class="field">
-            <label for="simText">Nội dung khách nhắn vào Fanpage</label>
-            <input type="text" id="simText" value="Xin chào, tư vấn giúp mình sản phẩm" placeholder="Nhập tin nhắn giả lập... (Enter để bắn)" />
-          </div>
-          <div class="field">
-            <label for="simImageUrl">Link ảnh đính kèm (tùy chọn)</label>
-            <input type="text" id="simImageUrl" placeholder="https://... (để trống nếu chỉ nhắn chữ)" />
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn btn-fb" id="btnSimWebhook" onclick="simulateWebhook()"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>Bắn Webhook giả lập</button>
-            <button type="button" class="btn" onclick="document.getElementById('simIsEcho').value='true'; simulateWebhook();">Thử chặn is_echo</button>
-            <button type="button" class="btn" onclick="simulateWebhookSticker()">Thử gửi Sticker</button>
-          </div>
-          <div id="simSummary" role="status" aria-live="polite" style="margin-top:12px; font-size:13.5px;"></div>
-          <pre class="code-box" id="simOutput">Chưa bắn thử Webhook.</pre>
-        </div>
-
-        <div id="simZaloPanel" hidden>
-          <div class="grid-2">
-            <div class="field">
-              <label for="simZaloChatId">Chat ID khách Zalo</label>
-              <input type="text" id="simZaloChatId" value="test_zalo_chat" placeholder="VD: test_zalo_chat" />
-            </div>
-            <div class="field">
-              <label for="simZaloImageUrl">Link ảnh đính kèm (tùy chọn)</label>
-              <input type="text" id="simZaloImageUrl" placeholder="https://... (để trống nếu chỉ nhắn chữ)" />
-            </div>
-          </div>
-          <div class="field">
-            <label for="simZaloText">Nội dung khách nhắn qua Zalo</label>
-            <input type="text" id="simZaloText" value="Xin chào, tư vấn giúp mình sản phẩm" placeholder="Nhập tin nhắn giả lập... (Enter để bắn)" />
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn btn-zalo" id="btnSimZalo" onclick="simulateZaloWebhook()"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>Bắn Zalo giả lập</button>
-          </div>
-          <div id="simZaloSummary" role="status" aria-live="polite" style="margin-top:12px; font-size:13.5px;"></div>
-          <pre class="code-box" id="simZaloOutput">Chưa bắn thử Zalo Webhook.</pre>
-        </div>
-      </section>
 
       <dialog id="apiConfigDrawer" class="drawer" aria-labelledby="apiDrawerTitle">
         <div class="drawer-inner">
@@ -1750,49 +2202,44 @@
     </section>
 
     <!-- ================================================================= -->
-    <!-- PHÂN HỆ 5: LỊCH SỬ CHAT, ĐƠN HÀNG & AUTO-EVAL                     -->
+    <!-- PHÂN HỆ 5: LỊCH SỬ CHAT, ĐƠN HÀNG & AUTO-EVAL (PHƯƠNG ÁN A)       -->
     <!-- ================================================================= -->
     <section id="tab-history" class="section">
-      <div class="page-header">
-        <div>
-          <h1>Lịch sử chat & Vận hành</h1>
-          <p>Hội thoại theo ID khách, đơn hàng, yêu cầu hỗ trợ và Auto-Eval.</p>
+      <div class="history-topbar">
+        <div class="history-topbar-left">
+          <h1>Lịch sử chat &amp; Vận hành</h1>
+          <div class="subtabs">
+            <button class="subtab-btn active" onclick="switchSubtab('history', 'chats', this)">Hội thoại</button>
+            <button class="subtab-btn" onclick="switchSubtab('history', 'orders', this)">Đơn &amp; Hỗ trợ</button>
+            <button class="subtab-btn" onclick="switchSubtab('history', 'eval', this)">Auto-Eval</button>
+          </div>
         </div>
-        <button class="btn btn-icon" onclick="loadHistoryBundle()" title="Làm mới dữ liệu" aria-label="Làm mới dữ liệu">
-          <svg class="ic"><use href="#i-refresh"/></svg>
-        </button>
-      </div>
-
-      <div class="subtabs">
-        <button class="subtab-btn active" onclick="switchSubtab('history', 'chats', this)">Hội thoại</button>
-        <button class="subtab-btn" onclick="switchSubtab('history', 'orders', this)">Đơn & Hỗ trợ</button>
-        <button class="subtab-btn" onclick="switchSubtab('history', 'eval', this)">Auto-Eval</button>
+        <div class="history-topbar-right">
+          <form class="row-actions history-test-form" id="historyTestForm" onsubmit="event.preventDefault(); startNewTestThread()">
+            <label for="newSessionUserId" class="sr-only">ID khách thử</label>
+            <input type="text" id="newSessionUserId" class="history-test-input" placeholder="ID khách thử (VD: fb_01)" />
+            <button type="submit" id="newSessionBtn" class="btn btn-sm"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Luồng test</button>
+          </form>
+          <button class="btn btn-icon btn-sm" onclick="loadHistoryBundle()" title="Làm mới dữ liệu" aria-label="Làm mới dữ liệu">
+            <svg class="ic"><use href="#i-refresh"/></svg>
+          </button>
+        </div>
       </div>
 
       <!-- Subpanel 5.1: Hội thoại -->
       <div id="sub-history-chats" class="subpanel active">
-        <div class="toolbar">
-          <div class="toolbar-left">
-            <label for="channelFilter" class="sr-only">Lọc theo kênh</label>
-            <select id="channelFilter" onchange="loadConversations()">
-              <option value="all">Tất cả kênh</option>
-              <option value="zalo">Zalo</option>
-              <option value="messenger">Messenger</option>
-              <option value="web">Web API</option>
-            </select>
-            <form class="row-actions" onsubmit="event.preventDefault(); startNewTestThread()">
-              <label for="newSessionUserId" class="sr-only">ID khách thử</label>
-              <input type="text" id="newSessionUserId" placeholder="ID khách thử (VD: fb_khach_01)" style="max-width:260px;" />
-              <button type="submit" id="newSessionBtn" class="btn"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Luồng test</button>
-            </form>
-          </div>
-        </div>
-
         <div class="chat-layout">
           <aside class="conv-list" aria-label="Danh sách khách hàng">
             <div class="conv-head">
               <div class="conv-head-row">
                 <span>Khách hàng (<span id="convCountLabel">0</span>)</span>
+                <label for="channelFilter" class="sr-only">Lọc theo kênh</label>
+                <select id="channelFilter" class="conv-channel-sel" onchange="loadConversations()">
+                  <option value="all">Tất cả kênh</option>
+                  <option value="zalo">Zalo</option>
+                  <option value="messenger">Messenger</option>
+                  <option value="web">Web API</option>
+                </select>
               </div>
               <div class="conv-search-row">
                 <label for="convSearchInput" class="sr-only">Tìm khách theo tên hoặc ID</label>
@@ -1805,9 +2252,10 @@
           <section class="chat-pane" id="chatPane" aria-labelledby="activeUserLabel">
             <div class="chat-pane-head">
               <div class="chat-head-id">
-                <h2 id="activeUserLabel" style="margin:0; font-size:14.5px; font-weight:700;">Chưa chọn khách</h2>
+                <h2 id="activeUserLabel" style="margin:0; font-size:14px; font-weight:700;">Chưa chọn khách</h2>
                 <span class="badge badge-fb" id="activeChannelBadge">messenger</span>
                 <span class="badge badge-warn" id="activeOrderBadge" hidden>Đang đặt đơn</span>
+                <div class="context-pill-bar" id="contextPillBar" hidden></div>
               </div>
               <div class="row-actions">
                 <button type="button" id="resetOrderBtn" class="btn btn-icon btn-sm" onclick="resetActiveOrderState()" title="Reset phiên đặt đơn & bộ nhớ ngắn" aria-label="Reset phiên">
@@ -1818,8 +2266,7 @@
                 </button>
               </div>
             </div>
-            <div class="context-pill-bar" id="contextPillBar" hidden></div>
-            <div id="compactSummaryBar" style="display:none; padding:7px 14px; background:var(--accent-soft); border-bottom:1px solid #bfe3dc; color:var(--accent); font-size:12.5px; font-weight:600;"></div>
+            <div id="compactSummaryBar" class="compact-summary-strip" title="Bấm để mở rộng / thu gọn tóm tắt ngữ cảnh"></div>
 
             <div class="chat-log" id="chatLog">
               <div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>
@@ -1839,21 +2286,18 @@
               </button>
             </div>
             <div class="chat-send-status" id="chatSendStatus" role="status" aria-live="polite" hidden></div>
-            <form class="chat-composer" id="chatComposer" onsubmit="event.preventDefault(); sendTestMessage();">
+            <form class="chat-composer" id="chatComposer" autocomplete="off" onsubmit="event.preventDefault(); sendTestMessage();">
               <input type="file" id="chatImageFile" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden onchange="onSelectChatImage(event)" />
               <button type="button" class="btn btn-icon" id="chatImageBtn" onclick="document.getElementById('chatImageFile').click()" title="Đính kèm JPEG, PNG hoặc WebP (tối đa 4 MB)" aria-label="Đính kèm ảnh sản phẩm">
                 <svg class="ic" aria-hidden="true"><use href="#i-image"/></svg>
               </button>
               <label for="chatInput" class="sr-only">Nhập tin nhắn hoặc gửi ảnh</label>
-              <input type="text" id="chatInput" placeholder="Nhập tin nhắn hoặc gửi ảnh (Enter để gửi)" />
+              <input type="text" id="chatInput" autocomplete="off" placeholder="Nhập tin nhắn hoặc kéo-thả / dán ảnh (Enter để gửi)" />
               <button type="submit" class="btn btn-icon btn-primary" id="chatSendBtn" title="Gửi tin (Enter)" aria-label="Gửi tin">
                 <svg class="ic" aria-hidden="true"><use href="#i-send"/></svg>
               </button>
             </form>
-            <div class="composer-hint-bar">
-              <span>JPEG / PNG / WebP · tối đa 4 MB · có thể kéo-thả hoặc dán ảnh</span>
-              <span id="sandboxWarning" class="sandbox-warn" hidden>Chế độ test nội bộ — không gửi ra Zalo/Messenger thật</span>
-            </div>
+            <div id="sandboxWarning" class="sandbox-warn" hidden>Chế độ test nội bộ — không gửi ra Zalo/Messenger thật</div>
             <div class="sr-only" id="convLiveAnnouncer" aria-live="polite"></div>
           </section>
         </div>
@@ -2239,9 +2683,23 @@
       </div>
       <div class="field">
         <label for="mSkuPrice">Giá lẻ VAT (VNĐ) *</label>
-        <input type="number" id="mSkuPrice" min="0" step="1000" />
+        <input type="number" id="mSkuPrice" min="0" step="1000" aria-describedby="mSkuPriceHelp" />
+        <span id="mSkuPriceHelp" class="hint" style="margin:4px 0 0;">Để 0 nếu chỉ bán offline chưa có giá trên web.</span>
       </div>
     </div>
+    <fieldset class="field" style="border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
+      <legend style="font-size:13px; font-weight:600; padding:0 6px;">Kênh bán</legend>
+      <div class="btn-row" style="gap:16px;">
+        <label style="display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer;">
+          <input type="radio" name="mSkuChannel" id="mSkuChannelOnline" value="online" checked />
+          <span>Bán online (Web &amp; Chatbot)</span>
+        </label>
+        <label style="display:inline-flex; align-items:center; gap:6px; margin:0; cursor:pointer;">
+          <input type="radio" name="mSkuChannel" id="mSkuChannelOffline" value="offline_only" />
+          <span>Chỉ bán offline (tại cửa hàng)</span>
+        </label>
+      </div>
+    </fieldset>
     <div class="field">
       <label for="mSkuName">Tên sản phẩm *</label>
       <input type="text" id="mSkuName" />
@@ -2286,8 +2744,17 @@
     const state = {
       qa: [],
       skus: [],
+      skusLoaded: false,
       prompts: [],
       promotions: {},
+      skuPromos: [],
+      skuPromoOpenIds: new Set(),
+      promoDirty: false,
+      promoSearch: "",
+      promoFilter: "all",
+      policies: {},
+      policyOpenKeys: new Set(),
+      policyDirty: false,
       conversations: [],
       activeUserId: "",
       renderedUserId: "",
@@ -2340,6 +2807,7 @@
       deterministic_catalog: "Tra danh mục từ kho SKU",
       deterministic_exact_qa: "Khớp Q&A chuẩn",
       deterministic_handoff: "Chuyển nhân viên",
+      deterministic_policy_handoff: "Chuyển nhân viên (Chính sách tắt)",
       deterministic_greeting: "Chào hỏi tự động",
       vision_sku_match: "Đọc ảnh AI → Khớp SKU",
       vision_sku_candidates: "Đọc ảnh AI → Gợi ý SKU",
@@ -2350,6 +2818,7 @@
       company_qa: "Tư vấn & Q&A",
       product_price_recommend: "Tra giá & Tư vấn sản phẩm",
       product_catalog: "Danh mục sản phẩm",
+      product_offline_only: "Sản phẩm chỉ bán Offline",
       trap_off_topic: "Ngoài phạm vi / Chống cướp lệnh",
       trap_medical_competitor: "Chặn bẫy y tế / Đối thủ",
       greeting: "Chào hỏi",
@@ -2361,6 +2830,14 @@
       product_inquiry: "Hỏi sản phẩm",
       guardrail: "Chặn an toàn",
       handoff: "Chuyển nhân viên",
+      policy_thanh_toan: "Chính sách thanh toán",
+      policy_khieu_nai: "Chính sách khiếu nại",
+      policy_van_chuyen: "Chính sách vận chuyển",
+      policy_bao_mat: "Chính sách bảo mật",
+      policy_chu_quan: "Thông tin chủ quản TMĐT",
+      policy_doi_tra: "Chính sách đổi trả",
+      policy_bao_hanh: "Chính sách bảo hành",
+      policy_kiem_hang: "Chính sách kiểm hàng",
       general: "Trao đổi chung",
       empty: "Tin trống",
     };
@@ -2375,11 +2852,15 @@
       return `<span title="Mã ý định: ${esc(code || "")}">${esc(label)}</span>`;
     }
 
-    function renderLoadError(containerId, msg, retryExpr, colspan = 0) {
+    function renderLoadError(containerId, msg, retryFn, colspan = 0) {
       const el = document.getElementById(containerId);
       if (!el) return;
-      const box = `<div class="err-box"><span>Không tải được dữ liệu: ${esc(msg)}</span><button type="button" class="btn btn-sm" onclick="${retryExpr}">Thử lại</button></div>`;
+      const box = `<div class="err-box"><span>Không tải được dữ liệu: ${esc(msg)}</span><button type="button" class="btn btn-sm js-retry-btn">Thử lại</button></div>`;
       el.innerHTML = colspan > 0 ? `<tr><td colspan="${colspan}" class="empty-cell">${box}</td></tr>` : box;
+      const btn = el.querySelector(".js-retry-btn");
+      if (btn && typeof retryFn === "function") {
+        btn.addEventListener("click", retryFn);
+      }
     }
 
     let _toastTimer = null;
@@ -2425,11 +2906,23 @@
       if (tab === "history") loadHistoryBundle();
       if (tab === "region") loadRegionTab();
       if (tab === "api") loadSettings();
-      if (tab === "promo") loadPromotions();
+      if (tab === "promo" && !state.promoDirty) loadPromotions();
+      if (tab === "policy" && !state.policyDirty) loadPolicies();
       if (tab === "graph") {
         const f = document.getElementById("aiMapFrame");
         if (f && f.contentWindow) f.contentWindow.postMessage({ type: "refresh_topology" }, location.origin);
       }
+      syncHistoryViewportMode();
+    }
+
+    function syncHistoryViewportMode() {
+      const inHistoryChats = Boolean(
+        document.getElementById("tab-history")?.classList.contains("active") &&
+        document.getElementById("sub-history-chats")?.classList.contains("active")
+      );
+      document.body.classList.toggle("history-chat-locked", inHistoryChats);
+      const testForm = document.getElementById("historyTestForm");
+      if (testForm) testForm.hidden = !inHistoryChats;
     }
 
     function switchGraphSubtab(name, btn) {
@@ -2451,6 +2944,7 @@
       sec.querySelectorAll(".subpanel").forEach(p => p.classList.remove("active"));
       btn.classList.add("active");
       document.getElementById(`sub-${parent}-${name}`).classList.add("active");
+      if (parent === "history") syncHistoryViewportMode();
     }
 
     function closeModal(id) {
@@ -2542,8 +3036,8 @@
         state.qa = qaRes.items || [];
         renderQaTable();
       } catch (e) {
-        renderLoadError("qaTbody", e.message, "loadContext()", 5);
-        renderLoadError("promptList", e.message, "loadContext()");
+        renderLoadError("qaTbody", e.message, () => loadContext(), 5);
+        renderLoadError("promptList", e.message, () => loadContext());
         toast("Không tải được dữ liệu Context: " + e.message);
       }
     }
@@ -2599,7 +3093,7 @@
             ${p.active ? '<span class="badge badge-ok" style="margin-left:6px;">Đang chạy</span>' : ""}
             <div class="hint" style="margin:2px 0 0;">${esc(p.modified_at)}</div>
           </div>
-          ${p.active ? "" : `<button class="btn btn-icon btn-sm" onclick="activatePrompt('${esc(p.filename)}')" title="Khôi phục bản này" aria-label="Khôi phục">${IC.rotate}</button>`}
+          ${p.active ? "" : `<button type="button" class="btn btn-icon btn-sm" data-prompt-activate="${esc(p.filename)}" title="Khôi phục bản này" aria-label="Khôi phục">${IC.rotate}</button>`}
         </div>
       `).join("") || '<div class="empty-cell">Chưa có phiên bản prompt nào.</div>';
     }
@@ -2648,7 +3142,7 @@
         <div class="qa-test-res ${boxCls}" role="status" aria-live="polite">
           <div class="qa-test-res-head">
             <span><span class="badge ${badgeCls}">${esc(res.label)}</span> ${esc(res.reason || "")}</span>
-            <button type="button" class="btn btn-icon btn-sm btn-ghost" style="width:22px;height:22px;" onclick="clearQaTestResult('${esc(qid)}')" title="Đóng kết quả test" aria-label="Đóng kết quả test ${esc(qid)}">&times;</button>
+            <button type="button" class="btn btn-icon btn-sm btn-ghost" style="width:22px;height:22px;" data-qa-action="clear-test" data-qa-id="${esc(qid)}" title="Đóng kết quả test" aria-label="Đóng kết quả test ${esc(qid)}">&times;</button>
           </div>
           <div><strong>Bot đáp:</strong> ${esc(res.reply || "")}</div>
           <div class="hint" style="margin-top:3px;">${fmtMode(res.mode_used)} · ${fmtIntent(res.intent)} · Cấp: ${esc(res.matched_level || "—")} · ${esc(res.latency_ms ?? 0)}ms</div>
@@ -2703,9 +3197,9 @@
           </td>
           <td data-label="Thao tác">
             <div class="row-actions">
-              <button type="button" class="btn btn-icon btn-sm btn-ghost" onclick="testSingleQa('${esc(item.id)}', this)" title="Test nhanh câu này" aria-label="Test nhanh ${esc(item.id)}">${IC.play}</button>
-              <button type="button" class="btn btn-icon btn-sm btn-ghost" onclick="openQaModal('${esc(item.id)}')" title="Sửa" aria-label="Sửa ${esc(item.id)}">${IC.edit}</button>
-              <button type="button" class="btn btn-icon btn-sm btn-danger" onclick="deleteQa('${esc(item.id)}')" title="Xóa" aria-label="Xóa ${esc(item.id)}">${IC.trash}</button>
+              <button type="button" class="btn btn-icon btn-sm btn-ghost" data-qa-action="test" data-qa-id="${esc(item.id)}" title="Test nhanh câu này" aria-label="Test nhanh ${esc(item.id)}">${IC.play}</button>
+              <button type="button" class="btn btn-icon btn-sm btn-ghost" data-qa-action="edit" data-qa-id="${esc(item.id)}" title="Sửa" aria-label="Sửa ${esc(item.id)}">${IC.edit}</button>
+              <button type="button" class="btn btn-icon btn-sm btn-danger" data-qa-action="delete" data-qa-id="${esc(item.id)}" title="Xóa" aria-label="Xóa ${esc(item.id)}">${IC.trash}</button>
             </div>
           </td>
         </tr>
@@ -2855,12 +3349,17 @@
       try {
         const res = await api("/api/products");
         state.skus = res.items || [];
+        state.skusLoaded = true;
         const cats = [...new Set(state.skus.map(x => x.category).filter(Boolean))];
         const sel = document.getElementById("skuCatFilter");
         sel.innerHTML = '<option value="all">Tất cả nhóm hàng</option>' + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
         renderSkuTable();
+        if (state.skuPromos && state.skuPromos.length) {
+          renderSkuPromosList();
+          updatePromoPreview();
+        }
       } catch (e) {
-        renderLoadError("skuTbody", e.message, "loadSkus()", 7);
+        renderLoadError("skuTbody", e.message, () => loadSkus(), 7);
         toast("Không tải được danh sách SKU: " + e.message);
       }
     }
@@ -2894,8 +3393,11 @@
     function renderSkuTable() {
       const q = document.getElementById("skuSearch").value.trim().toLowerCase();
       const cat = document.getElementById("skuCatFilter").value;
+      const ch = document.getElementById("skuChannelFilter")?.value || "all";
       const rows = state.skus.filter(p => {
         if (cat !== "all" && p.category !== cat) return false;
+        const pCh = p.sales_channel || "online";
+        if (ch !== "all" && pCh !== ch) return false;
         if (!q) return true;
         return (
           p.sku.toLowerCase().includes(q) ||
@@ -2914,21 +3416,27 @@
         ? rows.slice((state.skuPage - 1) * pageSize, state.skuPage * pageSize)
         : rows;
       renderPager("skuPager", rows.length, state.skuPage, pageSize, "setSkuPage", "setSkuPageSize");
-      document.getElementById("skuTbody").innerHTML = visible.map(p => `
+      document.getElementById("skuTbody").innerHTML = visible.map(p => {
+        const isOffline = (p.sales_channel || "online") === "offline_only";
+        const priceHtml = isOffline && Number(p.retail_price || 0) === 0
+          ? '<span class="badge badge-warn">Chỉ bán offline</span>'
+          : `<strong>${fmtVnd(p.retail_price)}</strong>`;
+        return `
         <tr>
-          <td data-label="SKU" style="white-space:nowrap;"><strong>${esc(p.sku)}</strong>${p.barcode ? `<div class="hint" style="margin:2px 0 0;">${esc(p.barcode)}</div>` : ""}</td>
+          <td data-label="SKU" style="white-space:nowrap;"><strong>${esc(p.sku)}</strong>${isOffline ? '<div style="margin-top:3px;"><span class="badge badge-warn">Offline</span></div>' : ""}${p.barcode ? `<div class="hint" style="margin:2px 0 0;">${esc(p.barcode)}</div>` : ""}</td>
           <td data-label="Sản phẩm">${esc(p.name)}<div class="hint" style="margin:2px 0 0;">${esc(p.brand || "")}</div></td>
           <td data-label="Nhóm"><span class="badge badge-muted">${esc(p.category || "—")}</span></td>
-          <td data-label="Giá lẻ" style="white-space:nowrap;"><strong>${fmtVnd(p.retail_price)}</strong></td>
+          <td data-label="Giá lẻ" style="white-space:nowrap;">${priceHtml}</td>
           <td data-label="Ghi chú" style="max-width:250px;">${esc(p.notes || "—")}</td>
           <td data-label="Thao tác">
             <div class="row-actions">
-              <button type="button" class="btn btn-icon btn-sm btn-ghost" onclick="openSkuModal('${esc(p.sku)}')" title="Sửa" aria-label="Sửa ${esc(p.sku)}">${IC.edit}</button>
-              <button type="button" class="btn btn-icon btn-sm btn-danger" onclick="deleteSku('${esc(p.sku)}')" title="Xóa" aria-label="Xóa ${esc(p.sku)}">${IC.trash}</button>
+              <button type="button" class="btn btn-icon btn-sm btn-ghost" data-sku-action="edit" data-sku="${esc(p.sku)}" title="Sửa" aria-label="Sửa ${esc(p.sku)}">${IC.edit}</button>
+              <button type="button" class="btn btn-icon btn-sm btn-danger" data-sku-action="delete" data-sku="${esc(p.sku)}" title="Xóa" aria-label="Xóa ${esc(p.sku)}">${IC.trash}</button>
             </div>
           </td>
         </tr>
-      `).join("") || '<tr><td colspan="6" class="empty-cell">Chưa có SKU nào.</td></tr>';
+      `;
+      }).join("") || '<tr><td colspan="6" class="empty-cell">Chưa có SKU nào.</td></tr>';
     }
 
     function openSkuModal(sku = null) {
@@ -2939,6 +3447,9 @@
       document.getElementById("mSkuCode").disabled = Boolean(p);
       document.getElementById("mSkuName").value = p ? p.name : "";
       document.getElementById("mSkuPrice").value = p ? p.retail_price : 0;
+      const ch = p ? (p.sales_channel || "online") : "online";
+      document.getElementById("mSkuChannelOffline").checked = ch === "offline_only";
+      document.getElementById("mSkuChannelOnline").checked = ch !== "offline_only";
       document.getElementById("mSkuBrand").value = p ? (p.brand || "") : "";
       document.getElementById("mSkuCategory").value = p ? (p.category || "") : "";
       document.getElementById("mSkuBarcode").value = p ? (p.barcode || "") : "";
@@ -2952,6 +3463,7 @@
 
     async function saveSkuItem() {
       const existing = state.editingSku ? state.skus.find(x => x.sku === state.editingSku) : null;
+      const salesChannel = document.getElementById("mSkuChannelOffline").checked ? "offline_only" : "online";
       const payload = {
         sku: document.getElementById("mSkuCode").value.trim().toUpperCase(),
         stt: existing ? (existing.stt || 0) : 0,
@@ -2965,6 +3477,7 @@
         target_users: document.getElementById("mSkuTargets").value.split(",").map(s => s.trim()).filter(Boolean),
         buy_url: existing ? (existing.buy_url || "") : "",
         notes: document.getElementById("mSkuNotes").value.trim(),
+        sales_channel: salesChannel,
       };
       if (!payload.sku || !payload.name) return toast("Cần nhập mã SKU và Tên sản phẩm.");
       try {
@@ -2988,51 +3501,351 @@
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
-    /* ==================== PHÂN HỆ 3: KHUYẾN MÃI ==================== */
+    /* ==================== PHÂN HỆ 3: KHUYẾN MÃI (PHƯƠNG ÁN A) ==================== */
+    function _setPromoDirty(flag) {
+      state.promoDirty = Boolean(flag);
+      const badge = document.getElementById("promoDirtyBadge");
+      if (badge) badge.hidden = !state.promoDirty;
+      const warn = document.getElementById("promoTestDirtyWarn");
+      if (warn) warn.hidden = !state.promoDirty;
+    }
+
+    function _parseSkuInput(raw) {
+      const normalized = String(raw || "").replace(/\s*-\s*/g, "-");
+      const seen = new Set();
+      const out = [];
+      normalized.split(/[\s,;|\n]+/).forEach(tok => {
+        const code = tok.trim().toUpperCase();
+        if (code && !seen.has(code)) {
+          seen.add(code);
+          out.push(code);
+        }
+      });
+      return out;
+    }
+
+    function _formatSkuPromoShort(r) {
+      const b = Math.max(1, Number(r.buy_qty || 1));
+      const f = Math.max(1, Number(r.free_qty || 1));
+      if ((r.gift_type || "same_sku") === "bonus_item") {
+        const unit = (r.gift_unit || "gói cùng loại").trim();
+        return `Mua ${b} tặng ${f} ${unit}`;
+      }
+      return `Mua ${b} tặng ${f} cùng mã`;
+    }
+
+    function _analyzeSkuPromos(items) {
+      const list = items || [];
+      const catalogMap = new Map((state.skus || []).map(p => [String(p.sku || "").toUpperCase(), p]));
+      const canCheckCatalog = Boolean(state.skusLoaded);
+      const skuOwners = new Map();
+      const coveredValid = new Set();
+      const unknownById = new Map();
+      const dupSkusGlobal = new Set();
+
+      list.forEach((r, idx) => {
+        const gid = r.id || `sku_promo_${idx + 1}`;
+        const unknowns = [];
+        (r.skus || []).forEach(raw => {
+          const code = String(raw || "").toUpperCase();
+          if (!code) return;
+          if (canCheckCatalog && !catalogMap.has(code)) {
+            unknowns.push(code);
+          } else if (r.enabled && canCheckCatalog) {
+            coveredValid.add(code);
+          }
+          if (r.enabled) {
+            if (!skuOwners.has(code)) skuOwners.set(code, []);
+            skuOwners.get(code).push(gid);
+          }
+        });
+        unknownById.set(gid, unknowns);
+      });
+
+      skuOwners.forEach((owners, sku) => {
+        if (owners.length > 1) dupSkusGlobal.add(sku);
+      });
+
+      const dupById = new Map();
+      list.forEach((r, idx) => {
+        const gid = r.id || `sku_promo_${idx + 1}`;
+        const dups = (r.skus || []).filter(code => r.enabled && dupSkusGlobal.has(String(code || "").toUpperCase()));
+        dupById.set(gid, dups);
+      });
+
+      const missingSkus = canCheckCatalog
+        ? (state.skus || []).map(p => String(p.sku || "").toUpperCase()).filter(s => s && !coveredValid.has(s))
+        : [];
+      let totalUnknown = 0;
+      unknownById.forEach(arr => { totalUnknown += arr.length; });
+      const offlineCount = canCheckCatalog
+        ? (state.skus || []).filter(p => (p.sales_channel || "online") === "offline_only").length
+        : 0;
+
+      return {
+        canCheckCatalog,
+        catalogMap,
+        totalCatalog: (state.skus || []).length,
+        offlineCount,
+        coveredCount: coveredValid.size,
+        unknownById,
+        dupById,
+        dupSkusGlobal,
+        missingSkus,
+        totalUnknown,
+        totalDup: dupSkusGlobal.size,
+      };
+    }
+
+    function _renderSkuChipsHtml(r, analysis, allowAddMissing) {
+      const gid = r.id;
+      const unknowns = new Set(analysis.unknownById.get(gid) || []);
+      const dups = new Set(analysis.dupById.get(gid) || []);
+      const chips = (r.skus || []).map(code => {
+        const item = analysis.catalogMap.get(code);
+        if (unknowns.has(code)) {
+          return `<span class="promo-sku-chip is-unknown" title="Không tồn tại trong kho SKU">✕ ${esc(code)} · mã lạ</span>`;
+        }
+        if (dups.has(code)) {
+          return `<span class="promo-sku-chip is-dup" title="Đang trùng ở nhiều nhóm đang bật">! ${esc(code)} · trùng nhóm</span>`;
+        }
+        if (item && (item.sales_channel || "online") === "offline_only") {
+          return `<span class="promo-sku-chip is-offline" title="${esc(item.name || code)} (Chỉ bán tại cửa hàng)">${esc(code)} · off</span>`;
+        }
+        return `<span class="promo-sku-chip" title="${esc(item ? item.name : code)}">${esc(code)}</span>`;
+      }).join("");
+
+      let missingHtml = "";
+      if (allowAddMissing && analysis.canCheckCatalog && analysis.missingSkus.length > 0) {
+        const addBtns = analysis.missingSkus.slice(0, 8).map(code =>
+          `<button type="button" class="promo-sku-chip is-addable" data-sp-action="quick-add-sku" data-sp-id="${esc(gid)}" data-sp-sku="${esc(code)}">+ ${esc(code)}</button>`
+        ).join("");
+        missingHtml = `<div class="promo-missing-wrap" style="margin-top:8px;"><div class="hint" style="margin:0 0 4px;">Mã trong kho chưa có nhóm ưu đãi (bấm để thêm nhanh):</div><div class="promo-sku-chips">${addBtns}</div></div>`;
+      }
+      return `<div class="promo-sku-chips" data-sp-chips="${esc(gid)}">${chips || '<span class="hint" style="margin:0;">Chưa có mã SKU nào.</span>'}</div>${missingHtml}`;
+    }
+
+    function _renderPromoIssueBanner(analysis) {
+      const box = document.getElementById("promoSkuIssueBanner");
+      if (!box) return;
+      const parts = [];
+      if (analysis.totalUnknown > 0) {
+        const allU = [];
+        analysis.unknownById.forEach(arr => arr.forEach(c => allU.push(c)));
+        parts.push(`<div class="promo-issue-banner is-danger"><span>⚠️</span><div><strong>Phát hiện ${analysis.totalUnknown} mã SKU không có trong kho (${analysis.totalCatalog} sản phẩm):</strong> <code>${esc(allU.join(", "))}</code>. Hãy sửa lại đúng mã trước khi lưu.</div></div>`);
+      }
+      if (analysis.totalDup > 0) {
+        parts.push(`<div class="promo-issue-banner is-warn"><span>⚠️</span><div><strong>Có ${analysis.totalDup} mã SKU đang nằm trùng ở nhiều nhóm cùng bật:</strong> <code>${esc(Array.from(analysis.dupSkusGlobal).join(", "))}</code>. Bot sẽ chỉ áp dụng nhóm đầu tiên.</div></div>`);
+      }
+      box.innerHTML = parts.join("");
+    }
+
+    function renderSkuPromosList() {
+      const host = document.getElementById("skuPromoList");
+      if (!host) return;
+      const items = state.skuPromos || [];
+      const analysis = _analyzeSkuPromos(items);
+      _renderPromoIssueBanner(analysis);
+
+      const cntBadge = document.getElementById("promoSkuCountBadge");
+      if (cntBadge) cntBadge.textContent = `${items.length} nhóm`;
+      const btnToggleAll = document.getElementById("btnToggleAllSkuPromos");
+      if (btnToggleAll) {
+        const allOpen = items.length > 0 && state.skuPromoOpenIds.size >= items.length;
+        btnToggleAll.textContent = allOpen ? "Thu gọn hết" : "Mở hết";
+        btnToggleAll.disabled = items.length === 0;
+      }
+
+      if (!items.length) {
+        host.innerHTML = '<div class="empty-cell" style="padding:16px;">Chưa có nhóm khuyến mãi theo SKU. Bấm "+ Thêm nhóm SKU" để tạo.</div>';
+        return;
+      }
+
+      const q = (state.promoSearch || "").trim().toLowerCase();
+      const fMode = state.promoFilter || "all";
+      const visible = items.filter(r => {
+        if (q) {
+          const hay = `${r.title || ""} ${r.id || ""} ${(r.skus || []).join(" ")} ${_formatSkuPromoShort(r)}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (fMode === "active" && !r.enabled) return false;
+        if (fMode === "off" && r.enabled) return false;
+        if (fMode === "issues") {
+          const u = (analysis.unknownById.get(r.id) || []).length;
+          const d = (analysis.dupById.get(r.id) || []).length;
+          if (u === 0 && d === 0) return false;
+        }
+        return true;
+      });
+
+      if (!visible.length) {
+        host.innerHTML = '<div class="empty-cell" style="padding:16px;">Không có nhóm khuyến mãi nào khớp bộ lọc hiện tại.</div>';
+        return;
+      }
+
+      host.innerHTML = visible.map(r => {
+        const isOpen = state.skuPromoOpenIds.has(r.id);
+        const isBonus = (r.gift_type || "same_sku") === "bonus_item";
+        const unknowns = analysis.unknownById.get(r.id) || [];
+        const dups = analysis.dupById.get(r.id) || [];
+        const hasErr = unknowns.length > 0 || dups.length > 0;
+        const errPill = unknowns.length
+          ? `<span class="badge badge-danger">${unknowns.length} mã lạ</span>`
+          : (dups.length ? `<span class="badge badge-warn">${dups.length} trùng</span>` : "");
+
+        return `
+          <article class="promo-acc-item${isOpen ? " is-open" : ""}${hasErr ? " has-error" : ""}${!r.enabled ? " is-disabled" : ""}" data-sp-id="${esc(r.id)}">
+            <div class="promo-acc-summary" role="button" tabindex="0" aria-expanded="${isOpen ? "true" : "false"}" data-sp-action="toggle-acc" data-sp-id="${esc(r.id)}">
+              <div class="promo-acc-main">
+                <div class="promo-acc-title" data-sp-summary-title="${esc(r.id)}" title="${esc(r.title || "")}">${esc(r.title || "(Chưa đặt tên nhóm)")}</div>
+                <div class="promo-acc-sub">
+                  <span class="promo-acc-rule-chip" data-sp-summary-rule="${esc(r.id)}">${esc(_formatSkuPromoShort(r))}</span>
+                  <span data-sp-summary-cnt="${esc(r.id)}">${(r.skus || []).length} SKU</span>
+                </div>
+              </div>
+              <div class="promo-acc-meta">
+                ${errPill}
+                <span class="badge ${r.enabled ? "badge-ok" : "badge-muted"}">${r.enabled ? "Bật" : "Tắt"}</span>
+              </div>
+              <div class="promo-acc-ctrl">
+                <label class="switch-wrap" title="Bật/tắt nhóm ưu đãi" data-sp-stop="1">
+                  <input class="switch-input" type="checkbox" switch data-sp-field="enabled" data-sp-id="${esc(r.id)}" ${r.enabled ? "checked" : ""} aria-label="Bật tắt nhóm ${esc(r.title || r.id)}" />
+                </label>
+                <svg class="promo-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M5 7.5L10 12.5L15 7.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+            </div>
+            ${isOpen ? `
+              <div class="promo-acc-body">
+                <div class="field" style="margin-bottom:10px;">
+                  <label>Tên nhóm khuyến mãi</label>
+                  <input type="text" data-sp-field="title" data-sp-id="${esc(r.id)}" value="${esc(r.title || "")}" placeholder="VD: Yến hũ lẻ 70ml — Mua 7 tặng 1 cùng mã" />
+                </div>
+                <div class="promo-grid-4">
+                  <div class="field" style="margin:0;">
+                    <label>Mua (X)</label>
+                    <input type="number" min="1" data-sp-field="buy_qty" data-sp-id="${esc(r.id)}" value="${Number(r.buy_qty || 1)}" />
+                  </div>
+                  <div class="field" style="margin:0;">
+                    <label>Tặng (Y)</label>
+                    <input type="number" min="1" data-sp-field="free_qty" data-sp-id="${esc(r.id)}" value="${Number(r.free_qty || 1)}" />
+                  </div>
+                  <div class="field" style="margin:0;">
+                    <label>Kiểu quà tặng</label>
+                    <select data-sp-field="gift_type" data-sp-id="${esc(r.id)}">
+                      <option value="same_sku"${!isBonus ? " selected" : ""}>Tặng sản phẩm cùng mã</option>
+                      <option value="bonus_item"${isBonus ? " selected" : ""}>Tặng gói / quà đi kèm</option>
+                    </select>
+                  </div>
+                  <div class="field" style="margin:0;">
+                    <label>Đơn vị quà kèm</label>
+                    <input type="text" data-sp-field="gift_unit" data-sp-id="${esc(r.id)}" value="${esc(r.gift_unit || "")}" placeholder="VD: gói cùng loại" ${!isBonus ? "disabled" : ""} />
+                  </div>
+                </div>
+                <div class="field" style="margin:0;">
+                  <label data-sp-sku-lbl="${esc(r.id)}">Danh sách mã SKU áp dụng (${(r.skus || []).length} mã · cách nhau bằng dấu phẩy hoặc xuống dòng)</label>
+                  <textarea class="promo-sku-area" rows="3" data-sp-field="skus" data-sp-id="${esc(r.id)}" placeholder="VD: KN-YDP70, DT-YDP70, DT-YK70">${esc((r.skus || []).join(", "))}</textarea>
+                  <div data-sp-chips-host="${esc(r.id)}">${_renderSkuChipsHtml(r, analysis, true)}</div>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
+                  <span class="hint" style="margin:0;">ID kỹ thuật: <code>${esc(r.id)}</code></span>
+                  <button type="button" class="btn btn-sm btn-danger" data-sp-action="delete-group" data-sp-id="${esc(r.id)}">${IC.trash} Xóa nhóm này</button>
+                </div>
+              </div>
+            ` : ""}
+          </article>
+        `;
+      }).join("");
+    }
+
     function updatePromoPreview() {
       const bxyOn = document.getElementById("promoBxyEnabled").checked;
       const otdOn = document.getElementById("promoOtdEnabled").checked;
       const stack = document.getElementById("promoStack").checked;
-      const buyQty = Number(document.getElementById("promoBuyQty").value || 0);
-      const freeQty = Number(document.getElementById("promoFreeQty").value || 0);
-      const minSub = Number(document.getElementById("promoMinSub").value || 0);
-      const discAmt = Number(document.getElementById("promoDiscAmt").value || 0);
-      const shipNote = document.getElementById("promoShipNote").value.trim();
+      const allSkuPromos = state.skuPromos || [];
+      const activeSkuPromos = allSkuPromos.filter(r => r.enabled);
+      const analysis = _analyzeSkuPromos(allSkuPromos);
 
       document.getElementById("promoBxyBody").hidden = !bxyOn;
       document.getElementById("promoOtdBody").hidden = !otdOn;
 
-      const count = Number(bxyOn) + Number(otdOn);
+      const globalOn = Number(bxyOn) + Number(otdOn);
+      const count = globalOn + activeSkuPromos.length;
+
+      // KPI 1: Trạng thái
       document.getElementById("promoStatStatus").textContent = count ? "Đang có ưu đãi" : "Chưa kích hoạt";
-      document.getElementById("promoStatCount").textContent = `${count} chương trình`;
-      document.getElementById("promoStatMethod").textContent = stack ? "Cộng dồn" : "Ưu đãi tốt nhất";
-
-      const rows = [];
-      if (bxyOn) {
-        rows.push(`<div class="promo-preview-row"><span>Mua tặng</span><strong>Mua ${buyQty || "—"} tặng ${freeQty || "—"}</strong></div>`);
+      const stPill = document.getElementById("promoStatStatusPill");
+      if (stPill) {
+        stPill.className = "badge " + (count ? "badge-ok" : "badge-muted");
+        stPill.textContent = count ? "Đang bật" : "Tạm dừng";
       }
-      if (otdOn) {
-        rows.push(`<div class="promo-preview-row"><span>Giảm ngưỡng</span><strong>Từ ${fmtVnd(minSub)} giảm ${fmtVnd(discAmt)}</strong></div>`);
-      }
-      if (count) {
-        rows.push(`<div class="promo-preview-row"><span>Cách áp dụng</span><strong>${stack ? "Cộng dồn" : "Ưu đãi tốt nhất"}</strong></div>`);
-      }
-      if (shipNote) {
-        rows.push(`<div class="promo-preview-row"><span>Giao hàng</span><strong>${esc(shipNote)}</strong></div>`);
+      const stSub = document.getElementById("promoStatStatusSub");
+      if (stSub) {
+        stSub.textContent = count
+          ? "Bot tự động áp dụng ưu đãi vào câu trả lời báo giá"
+          : "Khách hỏi sẽ báo hiện chưa có chương trình khuyến mãi";
       }
 
-      document.getElementById("promoPreview").innerHTML = rows.length
-        ? rows.join("")
-        : "Chưa có quy tắc ưu đãi đang bật.";
-      document.getElementById("promoPreviewAdvice").textContent = count
-        ? "Nhớ bấm Lưu để áp dụng cấu hình đang xem trước vào chatbot."
-        : "Bật quy tắc để xem tóm tắt.";
+      // KPI 2: Số chương trình đang bật
+      document.getElementById("promoStatCount").textContent = allSkuPromos.length
+        ? `${activeSkuPromos.length} / ${allSkuPromos.length} nhóm SKU`
+        : `${count} chương trình`;
+      const cntSub = document.getElementById("promoStatCountSub");
+      if (cntSub) {
+        cntSub.textContent = `${globalOn} quy tắc toàn cục đang bật${stack && globalOn === 2 ? " (cộng dồn)" : ""}`;
+      }
+
+      // KPI 3: Độ phủ kho SKU (giữ ID promoStatMethod)
+      const covEl = document.getElementById("promoStatMethod");
+      const covPill = document.getElementById("promoStatCoveragePill");
+      const covSub = document.getElementById("promoStatCoverageSub");
+      if (analysis.canCheckCatalog && analysis.totalCatalog > 0) {
+        covEl.textContent = `${analysis.coveredCount} / ${analysis.totalCatalog} SKU`;
+        if (covPill) {
+          if (analysis.totalUnknown > 0) {
+            covPill.className = "badge badge-danger";
+            covPill.textContent = `${analysis.totalUnknown} mã lạ`;
+          } else if (analysis.totalDup > 0) {
+            covPill.className = "badge badge-warn";
+            covPill.textContent = `${analysis.totalDup} mã trùng`;
+          } else if (analysis.coveredCount < analysis.totalCatalog) {
+            covPill.className = "badge badge-warn";
+            covPill.textContent = `Thiếu ${analysis.totalCatalog - analysis.coveredCount} mã`;
+          } else {
+            covPill.className = "badge badge-ok";
+            covPill.textContent = "Phủ 100% kho";
+          }
+        }
+        if (covSub) {
+          const onlineCnt = analysis.totalCatalog - analysis.offlineCount;
+          covSub.textContent = analysis.missingSkus.length
+            ? `Chưa gán nhóm: ${analysis.missingSkus.slice(0, 4).join(", ")}${analysis.missingSkus.length > 4 ? "…" : ""}`
+            : `${onlineCnt} mã online · ${analysis.offlineCount} mã chỉ bán cửa hàng`;
+        }
+      } else {
+        covEl.textContent = stack ? "Cộng dồn" : "Ưu đãi tốt nhất";
+        if (covPill) {
+          covPill.className = "badge badge-muted";
+          covPill.textContent = analysis.canCheckCatalog ? "Kho trống" : "Đang tải kho";
+        }
+      }
+
+      // Advanced <details> badge
+      const advBadge = document.getElementById("promoAdvSummaryBadge");
+      if (advBadge) {
+        advBadge.className = "badge " + (globalOn > 0 ? "badge-accent" : "badge-muted");
+        advBadge.textContent = globalOn > 0
+          ? `${globalOn} quy tắc toàn cục đang bật`
+          : "2 quy tắc toàn cục đang tắt";
+      }
     }
 
     function applyBxyPreset(buy, free) {
       document.getElementById("promoBxyEnabled").checked = true;
       document.getElementById("promoBuyQty").value = buy;
       document.getElementById("promoFreeQty").value = free;
+      _setPromoDirty(true);
       updatePromoPreview();
     }
 
@@ -3040,14 +3853,21 @@
       document.getElementById("promoOtdEnabled").checked = true;
       document.getElementById("promoMinSub").value = minSub;
       document.getElementById("promoDiscAmt").value = discAmt;
+      _setPromoDirty(true);
       updatePromoPreview();
     }
 
     ["promoBxyEnabled", "promoOtdEnabled", "promoStack"].forEach((id) => {
-      document.getElementById(id).addEventListener("change", updatePromoPreview);
+      document.getElementById(id).addEventListener("change", () => {
+        _setPromoDirty(true);
+        updatePromoPreview();
+      });
     });
-    ["promoBuyQty", "promoFreeQty", "promoMinSub", "promoDiscAmt", "promoShipNote", "promoRetailNote"].forEach((id) => {
-      document.getElementById(id).addEventListener("input", updatePromoPreview);
+    ["promoBuyQty", "promoFreeQty", "promoMinSub", "promoDiscAmt"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", () => {
+        _setPromoDirty(true);
+        updatePromoPreview();
+      });
     });
 
     async function loadPromotions(showNotice = false) {
@@ -3056,7 +3876,6 @@
         state.promotions = p;
         const bxy = p.promo_rules_demo?.buy_x_get_y || {};
         const otd = p.promo_rules_demo?.order_threshold_discount || {};
-        const live = p.promo_rules_demo?.default_live_retail_promo || {};
 
         document.getElementById("promoStack").checked = Boolean(p.allow_stacking);
         document.getElementById("promoBxyEnabled").checked = Boolean(bxy.enabled);
@@ -3065,10 +3884,18 @@
         document.getElementById("promoOtdEnabled").checked = Boolean(otd.enabled);
         document.getElementById("promoMinSub").value = otd.min_subtotal || 500000;
         document.getElementById("promoDiscAmt").value = otd.discount_amount || 50000;
-        document.getElementById("promoShipNote").value = p.shipping_policy?.note || "";
-        document.getElementById("promoRetailNote").value = live.note || "";
+        state.skuPromos = Array.isArray(p.sku_promos)
+          ? p.sku_promos.map((x, i) => ({
+            ...x,
+            id: x.id || `sku_promo_${i + 1}`,
+            skus: [...(x.skus || [])],
+          }))
+          : [];
+        _setPromoDirty(false);
+        renderSkuPromosList();
 
-        const hasAnyPromo = Boolean(p.allow_stacking || bxy.enabled || otd.enabled || p.shipping_policy?.note || live.note);
+        const hasAnySkuPromo = state.skuPromos.some(r => r.enabled);
+        const hasAnyPromo = Boolean(p.allow_stacking || bxy.enabled || otd.enabled || hasAnySkuPromo || p.shipping_policy?.note || live.note);
         document.getElementById("cntPromo").textContent = hasAnyPromo ? "Bật" : "Trống";
         updatePromoPreview();
         if (showNotice) toast("Đã khôi phục cấu hình đang lưu.");
@@ -3093,14 +3920,22 @@
         toast("Khi bật Giảm theo ngưỡng đơn, đơn tối thiểu và mức giảm phải >= 1.");
         return;
       }
+      for (const r of (state.skuPromos || [])) {
+        if (r.enabled && (Number(r.buy_qty || 0) < 1 || Number(r.free_qty || 0) < 1)) {
+          toast(`Nhóm "${r.title || r.id}": khi bật phải có Mua (X) >= 1 và Tặng (Y) >= 1.`);
+          return;
+        }
+      }
+      const analysis = _analyzeSkuPromos(state.skuPromos || []);
+      if (analysis.totalUnknown > 0) {
+        if (!confirm(`Đang có ${analysis.totalUnknown} mã SKU không khớp với kho sản phẩm. Bạn vẫn muốn lưu cấu hình này?`)) {
+          return;
+        }
+      }
 
       const updated = {
         currency: "VNĐ",
         allow_stacking: document.getElementById("promoStack").checked,
-        shipping_policy: {
-          status: "active",
-          note: document.getElementById("promoShipNote").value.trim(),
-        },
         promo_rules_demo: {
           buy_x_get_y: {
             enabled: bxyEnabled,
@@ -3115,11 +3950,17 @@
             discount_amount: discAmt,
             description: `Đơn từ ${fmtVnd(minSub)} giảm ${fmtVnd(discAmt)}`,
           },
-          default_live_retail_promo: {
-            enabled: false,
-            note: document.getElementById("promoRetailNote").value.trim(),
-          },
         },
+        sku_promos: (state.skuPromos || []).map((r, idx) => ({
+          id: r.id || `sku_promo_${idx + 1}`,
+          title: (r.title || "").trim(),
+          enabled: Boolean(r.enabled),
+          skus: Array.isArray(r.skus) ? r.skus : [],
+          buy_qty: Number(r.buy_qty || 1),
+          free_qty: Number(r.free_qty || 1),
+          gift_type: r.gift_type || "same_sku",
+          gift_unit: (r.gift_unit || "").trim(),
+        })),
       };
       try {
         await api("/api/promotions", {
@@ -3127,8 +3968,9 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(updated),
         });
+        _setPromoDirty(false);
         await loadPromotions();
-        toast("Đã lưu khuyến mãi.");
+        toast("Đã lưu cấu hình khuyến mãi và áp dụng nóng.");
       } catch (e) { toast("Lỗi: " + e.message); }
     }
 
@@ -3168,6 +4010,167 @@
         });
         out.innerHTML = `<div><strong>${fmtIntent(res.intent)} · ${fmtMode(res.mode_used)} · ${res.latency_ms}ms</strong></div><div style="margin-top:6px;">${esc(res.reply)}</div>`;
       } catch (e) { out.textContent = "Lỗi: " + e.message; }
+    }
+
+    /* ==================== PHÂN HỆ 3B: CHÍNH SÁCH (1 TẦNG TOÀN VĂN) ==================== */
+    const POLICY_KEYS = ["thanh_toan", "khieu_nai", "van_chuyen", "bao_mat", "chu_quan", "doi_tra", "bao_hanh", "kiem_hang"];
+
+    function _splitPolicySections(txt) {
+      return String(txt || "").split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
+    }
+
+    function _setPolicyDirty(flag) {
+      state.policyDirty = Boolean(flag);
+      const badge = document.getElementById("policyDirtyBadge");
+      if (badge) badge.hidden = !state.policyDirty;
+    }
+
+    function _refreshPolicyCounters() {
+      const map = state.policies || {};
+      const items = POLICY_KEYS.map(k => ({ key: k, ...(map[k] || {}) }));
+      const onItems = items.filter(p => Boolean(p.enabled));
+      const readyItems = onItems.filter(p => (p.content || "").trim().length > 0);
+      const totalChars = readyItems.reduce((sum, p) => sum + (p.content || "").length, 0);
+      const offCount = items.length - onItems.length;
+
+      const cntBadge = document.getElementById("cntPolicy");
+      if (cntBadge) cntBadge.textContent = `${readyItems.length}/${items.length}`;
+      const statOn = document.getElementById("policyStatOn");
+      if (statOn) {
+        statOn.textContent = `${readyItems.length}/${items.length} chính sách (${totalChars.toLocaleString("vi-VN")} ký tự)`;
+      }
+      const statOff = document.getElementById("policyStatOff");
+      if (statOff) statOff.textContent = `${offCount}/${items.length} chính sách`;
+    }
+
+    function renderPolicyTab() {
+      _refreshPolicyCounters();
+      const host = document.getElementById("policyGroupsHost");
+      if (!host) return;
+      const map = state.policies || {};
+      const items = POLICY_KEYS.map(k => ({ key: k, ...(map[k] || {}) }));
+      const activeList = items.filter(p => Boolean(p.enabled));
+      const pausedList = items.filter(p => !p.enabled);
+
+      const renderAcc = (p, idxLabel) => {
+        const txt = String(p.content || "");
+        const secs = _splitPolicySections(txt);
+        const isOpen = state.policyOpenKeys.has(p.key);
+        const snippet = p.enabled
+          ? (secs[0] || "Chưa nhập văn bản — tạm chuyển Hotline")
+          : "Đang tắt — Bot hẹn chuyển Nhân viên / Hotline";
+        const lenBadge = txt.trim()
+          ? `${txt.length.toLocaleString("vi-VN")} ký tự · ${secs.length} mục`
+          : "Trống";
+        return `
+          <details class="acc-item" data-policy-key="${esc(p.key)}" ${isOpen ? "open" : ""}>
+            <summary class="acc-summary">
+              <div style="font-weight:700;font-size:14px;">${esc(idxLabel)} · ${esc(p.title || p.key)}</div>
+              <div class="acc-snippet" data-pol-snip="${esc(p.key)}">${esc(snippet)}</div>
+              <span class="badge badge-muted acc-len-badge" data-pol-len="${esc(p.key)}">${esc(lenBadge)}</span>
+              <label class="switch-wrap" onclick="event.stopPropagation()">
+                <span class="badge ${p.enabled ? "badge-ok" : "badge-warn"}">${p.enabled ? "Bật" : "Tắt"}</span>
+                <input class="switch-input" type="checkbox" switch ${p.enabled ? "checked" : ""} data-pol-toggle="${esc(p.key)}" aria-label="Bật tắt ${esc(p.title || p.key)}" />
+              </label>
+              <svg class="ic acc-chevron" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </summary>
+            <div class="acc-body">
+              <div class="hint" style="margin:0 0 6px;">Từ khóa nhận diện: ${esc(p.cues || "")}</div>
+              <textarea rows="10" placeholder="${p.enabled ? "Dán toàn văn chính sách tại đây, tách từng mục bằng 1 dòng trống..." : "Có thể gõ nháp sẵn tại đây (hiện đang tắt nên bot chuyển Hotline)..."}" data-pol-input="${esc(p.key)}">${esc(txt)}</textarea>
+              <div class="doc-meta">
+                <span>${p.enabled ? "Hệ thống tự trích đoạn khớp câu hỏi gửi AI (không giới hạn độ dài)" : "Thẻ đang tắt — Bot chưa dùng văn bản này"}</span>
+                <span class="doc-count" data-pol-cnt="${esc(p.key)}">${txt.length.toLocaleString("vi-VN")} ký tự · ${secs.length} mục</span>
+              </div>
+            </div>
+          </details>
+        `;
+      };
+
+      const numMap = {
+        thanh_toan: "01",
+        khieu_nai: "02",
+        van_chuyen: "03",
+        doi_tra: "04",
+        bao_hanh: "05",
+        kiem_hang: "06",
+        bao_mat: "07",
+        chu_quan: "08",
+      };
+
+      host.innerHTML = `
+        <div class="acc-group">
+          <h2 class="acc-group-title">Đang áp dụng thực tế (${activeList.length})</h2>
+          <div class="acc-list">
+            ${activeList.length ? activeList.map(p => renderAcc(p, numMap[p.key] || "")).join("") : '<div class="card" style="margin:0;color:var(--muted);">Chưa có mảng chính sách nào được bật.</div>'}
+          </div>
+        </div>
+        <div class="acc-group">
+          <h2 class="acc-group-title">Tạm hoãn — Tự động chuyển Nhân viên / Hotline (${pausedList.length})</h2>
+          <div class="acc-list">
+            ${pausedList.length ? pausedList.map(p => renderAcc(p, numMap[p.key] || "")).join("") : '<div class="card" style="margin:0;color:var(--muted);">Tất cả 8 chính sách đều đang được bật.</div>'}
+          </div>
+        </div>
+      `;
+    }
+
+    function onPolicyAccToggle(key, isOpen) {
+      if (isOpen) state.policyOpenKeys.add(key);
+      else state.policyOpenKeys.delete(key);
+    }
+
+    function togglePolicyItem(key, checked) {
+      if (!state.policies[key]) return;
+      state.policies[key].enabled = Boolean(checked);
+      _setPolicyDirty(true);
+      renderPolicyTab();
+    }
+
+    function updatePolicyContent(key, value) {
+      if (!state.policies[key]) return;
+      state.policies[key].content = value;
+      _setPolicyDirty(true);
+      _refreshPolicyCounters();
+      const secs = _splitPolicySections(value);
+      const lenStr = `${value.length.toLocaleString("vi-VN")} ký tự · ${secs.length} mục`;
+      const cntEl = document.querySelector(`[data-pol-cnt="${key}"]`);
+      if (cntEl) cntEl.textContent = lenStr;
+      const lenEl = document.querySelector(`[data-pol-len="${key}"]`);
+      if (lenEl) lenEl.textContent = value.trim() ? lenStr : "Trống";
+      const snipEl = document.querySelector(`[data-pol-snip="${key}"]`);
+      if (snipEl) {
+        snipEl.textContent = state.policies[key].enabled
+          ? (secs[0] || "Chưa nhập văn bản — tạm chuyển Hotline")
+          : "Đang tắt — Bot hẹn chuyển Nhân viên / Hotline";
+      }
+    }
+
+    async function loadPolicies(showNotice = false) {
+      try {
+        const res = await api("/api/policies");
+        state.policies = res.policies || {};
+        _setPolicyDirty(false);
+        renderPolicyTab();
+        if (showNotice) toast("Đã khôi phục toàn văn chính sách đang lưu.");
+      } catch (e) {
+        toast("Không tải được chính sách: " + e.message);
+      }
+    }
+
+    async function savePolicies() {
+      try {
+        const res = await api("/api/policies", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ policies: state.policies }),
+        });
+        state.policies = res.policies || {};
+        _setPolicyDirty(false);
+        renderPolicyTab();
+        await loadPromotions();
+        toast("Đã lưu toàn văn chính sách và áp dụng nóng.");
+      } catch (e) {
+        toast("Lỗi lưu chính sách: " + e.message);
+      }
     }
 
     /* ==================== PHÂN HỆ 4: API & KẾT NỐI ==================== */
@@ -3305,7 +4308,7 @@
         return `<article class="hub-card">` +
           `<div class="hub-card-top"><div><h3>${c.title}</h3><div class="hub-card-desc">${c.desc}</div></div>${_hubBadgeHtml(c.tone, c.badge)}</div>` +
           `<div class="hub-meta">${c.lines.map(l => `<span>${esc(l)}</span>`).join("")}</div>` +
-          (st ? `<div style="font-size:12.5px;">${_hubBadgeHtml(st.ok ? "ok" : "warn", st.ok ? "OK" : "Cảnh báo")} <span style="color:var(--muted);">${esc(st.message)}</span></div>` : "") +
+          (st ? `<div class="hub-card-status" title="${esc(st.message)}">${_hubBadgeHtml(st.ok ? "ok" : "warn", st.ok ? "OK" : "Cảnh báo")}<span class="hub-card-status-msg">${esc(st.message)}</span></div>` : "") +
           `<div class="hub-card-foot">` +
             (c.testFn ? `<button type="button" class="btn btn-sm" onclick="${c.testFn}">Test nhanh</button>` : `<span class="hint">Cấu hình nội bộ</span>`) +
             `<button type="button" class="btn btn-sm btn-primary" onclick="openApiDrawer('${c.key}')"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg>Cấu hình</button>` +
@@ -3460,16 +4463,6 @@
       else if (key === "zalo") await testZaloConn();
     }
 
-    function switchSimTab(tab) {
-      const isZalo = tab === "zalo";
-      document.getElementById("btnSimTabMeta")?.setAttribute("aria-pressed", String(!isZalo));
-      document.getElementById("btnSimTabZalo")?.setAttribute("aria-pressed", String(isZalo));
-      const mPanel = document.getElementById("simMetaPanel");
-      const zPanel = document.getElementById("simZaloPanel");
-      if (mPanel) mPanel.hidden = isZalo;
-      if (zPanel) zPanel.hidden = !isZalo;
-    }
-
     async function loadSettings() {
       try {
         const s = await api("/api/settings");
@@ -3478,7 +4471,7 @@
         _syncHubRoutingUi();
         renderApiHub();
       } catch (e) {
-        renderLoadError("connTestResult", e.message, "loadSettings()");
+        renderLoadError("connTestResult", e.message, () => loadSettings());
         toast("Không tải được cấu hình API: " + e.message);
       }
     }
@@ -3583,7 +4576,7 @@
         const res = await api(`/api/settings/test-llm${qs}`, { method: "POST" });
         _setConnTestResult(targetKey, res);
       } catch (e) {
-        renderLoadError("connTestResult", e.message, `testLlmConn('${provider}')`);
+        renderLoadError("connTestResult", e.message, () => testLlmConn(provider));
       }
     }
 
@@ -3598,7 +4591,7 @@
         const res = await api("/api/settings/test-vision", { method: "POST" });
         _setConnTestResult("vision", res);
       } catch (e) {
-        renderLoadError("connTestResult", e.message, "testVisionConn()");
+        renderLoadError("connTestResult", e.message, () => testVisionConn());
       }
     }
 
@@ -3609,7 +4602,7 @@
         const res = await api("/api/settings/test-meta", { method: "POST" });
         _setConnTestResult("meta", res);
       } catch (e) {
-        renderLoadError("connTestResult", e.message, "testMetaConn()");
+        renderLoadError("connTestResult", e.message, () => testMetaConn());
       }
     }
 
@@ -3620,7 +4613,7 @@
         const res = await api("/api/settings/test-zalo", { method: "POST" });
         _setConnTestResult("zalo", res);
       } catch (e) {
-        renderLoadError("connTestResult", e.message, "testZaloConn()");
+        renderLoadError("connTestResult", e.message, () => testZaloConn());
       }
     }
 
@@ -3632,6 +4625,12 @@
         testMetaConn(),
         testZaloConn(),
       ]);
+      const keys = ["openai", "upbase", "vision", "meta", "zalo"];
+      const okCount = keys.filter(k => state.connStatuses[k]?.ok).length;
+      const el = document.getElementById("connTestResult");
+      if (el) {
+        el.innerHTML = `<span class="badge ${okCount === keys.length ? "badge-ok" : "badge-warn"}">${okCount}/${keys.length} cổng sẵn sàng</span> Chi tiết hiển thị trong từng thẻ bên dưới.`;
+      }
       toast("Đã kiểm tra toàn bộ cổng kết nối.");
     }
 
@@ -3642,82 +4641,7 @@
         const res = await api("/api/settings/zalo/set-webhook", { method: "POST" });
         _setConnTestResult("zalo", res);
       } catch (e) {
-        renderLoadError("connTestResult", e.message, "setZaloWebhook()");
-      }
-    }
-
-    async function simulateZaloWebhook() {
-      const text = document.getElementById("simZaloText").value.trim();
-      const imageUrl = document.getElementById("simZaloImageUrl").value.trim();
-      const chatId = document.getElementById("simZaloChatId").value.trim() || "test_zalo_chat";
-      if (!text && !imageUrl) {
-        toast("Cần nhập nội dung tin nhắn hoặc link ảnh giả lập Zalo.");
-        document.getElementById("simZaloText").focus();
-        return;
-      }
-      const btn = document.getElementById("btnSimZalo");
-      const summary = document.getElementById("simZaloSummary");
-      const box = document.getElementById("simZaloOutput");
-      btn.disabled = true;
-      summary.textContent = "Đang gửi payload chuẩn Zalo Bot...";
-      try {
-        const res = await api("/api/webhook/zalo/simulate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ chat_id: chatId, text, image_url: imageUrl }),
-        });
-        const first = (res.processed || [])[0];
-        summary.innerHTML = first
-          ? `<span class="badge badge-ok">Đã xử lý</span> Bot trả lời: ${esc(first.reply)}`
-          : `<span class="badge badge-warn">Bỏ qua</span> Không có sự kiện hợp lệ nào được xử lý.`;
-        box.textContent = JSON.stringify(res, null, 2);
-      } catch (e) {
-        renderLoadError("simZaloSummary", e.message, "simulateZaloWebhook()");
-        box.textContent = e.message;
-      } finally {
-        btn.disabled = false;
-      }
-    }
-
-    async function simulateWebhook(opts = {}) {
-      const isSticker = Boolean(opts.isSticker);
-      const text = isSticker ? "" : document.getElementById("simText").value.trim();
-      const imageUrl = isSticker ? "" : document.getElementById("simImageUrl").value.trim();
-      const senderId = document.getElementById("simSenderId").value.trim() || "test_psid_01";
-      const isEcho = isSticker ? false : document.getElementById("simIsEcho").value === "true";
-      if (!text && !imageUrl && !isSticker) {
-        toast("Cần nhập nội dung tin nhắn hoặc link ảnh giả lập.");
-        document.getElementById("simText").focus();
-        return;
-      }
-      const btn = document.getElementById("btnSimWebhook");
-      const summary = document.getElementById("simSummary");
-      const box = document.getElementById("simOutput");
-      btn.disabled = true;
-      summary.textContent = "Đang gửi payload chuẩn Meta...";
-      try {
-        const res = await api("/api/webhook/simulate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sender_id: senderId, text, is_echo: isEcho, image_url: imageUrl, is_sticker: isSticker }),
-        });
-        box.textContent = JSON.stringify(res, null, 2);
-        if (res.skipped_echo) {
-          summary.innerHTML = `<span class="badge badge-ok">Đã chặn lặp</span> Tin <code>is_echo=true</code> từ Page đã bị bỏ qua an toàn.`;
-          toast("Đã chặn thành công tin is_echo của Page.");
-        } else if (res.processed && res.processed.length) {
-          const item = res.processed[0];
-          summary.innerHTML = `<span class="badge badge-ok">Đã xử lý</span> ${fmtIntent(item.intent)} · ${fmtMode(item.mode_used)} · ${item.latency_ms}ms<div style="margin-top:6px;"><strong>Bot trả lời:</strong> ${esc(item.reply)}</div>`;
-          toast("Giả lập Webhook thành công & đã lưu vào Lịch sử chat.");
-        } else {
-          summary.innerHTML = `<span class="badge badge-warn">Không có tin xử lý</span>`;
-        }
-        loadHealth();
-      } catch (e) {
-        renderLoadError("simSummary", e.message, "simulateWebhook()");
-        box.textContent = "Lỗi: " + e.message;
-      } finally {
-        btn.disabled = false;
+        renderLoadError("connTestResult", e.message, () => setZaloWebhook());
       }
     }
 
@@ -3777,7 +4701,7 @@
         state.renderedUserId = "";
         await renderConversationList();
       } catch (e) {
-        renderLoadError("convItems", e.message, "loadConversations()");
+        renderLoadError("convItems", e.message, () => loadConversations());
         toast("Không tải được danh sách hội thoại: " + e.message);
       }
     }
@@ -3896,14 +4820,14 @@
             `</span>`
           : "";
         pillBar.innerHTML =
-          `<span class="badge badge-accent">Xưng hô: ${esc(res.customer_pronoun || "anh/chị")}</span>` +
-          `<span class="badge badge-muted">Vùng: ${fmtRegionLabel(res.customer_region)}</span>` +
+          `<span class="badge badge-muted">${esc(res.customer_pronoun || "anh/chị")} · ${esc(fmtRegionLabel(res.customer_region))}</span>` +
           meterHtml;
         pillBar.hidden = false;
 
         if (res.compact_summary) {
-          bar.textContent = "Tóm tắt ngữ cảnh: " + res.compact_summary;
-          bar.style.display = "block";
+          bar.classList.remove("is-expanded");
+          bar.innerHTML = `<span class="compact-summary-text">Tóm tắt ngữ cảnh: ${esc(res.compact_summary)}</span><span class="compact-summary-toggle">Xem đủ ▾</span>`;
+          bar.style.display = "flex";
         } else {
           bar.style.display = "none";
         }
@@ -3925,7 +4849,7 @@
         }).join("");
         log.scrollTop = log.scrollHeight;
       } catch (e) {
-        renderLoadError("chatLog", e.message, `loadConversationDetail('${esc(userId)}')`);
+        renderLoadError("chatLog", e.message, () => loadConversationDetail(userId));
       }
     }
 
@@ -3943,11 +4867,7 @@
       toast(`Mở luồng ${uid}`);
     }
 
-    function simulateWebhookSticker() {
-      simulateWebhook({ isSticker: true });
-    }
-
-    // Drawer backdrop close, secret show/hide toggles, & IME-safe simulator Enter
+    // Drawer backdrop close & secret show/hide toggles
     document.getElementById("apiConfigDrawer")?.addEventListener("click", event => {
       if (event.target === event.currentTarget) closeApiDrawer();
     });
@@ -3960,20 +4880,6 @@
       inp.type = showing ? "password" : "text";
       btn.setAttribute("aria-pressed", String(!showing));
       btn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#${showing ? "i-eye" : "i-eye-off"}"/></svg>`;
-    });
-    document.getElementById("simText")?.addEventListener("keydown", event => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        if (event.isComposing || event.keyCode === 229) return;
-        simulateWebhook();
-      }
-    });
-    document.getElementById("simZaloText")?.addEventListener("keydown", event => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        if (event.isComposing || event.keyCode === 229) return;
-        simulateZaloWebhook();
-      }
     });
 
     const CHAT_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
@@ -4055,7 +4961,7 @@
       document.querySelectorAll(".conv-item").forEach(el => { el.disabled = sending; });
       const threadId = document.getElementById("newSessionUserId");
       if (threadId) threadId.disabled = sending;
-      const threadBtn = document.querySelector("#sub-history-chats .toolbar-left button");
+      const threadBtn = document.getElementById("newSessionBtn");
       if (threadBtn) threadBtn.disabled = sending;
       const channelFilter = document.getElementById("channelFilter");
       if (channelFilter) channelFilter.disabled = sending;
@@ -4225,8 +5131,8 @@
           </tr>
         `).join("") || '<tr><td colspan="6" class="empty-cell">Chưa có yêu cầu hỗ trợ nào.</td></tr>';
       } catch (e) {
-        renderLoadError("ordersTbody", e.message, "loadOrdersAndSupport()", 7);
-        renderLoadError("supportTbody", e.message, "loadOrdersAndSupport()", 6);
+        renderLoadError("ordersTbody", e.message, () => loadOrdersAndSupport(), 7);
+        renderLoadError("supportTbody", e.message, () => loadOrdersAndSupport(), 6);
         toast("Không tải được Đơn hàng / Hỗ trợ: " + e.message);
       }
     }
@@ -4342,13 +5248,13 @@
               <td data-label="Khách hàng"><strong>${esc(s.user_id)}</strong></td>
               <td data-label="Kênh"><span class="badge ${channelBadgeClass(s.channel)}">${esc(ch)}</span></td>
               <td data-label="Tin cuối" style="max-width:340px;">${esc((s.last_message || "").slice(0, 90))}</td>
-              <td data-label="Xưng hô"><select aria-label="Xưng hô cho ${esc(s.user_id)}" onchange="overrideCustomerProfile('${esc(s.user_id)}', this.value, null)">${pOpts}</select></td>
-              <td data-label="Vùng giọng"><select aria-label="Vùng giọng cho ${esc(s.user_id)}" onchange="overrideCustomerProfile('${esc(s.user_id)}', null, this.value)">${rOpts}</select></td>
+              <td data-label="Xưng hô"><select aria-label="Xưng hô cho ${esc(s.user_id)}" data-user-id="${esc(s.user_id)}" data-profile-field="pronoun">${pOpts}</select></td>
+              <td data-label="Vùng giọng"><select aria-label="Vùng giọng cho ${esc(s.user_id)}" data-user-id="${esc(s.user_id)}" data-profile-field="region">${rOpts}</select></td>
             </tr>
           `;
         }).join("") || '<tr><td colspan="5" class="empty-cell">Chưa có phiên hội thoại nào để theo dõi.</td></tr>';
       } catch (e) {
-        renderLoadError("regSessionsTbody", e.message, "loadRegionTab()", 5);
+        renderLoadError("regSessionsTbody", e.message, () => loadRegionTab(), 5);
       }
     }
 
@@ -4465,12 +5371,242 @@
       }
     });
 
+    /* ==================== DELEGATED SAFE LISTENERS (ANTI-XSS) ==================== */
+    document.getElementById("promptList")?.addEventListener("click", ev => {
+      const btn = ev.target.closest("[data-prompt-activate]");
+      if (btn) activatePrompt(btn.dataset.promptActivate);
+    });
+    document.getElementById("qaTbody")?.addEventListener("click", ev => {
+      const btn = ev.target.closest("[data-qa-action]");
+      if (!btn) return;
+      const qid = btn.dataset.qaId;
+      const act = btn.dataset.qaAction;
+      if (act === "test") testSingleQa(qid, btn);
+      else if (act === "edit") openQaModal(qid);
+      else if (act === "delete") deleteQa(qid);
+      else if (act === "clear-test") clearQaTestResult(qid);
+    });
+    document.getElementById("skuTbody")?.addEventListener("click", ev => {
+      const btn = ev.target.closest("[data-sku-action]");
+      if (!btn) return;
+      const sku = btn.dataset.sku;
+      if (btn.dataset.skuAction === "edit") openSkuModal(sku);
+      else if (btn.dataset.skuAction === "delete") deleteSku(sku);
+    });
+    document.getElementById("regSessionsTbody")?.addEventListener("change", ev => {
+      const sel = ev.target.closest("select[data-profile-field]");
+      if (!sel) return;
+      const uid = sel.dataset.userId;
+      if (sel.dataset.profileField === "pronoun") overrideCustomerProfile(uid, sel.value, null);
+      else if (sel.dataset.profileField === "region") overrideCustomerProfile(uid, null, sel.value);
+    });
+    const _polHost = document.getElementById("policyAccordion");
+    if (_polHost) {
+      _polHost.addEventListener("toggle", ev => {
+        if (ev.target && ev.target.matches("details[data-policy-key]")) {
+          onPolicyAccToggle(ev.target.dataset.policyKey, ev.target.open);
+        }
+      }, true);
+      _polHost.addEventListener("change", ev => {
+        const inp = ev.target.closest("input[data-pol-toggle]");
+        if (inp) togglePolicyItem(inp.dataset.polToggle, inp.checked);
+      });
+      _polHost.addEventListener("input", ev => {
+        const ta = ev.target.closest("textarea[data-pol-input]");
+        if (ta) updatePolicyContent(ta.dataset.polInput, ta.value);
+      });
+    }
+
+    document.getElementById("btnAddSkuPromo")?.addEventListener("click", () => {
+      state.skuPromos = state.skuPromos || [];
+      const newId = `sku_promo_${Date.now()}`;
+      state.skuPromos.unshift({
+        id: newId,
+        title: "",
+        enabled: true,
+        skus: [],
+        buy_qty: 5,
+        free_qty: 1,
+        gift_type: "same_sku",
+        gift_unit: "",
+      });
+      state.skuPromoOpenIds.add(newId);
+      state.promoSearch = "";
+      state.promoFilter = "all";
+      const sInp = document.getElementById("promoSkuSearch");
+      if (sInp) sInp.value = "";
+      document.querySelectorAll("#promoSkuFilterGroup [data-promo-filter]").forEach(b => {
+        b.classList.toggle("active", b.dataset.promoFilter === "all");
+      });
+      _setPromoDirty(true);
+      renderSkuPromosList();
+      updatePromoPreview();
+      const titleInput = document.querySelector(`[data-sp-field="title"][data-sp-id="${CSS.escape(newId)}"]`);
+      if (titleInput) titleInput.focus();
+    });
+
+    document.getElementById("btnToggleAllSkuPromos")?.addEventListener("click", () => {
+      const items = state.skuPromos || [];
+      if (state.skuPromoOpenIds.size >= items.length) {
+        state.skuPromoOpenIds.clear();
+      } else {
+        items.forEach(r => state.skuPromoOpenIds.add(r.id));
+      }
+      renderSkuPromosList();
+    });
+
+    document.getElementById("promoSkuSearch")?.addEventListener("input", ev => {
+      state.promoSearch = ev.target.value || "";
+      renderSkuPromosList();
+    });
+
+    document.getElementById("promoSkuFilterGroup")?.addEventListener("click", ev => {
+      const btn = ev.target.closest("[data-promo-filter]");
+      if (!btn) return;
+      state.promoFilter = btn.dataset.promoFilter || "all";
+      document.querySelectorAll("#promoSkuFilterGroup [data-promo-filter]").forEach(b => {
+        b.classList.toggle("active", b === btn);
+      });
+      renderSkuPromosList();
+    });
+
+    document.getElementById("promoTestInput")?.addEventListener("keydown", ev => {
+      if (ev.key === "Enter" && !ev.isComposing) {
+        ev.preventDefault();
+        testPromoQuery();
+      }
+    });
+
+    document.getElementById("promoTestPresets")?.addEventListener("click", ev => {
+      const btn = ev.target.closest("[data-promo-preset]");
+      if (btn) testPromoQuery(btn.dataset.promoPreset);
+    });
+
+    const _skuPromoHost = document.getElementById("skuPromoList");
+    if (_skuPromoHost) {
+      const _toggleAccById = (gid) => {
+        if (!gid) return;
+        if (state.skuPromoOpenIds.has(gid)) state.skuPromoOpenIds.delete(gid);
+        else state.skuPromoOpenIds.add(gid);
+        renderSkuPromosList();
+      };
+
+      _skuPromoHost.addEventListener("click", ev => {
+        if (ev.target.closest('[data-sp-stop="1"]')) return;
+
+        const addBtn = ev.target.closest('[data-sp-action="quick-add-sku"]');
+        if (addBtn) {
+          const item = (state.skuPromos || []).find(r => r.id === addBtn.dataset.spId);
+          const sku = addBtn.dataset.spSku;
+          if (item && sku && !item.skus.includes(sku)) {
+            item.skus.push(sku);
+            _setPromoDirty(true);
+            renderSkuPromosList();
+            updatePromoPreview();
+            toast(`Đã thêm ${sku} vào nhóm.`);
+          }
+          return;
+        }
+
+        const delBtn = ev.target.closest('[data-sp-action="delete-group"]');
+        if (delBtn) {
+          const gid = delBtn.dataset.spId;
+          const idx = (state.skuPromos || []).findIndex(r => r.id === gid);
+          if (idx < 0) return;
+          const item = state.skuPromos[idx];
+          const skuCnt = (item.skus || []).length;
+          if (skuCnt > 0 && !confirm(`Xóa nhóm "${item.title || item.id}" (đang chứa ${skuCnt} mã SKU)?`)) return;
+          state.skuPromos.splice(idx, 1);
+          state.skuPromoOpenIds.delete(gid);
+          _setPromoDirty(true);
+          renderSkuPromosList();
+          updatePromoPreview();
+          return;
+        }
+
+        const accBtn = ev.target.closest('[data-sp-action="toggle-acc"]');
+        if (accBtn) _toggleAccById(accBtn.dataset.spId);
+      });
+
+      _skuPromoHost.addEventListener("keydown", ev => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        if (ev.target.closest('[data-sp-stop="1"]')) return;
+        const accBtn = ev.target.closest('[data-sp-action="toggle-acc"]');
+        if (!accBtn) return;
+        ev.preventDefault();
+        _toggleAccById(accBtn.dataset.spId);
+      });
+
+      _skuPromoHost.addEventListener("change", ev => {
+        const t = ev.target;
+        const field = t.dataset?.spField;
+        const gid = t.dataset?.spId;
+        if (!field || !gid) return;
+        const item = (state.skuPromos || []).find(r => r.id === gid);
+        if (!item) return;
+        if (field === "enabled") {
+          item.enabled = Boolean(t.checked);
+          _setPromoDirty(true);
+          renderSkuPromosList();
+          updatePromoPreview();
+        } else if (field === "gift_type") {
+          item.gift_type = t.value;
+          if (item.gift_type === "bonus_item" && !item.gift_unit) item.gift_unit = "gói cùng loại";
+          _setPromoDirty(true);
+          renderSkuPromosList();
+          updatePromoPreview();
+        }
+      });
+
+      _skuPromoHost.addEventListener("input", ev => {
+        const t = ev.target;
+        const field = t.dataset?.spField;
+        const gid = t.dataset?.spId;
+        if (!field || !gid || field === "enabled" || field === "gift_type") return;
+        const item = (state.skuPromos || []).find(r => r.id === gid);
+        if (!item) return;
+
+        if (field === "buy_qty" || field === "free_qty") {
+          item[field] = Math.max(1, Number(t.value || 1));
+        } else if (field === "skus") {
+          item.skus = _parseSkuInput(t.value);
+          const analysis = _analyzeSkuPromos(state.skuPromos);
+          _renderPromoIssueBanner(analysis);
+          const escId = CSS.escape(gid);
+          const chipsHost = _skuPromoHost.querySelector(`[data-sp-chips-host="${escId}"]`);
+          if (chipsHost) chipsHost.innerHTML = _renderSkuChipsHtml(item, analysis, true);
+          const lbl = _skuPromoHost.querySelector(`[data-sp-sku-lbl="${escId}"]`);
+          if (lbl) lbl.textContent = `Danh sách mã SKU áp dụng (${item.skus.length} mã · cách nhau bằng dấu phẩy hoặc xuống dòng)`;
+          const cntEl = _skuPromoHost.querySelector(`[data-sp-summary-cnt="${escId}"]`);
+          if (cntEl) cntEl.textContent = `${item.skus.length} SKU`;
+        } else {
+          item[field] = t.value;
+        }
+
+        const escId = CSS.escape(gid);
+        const titleEl = _skuPromoHost.querySelector(`[data-sp-summary-title="${escId}"]`);
+        if (titleEl) titleEl.textContent = item.title || "(Chưa đặt tên nhóm)";
+        const ruleEl = _skuPromoHost.querySelector(`[data-sp-summary-rule="${escId}"]`);
+        if (ruleEl) ruleEl.textContent = _formatSkuPromoShort(item);
+        _setPromoDirty(true);
+        updatePromoPreview();
+      });
+    }
+
+    document.getElementById("compactSummaryBar")?.addEventListener("click", ev => {
+      const bar = ev.currentTarget;
+      const expanded = bar.classList.toggle("is-expanded");
+      const tog = bar.querySelector(".compact-summary-toggle");
+      if (tog) tog.textContent = expanded ? "Thu gọn ▴" : "Xem đủ ▾";
+    });
+
     /* ==================== INIT ==================== */
     (async function init() {
       const mHash = location.hash.match(/^#tab=([^:]+)(?::(.+))?$/);
       if (mHash) switchTab(decodeURIComponent(mHash[1]), mHash[2] ? decodeURIComponent(mHash[2]) : "");
+      syncHistoryViewportMode();
       try {
-        await Promise.all([loadHealth(), loadContext(), loadSkus(), loadPromotions(), loadSettings()]);
+        await Promise.all([loadHealth(), loadContext(), loadSkus(), loadPromotions(), loadPolicies(), loadSettings()]);
       } catch (e) {
         toast("Không tải được dữ liệu: " + e.message);
       }

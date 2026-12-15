@@ -65,7 +65,17 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         encoding="utf-8",
     )
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
-    for key in ("VISION_PROVIDER", "VISION_MODEL", "VISION_BASE_URL", "VISION_API_KEY"):
+    for key in (
+        "VISION_PROVIDER",
+        "VISION_MODEL",
+        "VISION_BASE_URL",
+        "VISION_API_KEY",
+        "META_PAGE_ACCESS_TOKEN",
+        "META_APP_SECRET",
+        "ZALO_BOT_TOKEN",
+        "ZALO_BOT_WEBHOOK_SECRET",
+        "CHAT_API_KEY",
+    ):
         monkeypatch.delenv(key, raising=False)
 
     monkeypatch.setattr(cfg, "DATA_DIR", data_dir)
@@ -81,13 +91,21 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cfg.settings, "vision_base_url", "")
     monkeypatch.setattr(cfg.settings, "vision_api_key", "")
     monkeypatch.setattr(cfg.settings, "meta_verify_token", "test_verify_123")
+    monkeypatch.setattr(cfg.settings, "meta_page_access_token", "")
+    monkeypatch.setattr(cfg.settings, "meta_app_secret", "")
+    monkeypatch.setattr(cfg.settings, "zalo_bot_token", "")
+    monkeypatch.setattr(cfg.settings, "zalo_bot_webhook_secret", "")
     monkeypatch.setattr(cfg.settings, "admin_password", "")
+    monkeypatch.setattr(cfg.settings, "chat_api_key", "")
     monkeypatch.setattr(cfg.settings, "prompt_version_file", None)
 
     temp_db = Database(db_path=tmp_path / "isolated.db")
     temp_engine = ChatEngine(temp_db)
     monkeypatch.setattr(main_mod, "db", temp_db)
     monkeypatch.setattr(main_mod, "engine", temp_engine)
+    main_mod._auth_fail_limiter._hits.clear()
+    main_mod._chat_rate_limiter._hits.clear()
+    main_mod._webhook_deduper._seen.clear()
 
     return TestClient(main_mod.app), temp_db, temp_engine
 
@@ -342,7 +360,8 @@ def test_06_webhook_is_echo_and_order_flow_6_steps(isolated_env):
     db.upsert_product({"sku": "HOP-01", "name": "Hộp Quà Tết", "retail_price": 250000})
     uid = "u_ord_6"
     r1 = run_async(eng.chat(uid, "Đặt cho mình 2 hộp HOP-01"))
-    assert "Bước 1/6" in r1["reply"]
+    assert r1["order_active"] is True
+    assert "họ tên người nhận" in r1["reply"].lower()
     run_async(eng.chat(uid, "Trần Văn B"))
     assert "chưa hợp lệ" in run_async(eng.chat(uid, "0912345"))["reply"]
     run_async(eng.chat(uid, "0912345678"))
@@ -755,13 +774,15 @@ def test_16_admin_password_protects_admin_but_keeps_webhook_open(isolated_env, m
     assert client.post("/webhook", json={"entry": []}).status_code == 200
 
 
-def test_17_ui_restores_webhook_simulator_and_ux_guards(isolated_env):
+def test_17_ui_removes_sandbox_simulator_and_keeps_ux_guards(isolated_env):
     client, _, _ = isolated_env
     html = client.get("/").text
-    assert 'id="simSenderId"' in html
-    assert 'id="simIsEcho"' in html
-    assert 'id="simText"' in html
-    assert "simulateWebhook()" in html
+    assert 'id="simHubTitle"' not in html
+    assert 'id="simSenderId"' not in html
+    assert 'id="simText"' not in html
+    assert "simulateWebhook()" not in html
+    assert 'id="apiHubGrid"' in html
+    assert '<dialog id="apiConfigDrawer"' in html
     assert '<dialog class="modal" id="qaModal"' in html
     assert '<dialog class="modal" id="skuModal"' in html
     assert "validateCompanyJsonLive" in html
@@ -1349,7 +1370,7 @@ def test_23_vision_image_ocr_sku_match_sticker_ssrf_and_fallback(isolated_env, m
     html = client.get("/").text
     assert 'id="setVisionModel"' in html
     assert 'id="chatImageFile"' in html
-    assert 'id="simImageUrl"' in html
+    assert 'id="simImageUrl"' not in html
     assert "vision_sku_match" in client.get("/graph").text
 
 
@@ -1504,7 +1525,8 @@ def test_24_ux_p0_p1_fixes(isolated_env):
     assert 'id="mSkuBarcode"' in html
     assert 'id="qaPager"' in html
     assert 'id="skuPager"' in html
-    assert 'aria-label="7 phân hệ quản trị"' in html
+    assert 'aria-label="8 phân hệ quản trị"' in html
+    assert 'data-tab="policy"' in html
 
 
 def test_25_ai_topology_map_and_masking(isolated_env, monkeypatch):
@@ -1669,7 +1691,7 @@ def test_26_systemic_conversation_ux_coverage(isolated_env):
     assert r4["intent"] == "product_price_recommend" and len(r4["cards"]) >= 1
 
     r5 = client.post("/api/chat", json={"user_id": "conv_3t", "message": "vậy đặt cho chị 2 hộp đó nhé"}).json()
-    assert r5["order_active"] is True and "2 ×" in r5["reply"]
+    assert r5["order_active"] is True and any(k in r5["reply"] for k in ("2 hũ", "2 hộp", "2 ×"))
 
     # 2. Chặn stopword 'còn hàng không bạn ơi' & 'uống nhiều hơn 1 hũ' khỏi nhảy vào Hồ sơ công ty
     r_stop = client.post("/api/chat", json={"user_id": "stop_u", "message": "uống nhiều hơn 1 hũ mỗi ngày được không"}).json()
@@ -2608,7 +2630,7 @@ def test_35_company_qa_with_product_keywords_and_bao_nhieu_not_wiped(isolated_en
         json={"user_id": "comp_u3", "message": "đặt hàng"},
     ).json()
     assert r_real_ord["order_active"] is True
-    assert "Bước 1/6" in r_real_ord["reply"]
+    assert "họ tên người nhận" in r_real_ord["reply"].lower()
 
 
 def test_36_pack_spec_removed_from_schema_api_ui_and_bot(isolated_env):

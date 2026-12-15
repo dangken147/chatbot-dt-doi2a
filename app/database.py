@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import settings
+from app.pricing import normalize_sales_channel
 
 
 def now_iso() -> str:
@@ -32,6 +33,7 @@ PRODUCT_CSV_FIELDNAMES = [
     "synonyms",
     "buy_url",
     "notes",
+    "sales_channel",
 ]
 
 QA_CSV_FIELDNAMES = [
@@ -66,6 +68,15 @@ def _normalize_csv_header(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
 
 
+def _csv_safe_cell(val: Any) -> Any:
+    """Chống Spreadsheet Formula Injection khi mở file CSV bằng Excel (=, +, -, @)."""
+    if not isinstance(val, str) or not val:
+        return val
+    if val[0] in {"=", "+", "-", "@"} and not re.fullmatch(r"-\d+(?:[.,]\d+)?", val):
+        return "'" + val
+    return val
+
+
 class Database:
     """Quản lý SQLite nội bộ — khởi tạo vỏ rỗng để đội tự nạp dữ liệu."""
 
@@ -74,12 +85,14 @@ class Database:
         self.init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
         return conn
 
     def init_schema(self) -> None:
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS products (
@@ -94,7 +107,8 @@ class Database:
                     target_users_json TEXT DEFAULT '[]',
                     synonyms_json TEXT DEFAULT '[]',
                     buy_url TEXT,
-                    notes TEXT
+                    notes TEXT,
+                    sales_channel TEXT NOT NULL DEFAULT 'online'
                 );
 
                 CREATE TABLE IF NOT EXISTS knowledge_qa (
@@ -229,6 +243,13 @@ class Database:
                         ALTER TABLE products_new RENAME TO products;
                         """
                     )
+            prod_cols_after = {
+                r["name"] for r in conn.execute("PRAGMA table_info(products)").fetchall()
+            }
+            if "sales_channel" not in prod_cols_after:
+                conn.execute(
+                    "ALTER TABLE products ADD COLUMN sales_channel TEXT NOT NULL DEFAULT 'online'"
+                )
 
     # =========================================================================
     # PRODUCTS (SKU CRUD)
@@ -241,11 +262,11 @@ class Database:
                     INSERT OR REPLACE INTO products (
                         sku, stt, barcode, name, brand, category,
                         retail_price, retail_price_no_vat,
-                        target_users_json, synonyms_json, buy_url, notes
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        target_users_json, synonyms_json, buy_url, notes, sales_channel
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        str(p["sku"]).strip().upper(),
+                        re.sub(r"\s*-\s*", "-", str(p["sku"]).strip().upper()),
                         int(p.get("stt", 0)),
                         str(p.get("barcode", "")).strip(),
                         str(p["name"]).strip(),
@@ -257,6 +278,7 @@ class Database:
                         json.dumps(p.get("synonyms", []), ensure_ascii=False),
                         str(p.get("buy_url", "https://sieuthidt.com")).strip(),
                         str(p.get("notes", "")).strip(),
+                        normalize_sales_channel(p.get("sales_channel")),
                     ),
                 )
         return len(items)
@@ -298,12 +320,16 @@ class Database:
         writer = csv.DictWriter(buf, fieldnames=PRODUCT_CSV_FIELDNAMES, extrasaction="ignore")
         writer.writeheader()
         for product in self.get_all_products():
-            row = {key: product.get(key, "") for key in PRODUCT_CSV_FIELDNAMES}
-            row["target_users"] = json.dumps(
-                product.get("target_users") or [], ensure_ascii=False, separators=(",", ":")
+            row = {key: _csv_safe_cell(product.get(key, "")) for key in PRODUCT_CSV_FIELDNAMES}
+            row["target_users"] = _csv_safe_cell(
+                json.dumps(
+                    product.get("target_users") or [], ensure_ascii=False, separators=(",", ":")
+                )
             )
-            row["synonyms"] = json.dumps(
-                product.get("synonyms") or [], ensure_ascii=False, separators=(",", ":")
+            row["synonyms"] = _csv_safe_cell(
+                json.dumps(
+                    product.get("synonyms") or [], ensure_ascii=False, separators=(",", ":")
+                )
             )
             writer.writerow(row)
         return buf.getvalue()
@@ -540,8 +566,8 @@ class Database:
         writer = csv.DictWriter(buf, fieldnames=QA_CSV_FIELDNAMES)
         writer.writeheader()
         for item in items:
-            row = dict(item)
-            row["is_trap"] = "true" if row["is_trap"] else "false"
+            row = {k: _csv_safe_cell(v) for k, v in item.items()}
+            row["is_trap"] = "true" if item.get("is_trap") else "false"
             writer.writerow(row)
         return buf.getvalue()
 

@@ -108,7 +108,7 @@ def test_round1_multi_turn_order_and_multi_field_parsing(live_client):
     r1 = _chat(client, uid, "mình muốn đặt 2 lốc yến đường phèn KhaNest 70ml nha")
     state = _order_state(db, uid)
     assert r1["order_active"] is True
-    assert "Bước 1/6" in r1["reply"]
+    assert "họ tên người nhận" in r1["reply"].lower()
     assert state["product_sku"] == "KN-YDP70L6"
     assert state["quantity"] == 2
 

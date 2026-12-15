@@ -233,7 +233,7 @@ def test_order_confirm_defers_sheet_sync_to_async_thread(
     assert res.status_code == 200
     data = res.json()
     assert len(sync_calls) == 1
-    assert "đã đồng bộ Google Sheet" in data["reply"]
+    assert "Google Sheet" not in data["reply"]
     orders = db.list_orders()
     assert len(orders) == 1
     assert orders[0]["sheet_synced"] == 1
@@ -270,6 +270,7 @@ def test_conversations_api_exposes_order_state_and_ui_variant_a_guards(isolated_
     assert 'requestSubmit()' in html
     assert 'id="apiHubGrid"' in html
     assert '<dialog id="apiConfigDrawer"' in html
-    assert 'id="simZaloText"' in html
+    assert 'id="simZaloText"' not in html
+    assert 'id="simHubTitle"' not in html
     assert "META_APP_SECRET" in html
     assert "testAllConns()" in html

@@ -41,10 +41,13 @@ def build_llm_payload(
 
 UNSAFE_MEDICAL_PHRASES = (
     "chua khoi",
+    "chua benh",
+    "tri benh",
     "tri dut diem",
     "khoi benh",
     "dac tri",
     "thay the thuoc",
+    "phong chong ung thu",
 )
 
 PROMO_CLAIM_PHRASES = (
@@ -54,67 +57,144 @@ PROMO_CLAIM_PHRASES = (
     "tang kem",
     "mua 1 tang 1",
     "mua 2 tang 1",
+    "giam gia",
+    "chiet khau",
+    "tang hop",
+    "tang hu",
 )
 
+_PHONE_SPAN_RE = re.compile(r"(?<!\d)(0\d(?:[\s.\-]?\d){8,10})(?!\d)")
+_RANGE_TIME_RE = re.compile(
+    r"\b(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*(ngay|thang|nam|tuan|gio|h)\b",
+    re.IGNORECASE,
+)
+_WORD_TIME_RE = re.compile(
+    r"\b0?(\d{1,2})\s*(?:\(\s*)?(?:mot|hai|ba|bon|tu|nam|sau|bay|tam|chin|muoi)(?:\s*\))?\s+(ngay|thang|nam|tuan|gio)\b",
+    re.IGNORECASE,
+)
 _NUM_UNIT_RE = re.compile(
-    r"\b(\d+(?:[.,]\d+)*)\s*(k|d|dong|vnd|%|ha|ml|g|gr|kg|trieu|tr|ty|ti)?\b",
+    r"\b(\d+(?:[.,]\d+)*)\s*(%|(?:phan\s+tram|k|d|dong|vnd|trieu|tr|ty|ti|ml|g|gr|kg|l|ha|m2|ngay|thang|nam|tuan|gio|h|hop|hu|loc|goi|thung|chai|lon|khay|chen|tho|lan)\b)?",
+    re.IGNORECASE,
+)
+
+_REMINDER_TAG_RE = re.compile(r"</?reminder\b[^>]*>", re.IGNORECASE)
+_BAD_PRICE_PLUS_RE = re.compile(
+    r"(?m)^\s*[-•]\s+[^\n:+]*\s+\+\s*\d+(?:[.,]\d{3})*(?:\s*(?:d|dong|vnd|k))\b",
+    re.IGNORECASE,
+)
+_BULLET_PRICE_LINE_RE = re.compile(
+    r"^\s*[-•]\s+(.+?)\s*(?::|—|–|\+)\s*(?:gia\s*(?:le\s*)?)?\d+(?:[.,]\d{3})*\s*(?:d|dong|vnd|k)\b",
+    re.IGNORECASE,
+)
+_BARE_SPEC_LABEL_RE = re.compile(
+    r"^(?:\d+\s*(?:g|gr|kg|ml|l|cay|hu|hop|loc|khay|goi|chen|tho|vi)(?:\s*/\s*(?:hop|loc|khay|goi|thung|hu))?\s*)+$",
     re.IGNORECASE,
 )
 
 
-def _extract_canonical_numbers(text: str) -> set[str]:
-    """Trích các con số định lượng chuẩn hóa (60.000 -> 60000, 60k -> 60000, 200 tỷ -> 200000000000)."""
-    norm = normalize_text(text)
-    nums: set[str] = set()
-    for m in _NUM_UNIT_RE.finditer(norm):
-        raw_num = m.group(1)
-        unit = (m.group(2) or "").lower()
+def _strip_accents_keep_punct(text: str) -> str:
+    """Khử dấu & hạ chữ thường nhưng giữ nguyên dấu . , % để tách đúng tiền, phần trăm và số thập phân."""
+    import unicodedata
 
-        # Xử lý dạng triệu / tỷ (200 tỷ -> 200000000000) để không nhầm với 200
+    if not text:
+        return ""
+    s = text.replace("đ", "d").replace("Đ", "D")
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return s.lower()
+
+
+def _unit_group(unit: str) -> str:
+    u = re.sub(r"\s+", " ", (unit or "").strip().lower())
+    if not u:
+        return "bare"
+    if u in {"%", "phan tram"}:
+        return "pct"
+    if u in {"k", "d", "dong", "vnd", "trieu", "tr", "ty", "ti"}:
+        return "money"
+    if u in {"ml", "g", "gr", "kg", "l", "ha", "m2"}:
+        return "measure"
+    if u in {"ngay", "thang", "nam", "tuan", "gio", "h"}:
+        return "time"
+    return "qty"
+
+
+def _extract_canonical_numbers(text: str) -> set[tuple[str, str]]:
+    """Trích cặp (số chuẩn hóa, nhóm đơn vị) để chặn đổi đơn vị như 50g -> 50% hoặc bịa 5 năm / 7 ngày."""
+    raw = _strip_accents_keep_punct(text)
+    nums: set[tuple[str, str]] = set()
+
+    # Gom số điện thoại có khoảng trắng/chấm/gạch thành 1 token 'bare' duy nhất trước khi quét số lẻ
+    def _collapse_phone(match: re.Match[str]) -> str:
+        digits = re.sub(r"\D+", "", match.group(1))
+        if len(digits) >= 9:
+            nums.add((digits, "bare"))
+            return " "
+        return match.group(0)
+
+    raw = _PHONE_SPAN_RE.sub(_collapse_phone, raw)
+
+    # Tách khoảng thời gian (vd: "3-5 ngày") và dạng ghi chữ trong ngoặc ("03 (ba) ngày")
+    for m in _RANGE_TIME_RE.finditer(raw):
+        for g in (m.group(1), m.group(2)):
+            c = g.replace(",", ".")
+            try:
+                v = float(c)
+                nums.add((str(int(v)) if v.is_integer() else c, "time"))
+            except ValueError:
+                pass
+    for m in _WORD_TIME_RE.finditer(raw):
+        nums.add((str(int(m.group(1))), "time"))
+
+    for m in _NUM_UNIT_RE.finditer(raw):
+        raw_num = m.group(1)
+        unit = re.sub(r"\s+", " ", (m.group(2) or "").strip().lower())
+        group = _unit_group(unit)
+
         if unit in {"trieu", "tr", "ty", "ti"}:
             mult = 1_000_000_000 if unit in {"ty", "ti"} else 1_000_000
             try:
                 val = float(raw_num.replace(",", "."))
-                nums.add(str(int(round(val * mult))))
+                nums.add((str(int(round(val * mult))), "money"))
                 continue
             except ValueError:
                 pass
 
-        # Xử lý dạng nghìn đồng kiểu 60k -> 60000
         if unit == "k" and raw_num.isdigit():
-            nums.add(str(int(raw_num) * 1000))
-            nums.add(raw_num)
+            nums.add((str(int(raw_num) * 1000), "money"))
             continue
 
-        # Dạng ngăn cách hàng nghìn: 60.000 hoặc 1.200.000
         if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw_num):
-            nums.add(raw_num.replace(".", ""))
+            val_str = raw_num.replace(".", "")
+            nums.add((val_str, "money" if group in {"bare", "money"} else group))
             continue
 
-        # Dạng thập phân: 9,81 hoặc 9.81
         canonical = raw_num.replace(",", ".")
         try:
             val = float(canonical)
         except ValueError:
             continue
 
-        # Bỏ qua số đếm nhỏ 1-9 không đi kèm đơn vị (VD: "2 lựa chọn", "3 câu")
-        if not unit and val.is_integer() and 0 <= int(val) <= 9:
+        # Chỉ bỏ qua số đếm nhỏ 0-9 khi KHÔNG gắn đơn vị định lượng/thời gian/tiền/phần trăm
+        if group == "bare" and val.is_integer() and 0 <= int(val) <= 9:
             continue
 
-        nums.add(str(int(val)) if val.is_integer() else canonical)
+        nums.add((str(int(val)) if val.is_integer() else canonical, group))
     return nums
 
 
 def verify_llm_output(
-    candidate: str, allowed_source: str, extra_sku_source: str = ""
+    candidate: str,
+    allowed_source: str,
+    extra_sku_source: str = "",
+    budget_source: str = "",
 ) -> tuple[bool, str]:
     """
     Hậu kiểm câu trả lời của Model 4B trước khi gửi cho khách:
     1. Không rỗng và không dài lan man (> 450 ký tự).
-    2. Không chứa cam kết y tế nguy hiểm ở dạng khẳng định.
-    3. Không tự bịa ưu đãi/freeship không có trong nguồn.
-    4. 100% con số định lượng trong câu trả lời phải tồn tại trong nguồn cho phép.
+    2. Không chứa cam kết y tế nguy hiểm ở dạng khẳng định (quét mọi lần xuất hiện).
+    3. Không tự bịa ưu đãi/freeship không có trong nguồn (quét mọi lần xuất hiện).
+    4. 100% con số định lượng phải khớp đúng cả giá trị lẫn nhóm đơn vị trong nguồn cho phép.
     5. Mọi mã SKU/sản phẩm in hoa kèm số phải tồn tại trong nguồn hoặc tin nhắn khách gửi.
     """
     text = (candidate or "").strip()
@@ -127,43 +207,92 @@ def verify_llm_output(
     norm_src = normalize_text(allowed_source)
 
     for phrase in UNSAFE_MEDICAL_PHRASES:
-        idx = norm_cand.find(phrase)
-        if idx != -1:
-            prefix = norm_cand[max(0, idx - 24) : idx]
-            if "khong" not in prefix and "chua" not in prefix:
+        for m in re.finditer(re.escape(phrase), norm_cand):
+            prefix = norm_cand[max(0, m.start() - 28) : m.start()]
+            if not re.search(r"\bkhong\b", prefix):
                 return False, f"unsafe_medical:{phrase}"
 
     for promo in PROMO_CLAIM_PHRASES:
-        if promo in norm_cand and promo not in norm_src:
-            idx = norm_cand.find(promo)
-            prefix = norm_cand[max(0, idx - 20) : idx]
-            if "khong" not in prefix and "chua" not in prefix:
+        if promo in norm_src:
+            continue
+        for m in re.finditer(re.escape(promo), norm_cand):
+            prefix = norm_cand[max(0, m.start() - 24) : m.start()]
+            if not re.search(r"\b(?:khong|chua)\b", prefix):
                 return False, f"hallucinated_promo:{promo}"
 
     cand_nums = _extract_canonical_numbers(text)
     if cand_nums:
         src_nums = _extract_canonical_numbers(allowed_source)
-        # Chỉ fallback so chuỗi số dài >= 6 chữ số (Hotline, MST, barcode); không khớp chuỗi con với số ngắn như "200" trong "320000"
+        src_vals = {v for v, _ in src_nums}
+        src_money_or_big_bare = {
+            v for v, g in src_nums if g == "money" or (g == "bare" and v.isdigit() and int(v) >= 1000)
+        }
         src_long_tokens = {
             re.sub(r"[.\-\s]", "", m)
-            for m in re.findall(r"\d[\d.\-\s]{5,}\d", norm_src)
+            for m in re.findall(r"\d[\d.\-\s]{5,}\d", _strip_accents_keep_punct(allowed_source))
         }
-        for num in cand_nums:
-            in_long = len(num) >= 6 and any(num == tok or num in tok for tok in src_long_tokens)
-            if num not in src_nums and not in_long:
-                return False, f"unverified_number:{num}"
+        budget_money_nums: set[str] = set()
+        if budget_source:
+            for m_b in re.finditer(r"ngan\s+sach\s*:\s*([^\n|]+)", _strip_accents_keep_punct(budget_source)):
+                for b_val, b_grp in _extract_canonical_numbers(m_b.group(1)):
+                    if b_grp == "money":
+                        budget_money_nums.add(b_val)
+        cand_budget_money_nums: set[str] = set()
+        if budget_money_nums:
+            for m_cb in re.finditer(
+                r"\bngan\s+sach\s+(?:tam\s+|khoang\s+|duoi\s+)?(\d+(?:[.,]\d+)*)\s*(k|d|dong|vnd|trieu|tr)?\b",
+                _strip_accents_keep_punct(text),
+            ):
+                for cb_val, cb_grp in _extract_canonical_numbers(m_cb.group(0)):
+                    if cb_grp == "money":
+                        cand_budget_money_nums.add(cb_val)
+        for num, group in cand_nums:
+            if (num, group) in src_nums:
+                continue
+            if group == "money" and num in src_money_or_big_bare:
+                continue
+            if group == "money" and num in budget_money_nums and num in cand_budget_money_nums:
+                continue
+            if group == "bare":
+                in_long = len(num) >= 6 and any(num == tok or num in tok for tok in src_long_tokens)
+                if num in src_vals or in_long:
+                    continue
+            return False, f"unverified_number:{num}"
 
     sku_src = f"{allowed_source}\n{extra_sku_source}".replace("\u2011", "-").upper()
     for tok in SKU_CODE_RE.findall(text.replace("\u2011", "-")):
         if tok.upper() not in sku_src:
             return False, f"unverified_sku:{tok}"
 
+    # 6. Chặn LLM dùng dấu '+' để tách tên/quy cách với giá tiền (vd '- 500 g + 66.000đ')
+    plain_no_accent = _strip_accents_keep_punct(text)
+    if _BAD_PRICE_PLUS_RE.search(plain_no_accent):
+        return False, "bad_price_separator"
+
+    # 7. Khi liệt kê >= 2 dòng sản phẩm kèm giá, chặn cắt cụt tên sản phẩm chỉ còn quy cách trơn (vd '- 500 g: 66.000đ')
+    bullet_labels: list[str] = []
+    for raw_ln in plain_no_accent.splitlines():
+        m_bp = _BULLET_PRICE_LINE_RE.match(raw_ln)
+        if m_bp:
+            bullet_labels.append(m_bp.group(1).strip(" -–—()"))
+    if len(bullet_labels) >= 2 and any(_BARE_SPEC_LABEL_RE.fullmatch(lbl) for lbl in bullet_labels):
+        return False, "truncated_product_label"
+
     return True, "ok"
 
 
 def strip_markdown(text: str) -> str:
-    """Loại bỏ ký tự định dạng Markdown (**, *, _, ~~, #, `) để hiển thị văn bản thuần sạch trên Messenger."""
-    s = (text or "").strip()
+    """Loại bỏ Markdown và ký tự khoảng trắng/gạch nối Unicode ẩn để hiển thị plain text sạch trên Messenger."""
+    s = (
+        (text or "")
+        .replace("\u202f", " ")
+        .replace("\u00a0", " ")
+        .replace("\u2009", " ")
+        .replace("\u200b", "")
+        .replace("\ufeff", "")
+        .replace("\u2011", "-")
+        .strip()
+    )
     if not s:
         return ""
     s = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 (\2)", s)
@@ -176,6 +305,7 @@ def strip_markdown(text: str) -> str:
     s = re.sub(r"(?<!\w)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\w)", r"\1", s)
     s = re.sub(r"(?<!\w)_(?!\s)([^_\n]+?)(?<!\s)_(?!\w)", r"\1", s)
     s = s.replace("**", "")
+    s = re.sub(r"(?m)^([ \t]*)(.*)$", lambda m: m.group(1) + re.sub(r" {2,}", " ", m.group(2)), s)
     s = re.sub(r"[ \t]+\n", "\n", s)
     s = re.sub(r"\n{3,}", "\n\n", s)
     return s.strip()
@@ -216,20 +346,13 @@ def build_upbase_question(
     show_sku: bool = False,
 ) -> str:
     """Đóng gói ngữ cảnh kiểm chứng thành chuỗi question gọn (<= 2000 ký tự) cho ai.upbase.vn."""
-    parts = [f"Câu hỏi khách: {user_message.strip()}"]
-    if session_summary:
-        parts.append(f"[Ngữ cảnh trước]: {session_summary.strip()[:220]}")
-    if context_block:
-        parts.append(f"[Dữ liệu kiểm chứng]: {context_block.strip()[:900]}")
-    if draft_answer:
-        parts.append(f"[Gợi ý chuẩn]: {draft_answer.strip()[:650]}")
     rules = [
         (
             "Trả lời tối đa 3 câu ngắn gọn, giữ nguyên 100% số giá/SKU, không bịa khuyến mãi hay chữa bệnh."
             if show_sku
             else "Trả lời tối đa 3 câu ngắn gọn, giữ nguyên 100% con số giá, không bịa khuyến mãi hay chữa bệnh."
         ),
-        "Viết văn bản thuần (plain text) cho Messenger, không dùng định dạng Markdown (**, *, _, #, `).",
+        "Viết văn bản thuần (plain text) tự nhiên như nhân viên tư vấn trên Messenger/Zalo: không dùng Markdown (**, *, _, #, `), không dùng dấu gạch ngang dài '—', tránh từ nội bộ (CTKM, hệ thống, hồ sơ, Google Sheet). Khi liệt kê từ 2 sản phẩm trở lên, viết mỗi sản phẩm 1 dòng đúng mẫu '- Tên sản phẩm đầy đủ: Giá' (dùng dấu ':', tuyệt đối không dùng '+' nối tên và giá, không cắt bớt tên sản phẩm) rồi chừa 1 dòng trống trước câu chốt.",
     ]
     if not show_sku:
         rules.append(
@@ -240,7 +363,26 @@ def build_upbase_question(
     region_rule = build_region_style_rule(customer_region, customer_pronoun)
     if region_rule:
         rules.append(region_rule)
-    parts.append("[Yêu cầu]: " + " ".join(rules))
+
+    # Bảo toàn ngân sách cố định cho [Dữ liệu kiểm chứng] và [Yêu cầu], chống tin nhắn khách quá dài đẩy mất luật an toàn
+    user_part = f"Câu hỏi khách: {user_message.strip()[:450]}"
+    req_part = "[Yêu cầu]: " + " ".join(rules)
+    budget = max(200, 2000 - len(user_part) - len(req_part) - 6)
+
+    parts = [user_part]
+    if session_summary and budget > 40:
+        s_txt = f"[Ngữ cảnh trước]: {session_summary.strip()[:min(220, budget - 20)]}"
+        parts.append(s_txt)
+        budget -= len(s_txt) + 1
+    if context_block and budget > 60:
+        c_cap = min(900, max(200, budget - 260)) if draft_answer else min(900, budget - 25)
+        c_txt = f"[Dữ liệu kiểm chứng]: {context_block.strip()[:max(40, c_cap)]}"
+        parts.append(c_txt)
+        budget -= len(c_txt) + 1
+    if draft_answer and budget > 40:
+        d_cap = min(650, budget - 20)
+        parts.append(f"[Gợi ý chuẩn]: {draft_answer.strip()[:max(20, d_cap)]}")
+    parts.append(req_part)
     return "\n".join(parts)[:2000]
 
 
@@ -374,13 +516,15 @@ async def generate_llm_reply(
             f"{rule1}"
             "2. Tuyệt đối không bịa thêm freeship, khuyến mãi hay công dụng chữa bệnh.\n"
             "3. Bám sát ý chính và giọng điệu tự nhiên của [CÂU TRẢ LỜI GỢI Ý ĐÃ KIỂM CHỨNG] (chỉ chỉnh nhẹ chi tiết cho khớp ngữ cảnh khách hỏi), không đáp máy móc kiểu 'không có thông tin liên quan'. Trả lời tối đa 3 câu ngắn gọn.\n"
-            "4. Viết văn bản thuần (plain text) cho Messenger: tuyệt đối không dùng định dạng Markdown (không in đậm **...**, không *...*, không _, không #, không `...`).\n"
+            "4. Viết văn bản thuần (plain text) tự nhiên như nhân viên tư vấn trên Messenger/Zalo: tuyệt đối không dùng định dạng Markdown (không in đậm **...**, không *...*, không _, không #, không `...`), không dùng dấu gạch ngang dài '—', không nhắc từ nội bộ (CTKM, hệ thống, hồ sơ, Google Sheet). Khi liệt kê từ 2 sản phẩm trở lên, viết mỗi sản phẩm 1 dòng đúng mẫu '- Tên sản phẩm đầy đủ: Giá' (dùng dấu ':', tuyệt đối không dùng '+' giữa tên và giá, không cắt bớt tên sản phẩm) rồi chừa 1 dòng trống trước câu chốt.\n"
             f"{extra_block}"
             "</reminder>"
         )
-        openai_messages.append({"role": "user", "content": f"{user_message}{reminder}"})
+        safe_user_msg = _REMINDER_TAG_RE.sub("", user_message or "").strip()
+        openai_messages.append({"role": "user", "content": f"{safe_user_msg}{reminder}"})
 
-    allowed = f"{context_block}\n{draft_answer}\n{session_summary}"
+    # Không đưa session_summary vào allowed_source để chặn khách đầu độc số giá/SĐT qua bộ nhớ nén
+    allowed = f"{context_block}\n{draft_answer}"
     saw_verifier_reject = False
 
     for idx, provider in enumerate(order):
@@ -406,7 +550,9 @@ async def generate_llm_reply(
         if not text:
             continue
 
-        ok, _ = verify_llm_output(text, allowed, extra_sku_source=user_message)
+        ok, _ = verify_llm_output(
+            text, allowed, extra_sku_source=user_message, budget_source=session_summary
+        )
         if ok:
             if idx > 0:
                 return text, "live_llm_fallback"

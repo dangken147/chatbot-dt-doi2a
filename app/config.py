@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import tempfile
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -49,6 +50,7 @@ ALLOWED_ENV_KEYS = {
     "GSHEET_ID",
     "GSHEET_CREDS_PATH",
     "PROMPT_VERSION_FILE",
+    "CHAT_API_KEY",
 }
 
 SECRET_ENV_KEYS = {
@@ -59,7 +61,56 @@ SECRET_ENV_KEYS = {
     "VISION_API_KEY",
     "ZALO_BOT_TOKEN",
     "ZALO_BOT_WEBHOOK_SECRET",
+    "CHAT_API_KEY",
 }
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    """Ghi file nguyên tử qua tệp tạm cùng thư mục + os.replace để tránh hỏng file khi ghi đồng thời."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(path.parent),
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = fh.name
+            fh.write(content)
+            fh.flush()
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def _safe_float_env(name: str, default: float, lo: float, hi: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+    except ValueError:
+        return default
+    return max(lo, min(hi, val))
+
+
+def _safe_int_env(name: str, default: int, lo: int, hi: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = int(raw)
+    except ValueError:
+        return default
+    return max(lo, min(hi, val))
 
 
 def mask_secret(value: str) -> str:
@@ -108,13 +159,9 @@ class Settings:
         self.vision_model: str = os.getenv("VISION_MODEL", "").strip()
         self.vision_base_url: str = os.getenv("VISION_BASE_URL", "").strip().rstrip("/")
         self.vision_api_key: str = os.getenv("VISION_API_KEY", "").strip()
-        self.llm_timeout_sec: float = float(os.getenv("LLM_TIMEOUT_SEC", "8"))
-        self.compact_after_messages: int = max(
-            0, int(os.getenv("COMPACT_AFTER_MESSAGES", "6") or "6")
-        )
-        self.compact_keep_recent: int = max(
-            2, int(os.getenv("COMPACT_KEEP_RECENT", "4") or "4")
-        )
+        self.llm_timeout_sec: float = _safe_float_env("LLM_TIMEOUT_SEC", 8.0, 1.0, 60.0)
+        self.compact_after_messages: int = _safe_int_env("COMPACT_AFTER_MESSAGES", 6, 0, 100)
+        self.compact_keep_recent: int = _safe_int_env("COMPACT_KEEP_RECENT", 4, 2, 50)
 
         self.meta_verify_token: str = os.getenv("META_VERIFY_TOKEN", "").strip()
         self.meta_page_access_token: str = os.getenv(
@@ -122,6 +169,7 @@ class Settings:
         ).strip()
         self.meta_app_secret: str = os.getenv("META_APP_SECRET", "").strip()
         self.admin_password: str = os.getenv("ADMIN_PASSWORD", "").strip()
+        self.chat_api_key: str = os.getenv("CHAT_API_KEY", "").strip()
 
         self.zalo_bot_token: str = os.getenv("ZALO_BOT_TOKEN", "").strip()
         self.zalo_bot_webhook_secret: str = os.getenv(
@@ -135,7 +183,7 @@ class Settings:
         ).strip()
 
         self.app_host: str = os.getenv("APP_HOST", "127.0.0.1").strip()
-        self.app_port: int = int(os.getenv("APP_PORT", "8000"))
+        self.app_port: int = _safe_int_env("APP_PORT", 8000, 1, 65535)
         db_path_env = os.getenv("DB_PATH", "dt_chatbot.db").strip()
         self.db_path: Path = (
             Path(db_path_env) if Path(db_path_env).is_absolute() else BASE_DIR / db_path_env
@@ -270,6 +318,8 @@ class Settings:
             "ZALO_BOT_WEBHOOK_URL": self.zalo_bot_webhook_url,
             "ZALO_BOT_CONFIGURED": self.has_zalo_bot_config,
             "ZALO_BOT_WEBHOOK_READY": self.has_zalo_webhook_config,
+            "CHAT_API_KEY": mask_secret(self.chat_api_key),
+            "CHAT_API_KEY_SET": bool(self.chat_api_key),
             "PROMPT_VERSION_FILE": (
                 str(self.prompt_version_file.relative_to(BASE_DIR)).replace("\\", "/")
                 if self.prompt_version_file and str(self.prompt_version_file).startswith(str(BASE_DIR))
@@ -303,6 +353,37 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
             continue
         # Loại bỏ ký tự xuống dòng tránh hỏng định dạng .env
         val_str = val_str.replace("\r", "").replace("\n", "")
+
+        # Kiểm tra hợp lệ TRƯỚC khi ghi .env để không bao giờ làm hỏng startup server
+        if k == "LLM_TIMEOUT_SEC" and val_str:
+            try:
+                timeout_v = float(val_str)
+            except ValueError as exc:
+                raise ValueError("LLM_TIMEOUT_SEC phải là số thực hợp lệ (1–60 giây).") from exc
+            if not (1.0 <= timeout_v <= 60.0):
+                raise ValueError("LLM_TIMEOUT_SEC phải nằm trong khoảng 1 đến 60 giây.")
+        elif k == "COMPACT_AFTER_MESSAGES" and val_str:
+            try:
+                c_after = int(val_str)
+            except ValueError as exc:
+                raise ValueError("COMPACT_AFTER_MESSAGES phải là số nguyên (0–100).") from exc
+            if not (0 <= c_after <= 100):
+                raise ValueError("COMPACT_AFTER_MESSAGES phải nằm trong khoảng 0 đến 100.")
+        elif k == "COMPACT_KEEP_RECENT" and val_str:
+            try:
+                c_keep = int(val_str)
+            except ValueError as exc:
+                raise ValueError("COMPACT_KEEP_RECENT phải là số nguyên (2–50).") from exc
+            if not (2 <= c_keep <= 50):
+                raise ValueError("COMPACT_KEEP_RECENT phải nằm trong khoảng 2 đến 50.")
+        elif k == "GSHEET_CREDS_PATH" and val_str:
+            cand_path = Path(val_str)
+            if cand_path.is_absolute() or ".." in cand_path.parts:
+                raise ValueError("GSHEET_CREDS_PATH phải là đường dẫn tương đối bên trong thư mục dự án.")
+            resolved = (BASE_DIR / cand_path).resolve()
+            if not resolved.is_relative_to(BASE_DIR.resolve()):
+                raise ValueError("GSHEET_CREDS_PATH không được vượt ra ngoài thư mục dự án.")
+
         filtered[k] = val_str
 
     seen: set[str] = set()
@@ -323,7 +404,7 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
         if key not in seen:
             new_lines.append(f"{key}={val}")
 
-    ENV_PATH.write_text("\n".join(new_lines).rstrip() + "\n", encoding="utf-8")
+    _atomic_write_text(ENV_PATH, "\n".join(new_lines).rstrip() + "\n")
     for key, val in filtered.items():
         os.environ[key] = val
     settings.reload()
@@ -366,7 +447,7 @@ def save_bot_identity(data: dict[str, Any]) -> dict[str, Any]:
         if k in data and data[k] is not None:
             current[k] = str(data[k]).strip()
     path = DATA_DIR / "bot_identity.json"
-    path.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _atomic_write_text(path, json.dumps(current, ensure_ascii=False, indent=2) + "\n")
     return current
 
 
@@ -432,7 +513,7 @@ def load_company_profile() -> dict[str, Any]:
 def save_company_profile(data: dict[str, Any]) -> dict[str, Any]:
     """Lưu cập nhật hồ sơ công ty chuẩn."""
     path = DATA_DIR / "company_profile.json"
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     return data
 
 
@@ -496,6 +577,70 @@ def _fmt_vnd_dot(amount: int) -> str:
     return f"{amount:,}".replace(",", ".") + "đ"
 
 
+def _normalize_sku_promos(raw_items: Any) -> list[dict[str, Any]]:
+    """Chuẩn hóa danh sách khuyến mãi theo từng nhóm SKU (mặc định [] cho vỏ rỗng)."""
+    if raw_items is None:
+        return []
+    if not isinstance(raw_items, list):
+        raise ValueError("Trường 'sku_promos' phải là danh sách JSON.")
+    out: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(raw_items, start=1):
+        if not isinstance(item, dict):
+            continue
+        enabled = bool(item.get("enabled", True))
+        buy_qty = _parse_promo_int(item.get("buy_qty", 1), "sku_promos.buy_qty")
+        free_qty = _parse_promo_int(item.get("free_qty", 1), "sku_promos.free_qty")
+        if enabled and (buy_qty < 1 or free_qty < 1):
+            raise ValueError(
+                f"Nhóm CTKM #{idx}: khi bật phải có Mua (buy_qty) >= 1 và Tặng (free_qty) >= 1."
+            )
+        raw_skus = item.get("skus") or []
+        if isinstance(raw_skus, str):
+            raw_skus = re.split(r"[\s,;|\n]+", raw_skus)
+        skus: list[str] = []
+        seen_sku: set[str] = set()
+        for s in raw_skus:
+            clean_s = re.sub(r"\s*-\s*", "-", str(s or "").strip().upper())
+            if clean_s and clean_s not in seen_sku:
+                seen_sku.add(clean_s)
+                skus.append(clean_s)
+        gift_type = str(item.get("gift_type") or "same_sku").strip().lower()
+        if gift_type not in {"same_sku", "bonus_item"}:
+            gift_type = "same_sku"
+        gift_unit = str(item.get("gift_unit") or "").strip()
+        if gift_type == "bonus_item" and not gift_unit:
+            gift_unit = "gói cùng loại"
+        gift_label = str(item.get("gift_label") or "").strip()
+        if not gift_label:
+            gift_label = (
+                f"{free_qty} {gift_unit}"
+                if gift_type == "bonus_item"
+                else f"{free_qty} sản phẩm cùng mã hàng"
+            )
+        title = str(item.get("title") or "").strip() or (
+            f"Mua {buy_qty} tặng {gift_label}"
+        )
+        rid = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(item.get("id") or f"sku_promo_{idx}").strip()) or f"sku_promo_{idx}"
+        while rid in seen_ids:
+            rid = f"{rid}_{idx}"
+        seen_ids.add(rid)
+        out.append(
+            {
+                "id": rid,
+                "title": title,
+                "enabled": enabled,
+                "skus": skus,
+                "buy_qty": buy_qty,
+                "free_qty": free_qty,
+                "gift_type": gift_type,
+                "gift_unit": gift_unit,
+                "gift_label": gift_label,
+            }
+        )
+    return out
+
+
 def normalize_promotions_payload(
     data: dict[str, Any], base: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -549,6 +694,13 @@ def normalize_promotions_payload(
         else src_base.get("allow_stacking", False)
     )
 
+    in_sku_promos = (
+        data["sku_promos"]
+        if "sku_promos" in data
+        else src_base.get("sku_promos", [])
+    )
+    sku_promos = _normalize_sku_promos(in_sku_promos)
+
     return {
         "currency": str(data.get("currency") or src_base.get("currency") or "VNĐ"),
         "allow_stacking": allow_stacking,
@@ -585,6 +737,7 @@ def normalize_promotions_payload(
                 "note": live_note,
             },
         },
+        "sku_promos": sku_promos,
     }
 
 
@@ -596,9 +749,16 @@ def load_promotions() -> dict[str, Any]:
 
 def save_promotions(data: dict[str, Any]) -> dict[str, Any]:
     """Chuẩn hóa, kiểm tra hợp lệ và lưu nóng cấu hình khuyến mãi và phí ship."""
-    normalized = normalize_promotions_payload(data)
     path = DATA_DIR / "promotions.json"
-    path.write_text(json.dumps(normalized, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    existing_sku_promos: list[dict[str, Any]] = []
+    if "sku_promos" not in (data or {}) and path.exists():
+        try:
+            existing_sku_promos = (json.loads(path.read_text(encoding="utf-8")) or {}).get("sku_promos") or []
+        except Exception:
+            existing_sku_promos = []
+    base = {"sku_promos": existing_sku_promos} if existing_sku_promos else None
+    normalized = normalize_promotions_payload(data, base=base)
+    _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
     return normalized
 
 
@@ -1037,7 +1197,7 @@ def save_region_rules(payload: dict[str, Any]) -> dict[str, Any]:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     normalized = _normalize_region_rules(payload)
     path = DATA_DIR / "region_rules.json"
-    path.write_text(json.dumps(normalized, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
     return normalized
 
 
@@ -1047,3 +1207,131 @@ def reset_region_rules() -> dict[str, Any]:
     if path.exists():
         path.unlink()
     return copy.deepcopy(DEFAULT_REGION_RULES)
+
+
+POLICY_ORDER: tuple[str, ...] = (
+    "thanh_toan",
+    "khieu_nai",
+    "van_chuyen",
+    "bao_mat",
+    "chu_quan",
+    "doi_tra",
+    "bao_hanh",
+    "kiem_hang",
+)
+
+DEFAULT_POLICIES: dict[str, dict[str, Any]] = {
+    "thanh_toan": {
+        "title": "Thanh toán & Chuyển khoản",
+        "cues": "thanh toán, chuyển khoản, stk, số tài khoản, cod, tiền mặt, hợp đồng sỉ",
+        "enabled": False,
+        "content": "",
+    },
+    "khieu_nai": {
+        "title": "Xử lý khiếu nại",
+        "cues": "khiếu nại, phản ánh, thái độ, góp ý, đền bù, giải quyết bao lâu",
+        "enabled": False,
+        "content": "",
+    },
+    "van_chuyen": {
+        "title": "Vận chuyển & Giao nhận",
+        "cues": "vận chuyển, giao nhận, phí ship, giao hàng bao lâu, mấy ngày nhận, hóa đơn tài chính, phiếu xuất kho, chứng từ, nguyên đai nguyên kiện, hư hỏng khi vận chuyển, chậm giao",
+        "enabled": False,
+        "content": "",
+    },
+    "bao_mat": {
+        "title": "Bảo mật thông tin khách hàng",
+        "cues": "bảo mật, thông tin cá nhân, thu thập thông tin gì, lưu trữ bao lâu, xóa dữ liệu, chỉnh sửa thông tin, lộ sđt, chia sẻ bên thứ ba",
+        "enabled": False,
+        "content": "",
+    },
+    "chu_quan": {
+        "title": "Thông tin chủ quản TMĐT",
+        "cues": "chủ quản, bộ công thương, mã số thuế, mst, pháp nhân, giấy phép",
+        "enabled": False,
+        "content": "",
+    },
+    "doi_tra": {
+        "title": "Đổi trả & Hoàn tiền",
+        "cues": "đổi trả, hoàn tiền, trả hàng, gửi lại hàng",
+        "enabled": False,
+        "content": "",
+    },
+    "bao_hanh": {
+        "title": "Chính sách bảo hành",
+        "cues": "bảo hành, lỗi nhà sản xuất, điều kiện bảo hành",
+        "enabled": False,
+        "content": "",
+    },
+    "kiem_hang": {
+        "title": "Kiểm hàng & Thử hàng",
+        "cues": "kiểm hàng, đồng kiểm, bóc hộp, thử hàng, từ chối nhận",
+        "enabled": False,
+        "content": "",
+    },
+}
+
+
+def normalize_policies_payload(
+    data: dict[str, Any] | None, base: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Chuẩn hóa payload 8 thẻ chính sách toàn văn, giữ thứ tự khóa cố định."""
+    if data is not None and not isinstance(data, dict):
+        raise ValueError("Cấu hình chính sách phải là JSON object.")
+
+    src = data or {}
+    in_map = src.get("policies") if isinstance(src.get("policies"), dict) else src
+    base_map = (
+        base.get("policies")
+        if isinstance(base, dict) and isinstance(base.get("policies"), dict)
+        else {}
+    )
+
+    out: dict[str, dict[str, Any]] = {}
+    for key in POLICY_ORDER:
+        default_item = DEFAULT_POLICIES[key]
+        base_item = base_map.get(key) if isinstance(base_map.get(key), dict) else {}
+        in_item = in_map.get(key) if isinstance(in_map.get(key), dict) else {}
+
+        title = str(in_item.get("title") or base_item.get("title") or default_item["title"]).strip()
+        cues = str(in_item.get("cues") or base_item.get("cues") or default_item["cues"]).strip()
+        enabled = bool(
+            in_item["enabled"]
+            if "enabled" in in_item
+            else base_item.get("enabled", default_item["enabled"])
+        )
+        content = str(
+            in_item["content"]
+            if "content" in in_item
+            else base_item.get("content", default_item["content"])
+        ).strip()
+
+        out[key] = {
+            "title": title or default_item["title"],
+            "cues": cues or default_item["cues"],
+            "enabled": enabled,
+            "content": content,
+        }
+    return {"policies": out}
+
+
+def load_policies() -> dict[str, Any]:
+    """Đọc 8 mảng chính sách từ DATA_DIR/policies.json (trả vỏ rỗng sạch nếu chưa có)."""
+    path = DATA_DIR / "policies.json"
+    if not path.exists():
+        return normalize_policies_payload({})
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        raw = {}
+    return normalize_policies_payload(raw)
+
+
+def save_policies(data: dict[str, Any]) -> dict[str, Any]:
+    """Chuẩn hóa và lưu 8 mảng chính sách xuống DATA_DIR/policies.json."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    current = load_policies()
+    normalized = normalize_policies_payload(data, base=current)
+    path = DATA_DIR / "policies.json"
+    _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
+    return normalized

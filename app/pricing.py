@@ -11,6 +11,70 @@ from rapidfuzz import fuzz
 SKU_CODE_RE = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)*\d[A-Z0-9]*\b|\b[A-Z]+\d+[A-Z0-9]*\b")
 QTY_UNITS_PATTERN = r"hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon"
 EXPLICIT_QTY_RE = re.compile(rf"\b\d{{1,3}}\s*(?:{QTY_UNITS_PATTERN})\b")
+VALID_SALES_CHANNELS = frozenset({"online", "offline_only"})
+
+
+def normalize_sales_channel(val: Any) -> str:
+    """Chuẩn hóa kênh bán SKU về 'online' hoặc 'offline_only'."""
+    return "offline_only" if str(val or "").strip().lower() == "offline_only" else "online"
+
+
+def is_online_product(product: dict[str, Any]) -> bool:
+    """True khi sản phẩm được phép bán/đặt đơn online."""
+    return normalize_sales_channel(product.get("sales_channel")) == "online"
+
+
+def get_sku_promo(sku: str, promotions: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Tìm chương trình khuyến mãi theo nhóm SKU đang bật cho đúng mã SKU."""
+    target = re.sub(r"\s*-\s*", "-", str(sku or "").strip().upper())
+    if not target or not isinstance(promotions, dict):
+        return None
+    for rule in promotions.get("sku_promos") or []:
+        if not isinstance(rule, dict) or not rule.get("enabled"):
+            continue
+        skus = {re.sub(r"\s*-\s*", "-", str(s or "").strip().upper()) for s in (rule.get("skus") or [])}
+        if target in skus:
+            return rule
+    return None
+
+
+def infer_product_unit(name: str) -> str:
+    """Suy đơn vị bán tự nhiên từ tên sản phẩm (khay/lốc/hộp/thố/chén/gói/hũ)."""
+    norm = normalize_text(name)
+    if "khay" in norm:
+        return "khay"
+    if re.search(r"\bloc\b", norm):
+        return "lốc"
+    if "hop qua" in norm or re.search(r"\bhop\b", norm):
+        return "hộp"
+    if re.search(r"\btho\b", norm):
+        return "thố"
+    if re.search(r"\bchen\b", norm):
+        return "chén"
+    if re.search(r"\bgoi\b", norm):
+        return "gói"
+    if any(k in norm for k in ("70ml", "yen chung", "sua yen")) or re.search(r"\bhu\b", norm):
+        return "hũ"
+    if any(k in norm for k in ("thach", "baby joy")):
+        return "hộp"
+    return "sản phẩm"
+
+
+def format_sku_promo_label(rule: dict[str, Any], product_name: str = "") -> str:
+    """Diễn giải 1 dòng khuyến mãi theo nhóm SKU tự nhiên cho khách hàng."""
+    buy_qty = int(rule.get("buy_qty") or 0)
+    free_qty = int(rule.get("free_qty") or 0)
+    gift_type = str(rule.get("gift_type") or "same_sku").strip().lower()
+    gift_unit = str(rule.get("gift_unit") or "").strip()
+    gift_label = str(rule.get("gift_label") or "").strip()
+    if gift_type == "bonus_item":
+        if gift_label:
+            buy_unit = " hộp" if "gói" in gift_label.lower() else ""
+            return f"Mua {buy_qty}{buy_unit} tặng {gift_label}"
+        unit_txt = gift_unit or "quà tặng kèm"
+        return f"Mua {buy_qty} hộp tặng {free_qty} {unit_txt}"
+    unit_lbl = infer_product_unit(product_name) if product_name else "sản phẩm"
+    return f"Mua {buy_qty} tặng {free_qty} {unit_lbl} cùng loại"
 
 
 _TEENCODE_TOKEN_MAP = {
@@ -34,19 +98,37 @@ _TEENCODE_TOKEN_MAP = {
     "sdt": "so dien thoai",
     "ngta": "nguoi ta",
     "mng": "moi nguoi",
+    "mn": "moi nguoi",
+    "kh": "khong",
+    "bnh": "bao nhieu",
+    "ck": "chuyen khoan",
+    "sl": "so luong",
+    "tvan": "tu van",
 }
 
 
 def normalize_text(text: str) -> str:
-    """Chuyển chữ thường, khử dấu tiếng Việt, gom khoảng trắng và chuẩn hóa teencode phổ biến."""
+    """Chuyển chữ thường, khử dấu tiếng Việt, gom khoảng trắng ẩn và chuẩn hóa đơn vị/teencode phổ biến."""
     if not text:
         return ""
-    text = text.replace("đ", "d").replace("Đ", "D")
+    text = (
+        text.replace("\u202f", " ")
+        .replace("\u00a0", " ")
+        .replace("\u2009", " ")
+        .replace("\u200b", "")
+        .replace("\ufeff", "")
+        .replace("\u2011", "-")
+        .replace("đ", "d")
+        .replace("Đ", "D")
+    )
     nfkd = unicodedata.normalize("NFKD", text)
     stripped = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
     stripped = stripped.lower()
     stripped = re.sub(r"[^a-z0-9\-\+\s]", " ", stripped)
-    stripped = re.sub(r"\b(\d+)\s*gr\b", r"\1g", stripped)
+    stripped = re.sub(r"\b(\d+)\s*(?:gr|g)\b", r"\1g", stripped)
+    stripped = re.sub(r"\b(\d+)\s*ml\b", r"\1ml", stripped)
+    stripped = re.sub(r"\b1\s*kg\b", "1000g", stripped)
+    stripped = re.sub(r"\b(\d+)\s*kg\b", r"\1kg", stripped)
     stripped = re.sub(r"\s+", " ", stripped).strip()
     if stripped:
         stripped = " ".join(_TEENCODE_TOKEN_MAP.get(tok, tok) for tok in stripped.split(" "))
@@ -185,12 +267,16 @@ def parse_cart_items(
 
 
 def calculate_cart(
-    cart_items: list[dict[str, Any]], raw_text: str = ""
+    cart_items: list[dict[str, Any]],
+    raw_text: str = "",
+    promotions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Tính tổng tiền xác định 100% theo đơn giá hiện hành trong SQLite."""
+    """Tính tổng tiền xác định 100% theo đơn giá SQLite và tính quà tặng theo CTKM từng SKU (nếu bật)."""
     _ = raw_text
     lines: list[dict[str, Any]] = []
     subtotal = 0
+    promo_gifts: list[str] = []
+    promo_hints: list[str] = []
 
     for entry in cart_items:
         p = entry["product"]
@@ -198,13 +284,40 @@ def calculate_cart(
         unit = int(p["retail_price"])
         line_total = unit * qty
         subtotal += line_total
+        unit_lbl = infer_product_unit(p["name"])
+        line_gift = ""
+        line_hint = ""
+        rule = get_sku_promo(p["sku"], promotions)
+        if rule:
+            buy_qty = int(rule.get("buy_qty") or 0)
+            free_qty = int(rule.get("free_qty") or 0)
+            gift_type = str(rule.get("gift_type") or "same_sku").strip().lower()
+            gift_unit = str(rule.get("gift_unit") or "gói cùng loại").strip()
+            if buy_qty >= 1 and free_qty >= 1:
+                if qty >= buy_qty:
+                    earned = (qty // buy_qty) * free_qty
+                    if gift_type == "bonus_item":
+                        line_gift = f"tặng {earned} {gift_unit}"
+                    else:
+                        line_gift = f"tặng {earned} {unit_lbl} cùng loại"
+                    promo_gifts.append(f"{p['name']}: {line_gift}")
+                else:
+                    need = buy_qty - qty
+                    if gift_type == "bonus_item":
+                        line_hint = f"lấy thêm {need} {unit_lbl} nữa để đủ mốc mua {buy_qty} tặng {free_qty} {gift_unit}"
+                    else:
+                        line_hint = f"lấy thêm {need} {unit_lbl} nữa để đủ mốc mua {buy_qty} tặng {free_qty} cùng loại"
+                    promo_hints.append(f"{p['name']} ({line_hint})")
         lines.append(
             {
                 "sku": p["sku"],
                 "name": p["name"],
                 "qty": qty,
+                "unit_label": unit_lbl,
                 "unit_price": unit,
                 "line_total": line_total,
+                "promo_gift": line_gift,
+                "promo_hint": line_hint,
             }
         )
 
@@ -212,7 +325,9 @@ def calculate_cart(
         "lines": lines,
         "subtotal": subtotal,
         "subtotal_formatted": format_vnd(subtotal),
-        "upsell_notes": [],
+        "promo_gifts": promo_gifts,
+        "promo_hints": promo_hints,
+        "upsell_notes": promo_hints,
     }
 
 
@@ -326,15 +441,18 @@ def detect_and_solve_promo_trap(
         threshold_discount=threshold_discount,
         allow_stacking=allow_stacking,
     )
-    items_desc = " + ".join(
-        f"{qty} món {format_vnd(price)} = {format_vnd(price * qty)}" for price, qty in items
-    )
-    mode_note = "cho phép cộng dồn khuyến mãi" if allow_stacking else "không cộng dồn khuyến mãi"
-    brand_prefix = f" ({brand_name})" if brand_name else ""
+    item_lines = [
+        f"- {qty} món {format_vnd(price)}: {format_vnd(price * qty)}"
+        for price, qty in items
+    ]
+    mode_note = "cộng dồn ưu đãi" if allow_stacking else "chọn 1 ưu đãi lợi nhất"
+    _ = brand_name
     reply = (
-        f"Dạ em tính theo cấu hình khuyến mãi hiện tại{brand_prefix}: "
-        f"{items_desc} → tạm tính {format_vnd(res_active['gross_subtotal'])}. "
-        f"Quy tắc áp dụng ({mode_note}): {res_active['applied_rule']} → khách thanh toán {res_active['payable_formatted']} ạ."
+        "Dạ em tính nhanh đơn của anh/chị:\n"
+        + "\n".join(item_lines)
+        + f"\n  + Tạm tính: {format_vnd(res_active['gross_subtotal'])}"
+        + f"\n  + Ưu đãi áp dụng ({mode_note}): {res_active['applied_rule']}\n\n"
+        + f"Tổng thanh toán: {res_active['payable_formatted']} ạ."
     )
     return {"reply": reply, "calculation": res_active}
 

@@ -152,7 +152,6 @@ def test_index_html_contains_tab_promo_controls_and_csv_endpoints(isolated_env):
         "promoStatMethod",
         "promoBxyBody",
         "promoOtdBody",
-        "promoPreview",
         "promoCsvFile",
         "importPromotionsCsv",
         "/api/promotions/template-csv",

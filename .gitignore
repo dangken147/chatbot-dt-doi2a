@@ -10,6 +10,8 @@ venv/
 __pycache__/
 *.py[cod]
 *.db
+*.db-shm
+*.db-wal
 *.sqlite3
 .pytest_cache/
 .DS_Store
@@ -18,3 +20,4 @@ Thumbs.db
 # Dữ liệu sao lưu & prompt thử nghiệm cục bộ
 backups/
 data/prompts/*.txt
+data/policies.json
