@@ -25,8 +25,11 @@ _NOISE_PHRASES_RE = re.compile(
     r"(?:người\s+nhận|tên\s+người\s+nhận)\s*(?:là|:)?\s*(?:anh|chị|cô|chú|bác)|"
     r"(?:đặt|mua|lấy|nhận|gửi|ship|giao)\s+(?:hộ|giùm|dùm)\s+(?:cho\s+)?(?:anh|chị|cô|chú|bác)|"
     r"(?:anh|chị|cô|chú|bác)\s+(?:mình|tôi|tui|em|tớ|ruột|họ|vợ|chồng|bạn|đồng\s+nghiệp)|"
-    r"(?:cho|giao|ship|gửi|tặng|biếu)\s+(?:cho\s+)?(?:anh|chị|cô|chú|bác)\s+"
-    r"(?!(?:nhé|nha|ạ|với|xem|luôn|ngay|đi|nhỉ|hen|nghen|giùm|dùm|ở|tại|về|ra|vào|vô|nhận|kiểm|chốt|đặt|lấy|mua|hỏi|cần|muốn)\b)[a-zà-ỹđ]{2,}|"
+    r"(?:giao|ship|gửi|tặng|biếu)\s+(?:hàng\s+|đơn\s+)?(?:cho\s+)?(?:anh|chị|cô|chú|bác)\s+"
+    r"(?!(?:nhé|nha|nhá|ạ|với|xem|luôn|ngay|đi|nhỉ|hen|nghen|giùm|dùm|ở|tại|về|ra|vào|vô|"
+    r"nhận|kiểm|chốt|đặt|lấy|mua|hỏi|cần|muốn|vài|mấy|một|hai|ba|bốn|năm|ít|thêm|xíu|chút|"
+    r"bảng|giá|mẫu|hình|ảnh|sản|sp|thông|chi|menu|sđt|sdt|số|địa|cái|loại|hộp|gói|hũ|lốc|"
+    r"chén|thố|đơn|hàng|biết|tư|nhanh|sớm|liền|trước|sau|rồi|nữa)\b)[a-zà-ỹđ]{2,}|"
     r"tiếng\s+anh|nước\s+anh"
     r")\b",
     re.IGNORECASE,
@@ -85,12 +88,15 @@ _UNACCENTED_TOI_RE = re.compile(
 # Ưu tiên 2: Khớp tiếng Việt có dấu trong khung tự xưng (chống ảnh/chỉ/có/chủ/bắc)
 _SUBJ_ACCENTED_RE = re.compile(
     r"(?:^|[\s,;.!?])(anh|chị|cô|chú|bác)\s+"
-    r"(?:muốn|cần|hỏi|đặt|lấy|mua|xem|tìm|chốt|nhận|ở|tên|dùng|uống|"
-    r"đang|sẽ|đã|chưa|thích|nhờ|xin|không|ko\b|có\s+thể)",
+    r"(?:muốn|cần|hỏi|đặt|lấy|mua|xem|tìm|chốt|nhận|ở|tên|dùng|uống|ăn|"
+    r"đang|sẽ|đã|chưa|thích|nhờ|xin|không|ko\b|có|quan\s+tâm|tính|định|"
+    r"mới|vừa|hay|thường|từng|cũng|chỉ|chọn|đổi|sửa|hủy|gửi|nhắn|gọi|"
+    r"chuyển|thanh\s+toán|cảm\s+ơn|cám\s+ơn|biết|thấy|nghe|đọc|bị|làm|"
+    r"đi|về|là|ngại|sợ|lo|tiếc|hài\s+lòng|ưng|khen|chê|góp\s+ý)",
     re.IGNORECASE,
 )
 _OBJ_ACCENTED_RE = re.compile(
-    r"\b(?:cho|giúp|tư\s+vấn|báo\s+giá|lên\s+đơn|chốt|ship|giao|nhắn|gọi)\s+"
+    r"\b(?:cho|giúp|tư\s+vấn|báo\s+giá|lên\s+đơn|chốt|ship|giao|nhắn|gọi|của)\s+"
     r"(?:giúp\s+|cho\s+)?(anh|chị|cô|chú|bác)(?=$|[\s,;.!?])",
     re.IGNORECASE,
 )
@@ -101,11 +107,11 @@ _SEND_ACCENTED_RE = re.compile(
 
 # Fallback không dấu cực kỳ chặt (chỉ bắt các cụm không thể nhầm với địa chỉ / ảnh)
 _UNACCENTED_CHI_RE = re.compile(
-    r"(?:^|[\s,;.!?])(?:chi\s+(?:muon|dat|lay|hoi|mua)|(?:cho|giup|tu\s+van\s+giup|bao\s+gia\s+cho)\s+chi)(?=$|[\s,;.!?])",
+    r"(?:^|[\s,;.!?])(?:chi\s+(?:muon|can|dat|lay|hoi|mua|xem|tim|thich|chot|quan\s+tam|gui|cam\s+on)|(?:cho|giup|tu\s+van\s+giup|bao\s+gia\s+cho|cua)\s+chi)(?=$|[\s,;.!?])",
     re.IGNORECASE,
 )
 _UNACCENTED_ANH_RE = re.compile(
-    r"(?:^|[\s,;.!?])(?:anh\s+(?:muon|dat|lay|hoi|mua)|(?:cho|giup|tu\s+van\s+giup|bao\s+gia\s+cho)\s+anh)(?=$|[\s,;.!?])",
+    r"(?:^|[\s,;.!?])(?:anh\s+(?:muon|can|dat|lay|hoi|mua|xem|tim|thich|chot|quan\s+tam|gui|cam\s+on)|(?:cho|giup|tu\s+van\s+giup|bao\s+gia\s+cho|cua)\s+anh)(?=$|[\s,;.!?])",
     re.IGNORECASE,
 )
 

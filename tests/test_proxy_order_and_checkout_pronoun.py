@@ -109,6 +109,15 @@ def test_third_person_recipient_phrases_do_not_hijack_buyer_pronoun():
 
     assert detect_pronoun_from_text("Ship cho chị nhé") == "chị"
     assert detect_pronoun_from_text("Giao cho anh ở Nha Trang") == "anh"
+    # Lỗi thực tế Zalo: "Cho anh vài sp...", "Anh quan tâm...", "Gửi cho anh vài mẫu..." không được bị nuốt nhầm.
+    assert detect_pronoun_from_text("Cho anh vài sp nổi bật bên e nha") == "anh"
+    assert detect_pronoun_from_text("Anh quan tâm chè yến , e tư vấn thêm") == "anh"
+    assert detect_pronoun_from_text("Cho chị bảng giá yến chưng nhé") == "chị"
+    assert detect_pronoun_from_text("Gửi cho anh vài mẫu bán chạy") == "anh"
+    assert detect_pronoun_from_text("Tổng đơn của anh bao nhiêu e") == "anh"
+    assert detect_pronoun_from_text("Chị cảm ơn em nhiều") == "chị"
+    assert detect_pronoun_from_text("cho anh vai sp noi bat") == "anh"
+    assert detect_pronoun_from_text("anh quan tam che yen") == "anh"
 
     assert detect_proxy_order_signal("Mình muốn mua yến biếu mẹ") is True
     assert detect_proxy_order_signal("Ship cho chị nhé") is False
