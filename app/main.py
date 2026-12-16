@@ -1401,6 +1401,28 @@ async def api_conversation_detail(user_id: str) -> dict[str, Any]:
             "enabled": threshold > 0,
         },
         "messages": messages,
+        "last_id": db.get_last_message_id(user_id),
+        "reported_messages": {
+            str(k): v for k, v in db.get_reported_message_map(user_id).items()
+        },
+    }
+
+
+@app.get("/api/conversations/{user_id}/updates")
+async def api_conversation_updates(user_id: str, after_id: int = 0) -> dict[str, Any]:
+    """Cập nhật tăng dần cho poller: chỉ trả tin mới hơn `after_id` + trạng thái phiên."""
+    if after_id < 0:
+        raise HTTPException(status_code=400, detail="after_id phải >= 0")
+    messages = db.get_conversation_messages_after(user_id, after_id)
+    session = db.get_session(user_id)
+    return {
+        "user_id": user_id,
+        "messages": messages,
+        "last_id": db.get_last_message_id(user_id),
+        "total": len(db.get_conversation_messages(user_id)),
+        "order_active": bool(session.get("order_state", {}).get("active")),
+        "customer_pronoun": session.get("customer_pronoun") or "anh/chị",
+        "customer_region": session.get("customer_region") or "neutral",
         "reported_messages": {
             str(k): v for k, v in db.get_reported_message_map(user_id).items()
         },

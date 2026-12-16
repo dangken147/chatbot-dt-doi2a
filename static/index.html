@@ -3323,6 +3323,7 @@
       document.body.classList.toggle("history-chat-locked", inHistoryChats);
       const testForm = document.getElementById("historyTestForm");
       if (testForm) testForm.hidden = !inHistoryChats;
+      syncHistoryPolling();
     }
 
     function switchGraphSubtab(name, btn) {
@@ -5237,7 +5238,15 @@
         switched = true;
       }
 
-      list.innerHTML = items.map(c => {
+      list.innerHTML = buildConversationListHtml(items);
+
+      if (switched || (state.activeUserId && state.renderedUserId !== state.activeUserId)) {
+        await selectConversation(state.activeUserId, state.activeChannel);
+      }
+    }
+
+    function buildConversationListHtml(items) {
+      return items.map(c => {
         const isActive = c.user_id === state.activeUserId;
         const title = c.customer_name ? c.customer_name : c.user_id;
         return `<button type="button" class="conv-item ${isActive ? "active" : ""}" aria-current="${isActive ? "true" : "false"}" data-user-id="${esc(c.user_id)}" data-channel="${esc(c.channel || "messenger")}">` +
@@ -5253,10 +5262,6 @@
           `</div>` +
         `</button>`;
       }).join("");
-
-      if (switched || (state.activeUserId && state.renderedUserId !== state.activeUserId)) {
-        await selectConversation(state.activeUserId, state.activeChannel);
-      }
     }
 
     async function selectConversation(userId, channel = "messenger") {
@@ -5354,6 +5359,191 @@
         `<div class="msg-meta"><span>${metaText}</span>${bugBtn}</div>` +
       `</div>`;
     }
+
+    /* ==================== POLLER LỊCH SỬ GẦN THỜI GIAN THỰC ==================== */
+    function _historyPollingWanted() {
+      return Boolean(
+        !document.hidden &&
+        document.getElementById("tab-history")?.classList.contains("active")
+      );
+    }
+
+    function showNewMsgButton() {
+      const btn = document.getElementById("chatNewMsgBtn");
+      if (!btn) return;
+      btn.textContent = `Có ${state.newMsgPending} tin mới ↓`;
+      btn.hidden = false;
+    }
+
+    function hideNewMsgButton() {
+      const btn = document.getElementById("chatNewMsgBtn");
+      if (btn) btn.hidden = true;
+      state.newMsgPending = 0;
+    }
+
+    async function pollActiveConversation() {
+      if (state.chatPollInFlight) return;
+      const uid = state.activeUserId;
+      if (!uid) return;
+      state.chatPollInFlight = true;
+      try {
+        const res = await api(
+          `/api/conversations/${encodeURIComponent(uid)}/updates?after_id=${Number(state.lastMsgId || 0)}`
+        );
+        if (state.activeUserId !== uid) return;
+        if (Number(res.last_id || 0) < Number(state.lastMsgId || 0)) {
+          await loadConversationDetail(uid);
+          return;
+        }
+        state.activeReportedMessages = {
+          ...(state.activeReportedMessages || {}),
+          ...(res.reported_messages || {}),
+        };
+        Object.entries(res.reported_messages || {}).forEach(([mid, bugId]) => {
+          const bubbleBtn = document.querySelector(`#chatLog [data-msg-id="${mid}"] .msg-bug-btn`);
+          if (bubbleBtn && !bubbleBtn.classList.contains("is-reported")) {
+            bubbleBtn.classList.add("is-reported");
+            bubbleBtn.dataset.jumpBug = bugId;
+            delete bubbleBtn.dataset.reportMsg;
+            bubbleBtn.textContent = `Đã ghi #${bugId}`;
+            bubbleBtn.title = `Mở Case #${bugId} trong Case lỗi`;
+          }
+        });
+        const badge = document.getElementById("activeOrderBadge");
+        if (badge) {
+          badge.hidden = !res.order_active;
+          if (res.order_active) badge.textContent = "Đang đặt đơn";
+        }
+        const pronBadge = document
+          .getElementById("contextPillBar")
+          ?.querySelector(".badge-muted");
+        if (pronBadge) {
+          pronBadge.textContent = `${res.customer_pronoun || "anh/chị"} · ${fmtRegionLabel(res.customer_region)}`;
+        }
+
+        const fresh = (res.messages || []).filter(
+          m => Number(m.id) > Number(state.lastMsgId || 0)
+        );
+        if (!fresh.length) return;
+        const log = document.getElementById("chatLog");
+        if (!log) return;
+        const wasNearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+        log.querySelector(".empty-cell")?.remove();
+        log.insertAdjacentHTML("beforeend", fresh.map(renderChatMessageHtml).join(""));
+        state.activeMessages = [...(state.activeMessages || []), ...fresh];
+        state.lastMsgId = Math.max(
+          Number(state.lastMsgId || 0),
+          ...fresh.map(m => Number(m.id))
+        );
+        if (wasNearBottom) {
+          log.scrollTop = log.scrollHeight;
+          hideNewMsgButton();
+        } else {
+          state.newMsgPending = Number(state.newMsgPending || 0) + fresh.length;
+          showNewMsgButton();
+        }
+        announceConv(`Có ${fresh.length} tin nhắn mới`);
+      } finally {
+        state.chatPollInFlight = false;
+      }
+    }
+
+    async function refreshConversationListSilently() {
+      const ch = document.getElementById("channelFilter")?.value || "all";
+      const res = await api(`/api/conversations?channel=${encodeURIComponent(ch)}`);
+      state.conversations = res.items || [];
+      const q = (document.getElementById("convSearchInput")?.value || "").trim().toLowerCase();
+      const items = state.conversations.filter(c => {
+        if (!q) return true;
+        return (
+          String(c.user_id || "").toLowerCase().includes(q) ||
+          String(c.customer_name || "").toLowerCase().includes(q) ||
+          String(c.last_message || "").toLowerCase().includes(q)
+        );
+      });
+      const countEl = document.getElementById("convCountLabel");
+      if (countEl) countEl.textContent = items.length;
+      const list = document.getElementById("convItems");
+      if (!list) return;
+      if (!items.length) {
+        list.innerHTML = `<div class="empty-cell" style="padding:20px;">${state.conversations.length ? "Không tìm thấy hội thoại khớp bộ lọc." : "Chưa có hội thoại nào."}</div>`;
+        return;
+      }
+      list.innerHTML = buildConversationListHtml(items);
+    }
+
+    async function refreshOrdersSilently() {
+      const ordersPanel = document.getElementById("sub-history-orders");
+      if (!ordersPanel || !ordersPanel.classList.contains("active")) return;
+      if (document.querySelector("#sub-history-orders :focus")) return;
+      await loadOrdersAndSupport();
+    }
+
+    function stopHistoryPolling() {
+      if (state.chatPollTimer) {
+        clearTimeout(state.chatPollTimer);
+        state.chatPollTimer = null;
+      }
+    }
+
+    function startHistoryPolling() {
+      stopHistoryPolling();
+      if (!_historyPollingWanted()) return;
+      state.chatPollTimer = setTimeout(historyPollTick, state.pollBackoffMs || 3000);
+    }
+
+    function syncHistoryPolling() {
+      if (_historyPollingWanted()) startHistoryPolling();
+      else stopHistoryPolling();
+    }
+
+    async function historyPollTick() {
+      state.chatPollTimer = null;
+      if (!_historyPollingWanted()) return;
+      state.pollTick = Number(state.pollTick || 0) + 1;
+      try {
+        if (document.getElementById("sub-history-chats")?.classList.contains("active")) {
+          await pollActiveConversation();
+          if (state.pollTick % 3 === 0) await refreshConversationListSilently();
+        } else if (state.pollTick % 3 === 0) {
+          await refreshOrdersSilently();
+        }
+        state.pollBackoffMs = 3000;
+        state.pollFailures = 0;
+      } catch (e) {
+        state.pollFailures = Number(state.pollFailures || 0) + 1;
+        state.pollBackoffMs = Math.min(Number(state.pollBackoffMs || 3000) * 2, 30000);
+        console.warn("History polling lỗi:", e.message);
+        if (state.pollFailures === 5) {
+          toast("Đang mất kết nối cập nhật hội thoại, hệ thống sẽ thử lại chậm hơn.");
+        }
+      } finally {
+        if (_historyPollingWanted()) {
+          state.chatPollTimer = setTimeout(historyPollTick, state.pollBackoffMs || 3000);
+        }
+      }
+    }
+
+    document.getElementById("chatNewMsgBtn")?.addEventListener("click", () => {
+      const log = document.getElementById("chatLog");
+      if (log) log.scrollTop = log.scrollHeight;
+      hideNewMsgButton();
+    });
+
+    document.getElementById("chatLog")?.addEventListener("scroll", () => {
+      const log = document.getElementById("chatLog");
+      if (!log) return;
+      if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) hideNewMsgButton();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        stopHistoryPolling();
+      } else if (_historyPollingWanted()) {
+        stopHistoryPolling();
+        historyPollTick();
+      }
+    });
 
     /* ==================== CASE LỖI HỘI THOẠI ==================== */
     const BUG_CATEGORY_LABELS = {

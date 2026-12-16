@@ -773,6 +773,31 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def get_conversation_messages_after(
+        self, user_id: str, after_id: int, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        """Tin nhắn mới hơn `after_id` của 1 khách (con trỏ = chat_messages.id), tăng dần."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM chat_messages
+                WHERE user_id = ? AND id > ?
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (user_id, int(after_id), limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_last_message_id(self, user_id: str) -> int:
+        """ID tin nhắn lớn nhất của khách (0 nếu chưa có tin nào)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(id), 0) AS last_id FROM chat_messages WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+        return int(row["last_id"] if row else 0)
+
     def update_session_profile(
         self,
         user_id: str,
