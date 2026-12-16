@@ -17,6 +17,7 @@ from app.pricing import (
     strip_pack_spec_phrases,
 )
 from app.sheets_sync import sync_order_to_sheet
+from app.pronoun import detect_proxy_order_signal
 
 PHONE_REGEX = re.compile(r"^0\d{9}$")
 CANCEL_WORDS = {"huy", "huy don", "thoi", "khong dat nua", "khong mua nua", "bo qua", "cancel"}
@@ -350,6 +351,8 @@ def start_order_flow(
 ) -> tuple[dict[str, Any], str]:
     """Khởi tạo luồng đặt đơn 6 bước; tự điền sẵn sản phẩm & số lượng nếu khách đã nêu."""
     state: dict[str, Any] = {"active": True, "step": "name"}
+    if detect_proxy_order_signal(text):
+        state["is_proxy_order"] = True
     cart = parse_cart_items(text, products)
     norm = normalize_text(text)
     by_sku = {p["sku"]: p for p in products}
@@ -1016,6 +1019,8 @@ def handle_order_step(
 ) -> tuple[dict[str, Any], str, dict[str, Any] | None]:
     """Xử lý lần lượt 6 bước đặt đơn: Tên -> SĐT -> Địa chỉ -> SP -> SL -> Xác nhận."""
     norm = normalize_text(text)
+    if detect_proxy_order_signal(text):
+        state["is_proxy_order"] = True
 
     address_skip = state.get("step") == "address" and norm in {"bo qua", "bo qua so nha"}
     if (
@@ -1178,6 +1183,8 @@ def handle_order_step(
                 )
             return state, "Dạ anh/chị vui lòng nhập lại họ tên người nhận giúp em nhé (ví dụ: Nguyễn Văn A).", None
         state["customer_name"] = name
+        if detect_proxy_order_signal(name):
+            state["is_proxy_order"] = True
         state["step"] = "phone"
         return state, f"Dạ em ghi nhận tên {name} ạ. Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) nhé?", None
 
@@ -1324,11 +1331,20 @@ def handle_order_step(
                     db.mark_order_synced(saved["id"])
                     saved["sheet_synced"] = 1
             brand = load_bot_identity().get("brand_name") or "cửa hàng"
+            if state.get("is_proxy_order"):
+                recipient_line = (
+                    f"Nhân viên {brand} sẽ sớm liên hệ số {saved['phone']} để xác nhận giao hàng "
+                    f"cho người nhận ({saved['customer_name']}) ạ!"
+                )
+            else:
+                recipient_line = (
+                    f"Nhân viên {brand} sẽ sớm liên hệ số {saved['phone']} để xác nhận giao hàng cho anh/chị ạ!"
+                )
             return (
                 {},
                 (
                     f"Dạ em đã tiếp nhận đơn hàng #{saved['id']} thành công (tổng tiền hàng {format_vnd(saved['total_price'])}).\n"
-                    f"Nhân viên {brand} sẽ sớm liên hệ số {saved['phone']} để xác nhận giao hàng cho anh/chị ạ!"
+                    f"{recipient_line}"
                 ),
                 saved,
             )

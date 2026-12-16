@@ -22,10 +22,34 @@ _NOISE_PHRASES_RE = re.compile(
     r"chú\s+(?:ấy|ta|kia|bác|ý|thích|rể)|"
     r"bác\s+(?:sĩ|sy|sỹ|ấy|ta|kia|gái|trai)|"
     r"(?:tặng|biếu)\s+(?:cho\s+)?(?:anh|chị|cô|chú|bác)|"
+    r"(?:người\s+nhận|tên\s+người\s+nhận)\s*(?:là|:)?\s*(?:anh|chị|cô|chú|bác)|"
+    r"(?:đặt|mua|lấy|nhận|gửi|ship|giao)\s+(?:hộ|giùm|dùm)\s+(?:cho\s+)?(?:anh|chị|cô|chú|bác)|"
+    r"(?:anh|chị|cô|chú|bác)\s+(?:mình|tôi|tui|em|tớ|ruột|họ|vợ|chồng|bạn|đồng\s+nghiệp)|"
+    r"(?:cho|giao|ship|gửi|tặng|biếu)\s+(?:cho\s+)?(?:anh|chị|cô|chú|bác)\s+"
+    r"(?!(?:nhé|nha|ạ|với|xem|luôn|ngay|đi|nhỉ|hen|nghen|giùm|dùm|ở|tại|về|ra|vào|vô|nhận|kiểm|chốt|đặt|lấy|mua|hỏi|cần|muốn)\b)[a-zà-ỹđ]{2,}|"
     r"tiếng\s+anh|nước\s+anh"
     r")\b",
     re.IGNORECASE,
 )
+
+# Tín hiệu đặt hộ / mua biếu: đơn cho người nhận, không phải giới tính của người mua.
+_PROXY_ORDER_RE = re.compile(
+    r"(?:"
+    r"\b(?:đặt|mua|nhận|giao|lấy|gửi|ship)\s+(?:hộ|giùm|dùm)\b"
+    r"|\b(?:mua|đặt|gửi)\s+(?:làm\s+)?(?:quà\s+)?(?:tặng|biếu)\b"
+    r"|\b(?:quà\s+(?:tặng|biếu)|biếu\s+(?:tặng|mẹ|má|bố|ba|ông|bà|cô|chú|bác|sếp|người\s+thân))\b"
+    r"|\b(?:tặng|biếu)\s+(?:cho\s+)?(?:mẹ|má|bố|ba|ông|bà|cô|chú|bác|vợ|chồng|con|bạn|sếp|người\s+thân|người\s+nhà)\b"
+    r"|\b(?:giao|ship|gửi|đặt|mua)\s+(?:hàng\s+|đơn\s+|quà\s+)?(?:về\s+|ra\s+|vô\s+|vào\s+)?cho\s+"
+    r"(?:mẹ|má|bố|ba|ông|bà|vợ|chồng|con|bạn|sếp|khách|người\s+thân|người\s+nhà|gia\s+đình)\b"
+    r"|^\s*(?:người\s+nhận\s*[:\-]?\s*)?(?:cô|chú|bác|ông|bà|mẹ|má|bố|ba)\s+[a-zà-ỹđ]{2,}"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def detect_proxy_order_signal(text: str) -> bool:
+    """True khi khách đặt hộ / mua tặng người khác (không dùng để suy giới tính người mua)."""
+    return bool(_PROXY_ORDER_RE.search((text or "").strip().lower()))
 
 # Ưu tiên 1: Khách chủ động đính chính cách xưng hô
 _EXPLICIT_CALL_RE = re.compile(
@@ -219,16 +243,18 @@ def resolve_pronoun(current: str, text: str, full_name: str = "") -> str:
     return ""
 
 
-def _soften_repeated_anh_chi(reply: str) -> str:
+def _soften_repeated_anh_chi(reply: str, *, include_first: bool = False) -> str:
     """Giữ 'anh/chị' lần đầu, đổi các lần chủ ngữ lặp lại thành 'mình' cho tự nhiên.
 
     Không đụng vào tân ngữ / cụm giới từ như "cho anh/chị", "của anh/chị".
+    Khi `include_first=True`, lần xuất hiện đầu tiên cũng được phép đổi nếu nó đứng
+    ở vị trí chủ ngữ (dùng cho các bước đặt đơn nối tiếp khi chưa rõ giới tính).
     """
     replacements: list[tuple[int, int, str]] = []
     seen = 0
     for m in _PRONOUN_PLACEHOLDER_RE.finditer(reply):
         seen += 1
-        if seen == 1:
+        if seen == 1 and not include_first:
             continue
         prefix = reply[: m.start()]
         suffix = reply[m.end() :]
@@ -261,13 +287,19 @@ def _soften_repeated_anh_chi(reply: str) -> str:
     return "".join(out)
 
 
-def apply_pronoun(reply: str, pronoun: str, region: str = "") -> str:
+def apply_pronoun(
+    reply: str,
+    pronoun: str,
+    region: str = "",
+    *,
+    soften_first_subject: bool = False,
+) -> str:
     """Tầng 3: Thay 'anh/chị' sang đại từ đã chốt và đổi 'em' -> 'con'/'cháu' với khách lớn tuổi."""
     p = (pronoun or "").strip().lower()
     if not reply:
         return reply
     if p not in VALID_PRONOUNS:
-        return _soften_repeated_anh_chi(reply)
+        return _soften_repeated_anh_chi(reply, include_first=soften_first_subject)
 
     def _repl(match: re.Match[str]) -> str:
         orig = match.group(0)

@@ -78,7 +78,7 @@ from app.pricing import (
     parse_cart_items,
     resolve_single_sku_from_candidates,
 )
-from app.pronoun import apply_pronoun, resolve_pronoun, resolve_region
+from app.pronoun import apply_pronoun, detect_proxy_order_signal, resolve_pronoun, resolve_region
 from app.sheets_sync import sync_order_to_sheet, sync_support_to_sheet
 from app.vision import extract_product_from_image
 
@@ -804,14 +804,27 @@ class ChatEngine:
         order_state: dict[str, Any] = session["order_state"]
         last_products: list[str] = session["last_products"]
         compact_state: dict[str, Any] = session.get("compact_state") or {}
+        was_order_active = bool(order_state.get("active"))
+        recent_proxy = (
+            bool(order_state.get("is_proxy_order"))
+            or detect_proxy_order_signal(text)
+            or any(
+                detect_proxy_order_signal(m.get("content", ""))
+                for m in history[-6:]
+                if m.get("role") == "user"
+            )
+        )
+        if order_state.get("active") and recent_proxy:
+            order_state["is_proxy_order"] = True
+        proxy_withhold_text = bool(recent_proxy and order_state.get("active"))
         customer_pronoun: str = resolve_pronoun(
             session.get("customer_pronoun") or "",
             text,
-            customer_name or order_state.get("customer_name", ""),
+            customer_name if recent_proxy else (customer_name or order_state.get("customer_name", "")),
         )
         customer_region: str = resolve_region(
             session.get("customer_region") or "",
-            text,
+            "" if proxy_withhold_text else text,
         )
         session_summary = format_compact_summary(compact_state)
         if raw_text and not clean_images and not is_sticker and not order_state.get("active"):
@@ -1005,15 +1018,18 @@ class ChatEngine:
                 await self._schedule_sheet_sync(
                     background_tasks, self._run_order_sheet_sync, order_saved
                 )
-            customer_pronoun = resolve_pronoun(
-                customer_pronoun,
-                "",
-                order_state.get("customer_name", ""),
-            )
-            customer_region = resolve_region(
-                customer_region,
-                order_state.get("address", ""),
-            )
+            if recent_proxy and order_state.get("active"):
+                order_state["is_proxy_order"] = True
+            if not order_state.get("is_proxy_order"):
+                customer_pronoun = resolve_pronoun(
+                    customer_pronoun,
+                    "",
+                    order_state.get("customer_name", ""),
+                )
+                customer_region = resolve_region(
+                    customer_region,
+                    order_state.get("address", ""),
+                )
             intent = "order_flow"
             if matched_level == "none":
                 matched_level = "exact"
@@ -1065,6 +1081,8 @@ class ChatEngine:
                         order_state, reply = start_order_flow(
                             text, products, last_products, show_sku=show_sku_np
                         )
+                        if recent_proxy and order_state.get("active"):
+                            order_state["is_proxy_order"] = True
                         intent = "order_flow"
                         matched_level = "exact"
                         mode_used = "deterministic_state_machine"
@@ -1111,6 +1129,8 @@ class ChatEngine:
                         order_state, reply = start_order_from_cart(
                             pending_items, show_sku=show_sku_pc
                         )
+                        if recent_proxy and order_state.get("active"):
+                            order_state["is_proxy_order"] = True
                         intent = "order_flow"
                         matched_level = "exact"
                         mode_used = "deterministic_state_machine"
@@ -1129,6 +1149,8 @@ class ChatEngine:
                         order_state, _ = start_order_from_cart(
                             pending_items, show_sku=show_sku_pc
                         )
+                        if recent_proxy and order_state.get("active"):
+                            order_state["is_proxy_order"] = True
                         order_state, reply, order_saved = handle_order_step(
                             user_id, text, order_state, products, self.db,
                             dry_run=dry_run, defer_sheet_sync=True, promotions=promotions,
@@ -1407,6 +1429,8 @@ class ChatEngine:
                     order_state, reply = start_order_flow(
                         text, products, last_products, show_sku=show_sku, prefer_sku=prefer_sku
                     )
+                    if recent_proxy and order_state.get("active"):
+                        order_state["is_proxy_order"] = True
                     mode_used = "deterministic_state_machine"
                     cards = self._build_product_cards(matched_prods)
 
@@ -2409,7 +2433,18 @@ class ChatEngine:
             order_state.pop("pending_cart", None)
 
         reply = strip_markdown(reply)
-        reply = apply_pronoun(reply, customer_pronoun, customer_region)
+        soften_checkout_turn = bool(
+            not customer_pronoun
+            and was_order_active
+            and intent == "order_flow"
+            and order_state.get("step") in {"phone", "address", "quantity"}
+        )
+        reply = apply_pronoun(
+            reply,
+            customer_pronoun,
+            customer_region,
+            soften_first_subject=soften_checkout_turn,
+        )
         latency_ms = int((time.perf_counter() - t0) * 1000)
         did_compact = False
 
