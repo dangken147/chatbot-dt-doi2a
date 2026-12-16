@@ -7,7 +7,9 @@ from typing import Any
 
 from app.config import load_region_rules
 
-VALID_PRONOUNS = {"anh", "chị", "cô", "chú", "bác"}
+SPECIFIC_PRONOUNS = {"anh", "chị", "cô", "chú", "bác"}
+FORMAL_NEUTRAL_PRONOUN = "quý khách"
+VALID_PRONOUNS = SPECIFIC_PRONOUNS | {FORMAL_NEUTRAL_PRONOUN}
 VALID_REGIONS = {"bac", "trung", "nam"}
 
 # Cụm từ ngôi thứ 3 hoặc danh từ ghép gây nhiễu cần loại bỏ trước khi bắt tự xưng
@@ -27,7 +29,7 @@ _NOISE_PHRASES_RE = re.compile(
 
 # Ưu tiên 1: Khách chủ động đính chính cách xưng hô
 _EXPLICIT_CALL_RE = re.compile(
-    r"\b(?:gọi|xưng)\s+(?:em\s+|mình\s+|tôi\s+)?(?:là\s+)?(anh|chị|cô|chú|bác)\b",
+    r"\b(?:gọi|xưng)\s+(?:em\s+|mình\s+|tôi\s+)?(?:là\s+)?(anh|chị|cô|chú|bác|quý\s+khách)\b",
     re.IGNORECASE,
 )
 _EXPLICIT_MALE_RE = re.compile(
@@ -36,6 +38,23 @@ _EXPLICIT_MALE_RE = re.compile(
 )
 _EXPLICIT_FEMALE_RE = re.compile(
     r"\b(?:mình|tôi|em|tớ)\s+là\s+(?:nữ|con\s+gái|phụ\s+nữ)\b",
+    re.IGNORECASE,
+)
+
+# Tự xưng trang trọng "tôi" (không phân biệt giới) -> "quý khách"
+_FORMAL_TOI_SUBJ_RE = re.compile(
+    r"(?:^|[\s,;.!?])tôi\s+"
+    r"(?:muốn|cần|hỏi|đặt|lấy|mua|xem|tìm|chốt|nhận|ở|tên|dùng|uống|"
+    r"ăn|đang|sẽ|đã|chưa|thích|nhờ|xin|không|ko\b|có|biết|thấy|nghe|gửi)",
+    re.IGNORECASE,
+)
+_FORMAL_TOI_OBJ_RE = re.compile(
+    r"\b(?:cho|giúp|tư\s+vấn|báo\s+giá|lên\s+đơn|chốt|ship|giao|nhắn|gọi|"
+    r"gửi|của)\s+(?:giúp\s+|cho\s+)?tôi(?=$|[\s,;.!?])",
+    re.IGNORECASE,
+)
+_UNACCENTED_TOI_RE = re.compile(
+    r"(?:^|[\s,;.!?])toi\s+(?:muon|can|dat|mua|hoi|lay|xem|tim|chot)(?=$|[\s,;.!?])",
     re.IGNORECASE,
 )
 
@@ -96,30 +115,38 @@ _MALE_GIVEN_PAIRS = {
 _PRONOUN_PLACEHOLDER_RE = re.compile(r"\banh\s*/\s*chị\b", re.IGNORECASE)
 
 
+def _detect_explicit_pronoun(raw: str) -> str:
+    """Nhận diện khách chủ động gọi/xưng hoặc tự khai giới tính (ưu tiên cao nhất)."""
+    if m := _EXPLICIT_CALL_RE.search(raw):
+        return re.sub(r"\s+", " ", m.group(1).lower()).strip()
+    if _EXPLICIT_MALE_RE.search(raw):
+        return "anh"
+    if _EXPLICIT_FEMALE_RE.search(raw):
+        return "chị"
+    return ""
+
+
 def detect_pronoun_from_text(text: str) -> str:
     """Tầng 1: Nhận diện đại từ tự xưng trong tin nhắn khách (độ chắc ~99%)."""
     raw = (text or "").strip().lower()
     if not raw:
         return ""
 
-    if m := _EXPLICIT_CALL_RE.search(raw):
-        return m.group(1).lower()
-    if _EXPLICIT_MALE_RE.search(raw):
-        return "anh"
-    if _EXPLICIT_FEMALE_RE.search(raw):
-        return "chị"
+    explicit = _detect_explicit_pronoun(raw)
+    if explicit:
+        return explicit
 
     cleaned = _NOISE_PHRASES_RE.sub(" ", raw)
 
     for rx in (_SUBJ_ACCENTED_RE, _OBJ_ACCENTED_RE):
         if m := rx.search(cleaned):
             val = m.group(1).lower()
-            if val in VALID_PRONOUNS:
+            if val in SPECIFIC_PRONOUNS:
                 return val
 
     if m := _SEND_ACCENTED_RE.search(cleaned):
         val = (m.group(1) or m.group(2) or "").lower()
-        if val in VALID_PRONOUNS:
+        if val in SPECIFIC_PRONOUNS:
             return val
 
     # Chỉ chạy fallback không dấu khi chuỗi không chứa dấu tiếng Việt
@@ -128,6 +155,12 @@ def detect_pronoun_from_text(text: str) -> str:
             return "chị"
         if _UNACCENTED_ANH_RE.search(cleaned):
             return "anh"
+        if _UNACCENTED_TOI_RE.search(cleaned):
+            return FORMAL_NEUTRAL_PRONOUN
+
+    # Tự xưng trang trọng "tôi" (có dấu) chỉ xét sau khi đã loại hết đại từ cụ thể.
+    if _FORMAL_TOI_SUBJ_RE.search(cleaned) or _FORMAL_TOI_OBJ_RE.search(cleaned):
+        return FORMAL_NEUTRAL_PRONOUN
 
     return ""
 
@@ -158,20 +191,83 @@ def detect_pronoun_from_name(full_name: str) -> str:
 
 
 def resolve_pronoun(current: str, text: str, full_name: str = "") -> str:
-    """Hợp nhất Phễu 3 tầng: Tầng 1 luôn ghi đè; Tầng 2 chỉ điền khi session chưa có."""
+    """Hợp nhất Phễu 3 tầng: đại từ cụ thể luôn thắng, "quý khách" không ghi đè giới tính đã biết."""
+    cur = (current or "").strip().lower()
+    raw = (text or "").strip().lower()
+
+    explicit = _detect_explicit_pronoun(raw)
+    if explicit:
+        return explicit
+
     from_text = detect_pronoun_from_text(text)
-    if from_text:
+    if from_text in SPECIFIC_PRONOUNS:
         return from_text
-    if current in VALID_PRONOUNS:
-        return current
-    return detect_pronoun_from_name(full_name)
+
+    if cur in SPECIFIC_PRONOUNS:
+        return cur
+
+    from_name = detect_pronoun_from_name(full_name)
+    if from_name in SPECIFIC_PRONOUNS:
+        return from_name
+
+    if from_text == FORMAL_NEUTRAL_PRONOUN:
+        return FORMAL_NEUTRAL_PRONOUN
+
+    if cur == FORMAL_NEUTRAL_PRONOUN:
+        return FORMAL_NEUTRAL_PRONOUN
+
+    return ""
+
+
+def _soften_repeated_anh_chi(reply: str) -> str:
+    """Giữ 'anh/chị' lần đầu, đổi các lần chủ ngữ lặp lại thành 'mình' cho tự nhiên.
+
+    Không đụng vào tân ngữ / cụm giới từ như "cho anh/chị", "của anh/chị".
+    """
+    replacements: list[tuple[int, int, str]] = []
+    seen = 0
+    for m in _PRONOUN_PLACEHOLDER_RE.finditer(reply):
+        seen += 1
+        if seen == 1:
+            continue
+        prefix = reply[: m.start()]
+        suffix = reply[m.end() :]
+        if re.search(
+            r"(?:^|\s)(?:cho|của|với|giúp|gửi|tới|đến|thương|hẹn|bên|cùng|chào|cảm\s+ơn)\s*$",
+            prefix,
+            re.IGNORECASE,
+        ):
+            continue
+        if not re.match(
+            r"^\s+(?:nhắn|cho|cần|xem|chọn|muốn|đặt|ghi|nhập|kiểm\s+tra|gọi|"
+            r"để\s+lại|cứ|có\s+thể|vui\s+lòng|thử|tham\s+khảo|chốt|lấy|mua|"
+            r"dùng|uống|nghỉ|trả\s+lời|điền|xác\s+nhận|gửi|tiếp\s+tục|bấm|liên\s+hệ)\b",
+            suffix,
+            re.IGNORECASE,
+        ):
+            continue
+        orig = m.group(0)
+        replacements.append((m.start(), m.end(), "Mình" if orig[0].isupper() else "mình"))
+
+    if not replacements:
+        return reply
+    out: list[str] = []
+    last = 0
+    for start, end, repl in replacements:
+        out.append(reply[last:start])
+        out.append(repl)
+        last = end
+    out.append(reply[last:])
+    return "".join(out)
 
 
 def apply_pronoun(reply: str, pronoun: str, region: str = "") -> str:
     """Tầng 3: Thay 'anh/chị' sang đại từ đã chốt và đổi 'em' -> 'con'/'cháu' với khách lớn tuổi."""
     p = (pronoun or "").strip().lower()
-    if p not in VALID_PRONOUNS or not reply:
+    if not reply:
         return reply
+    if p not in VALID_PRONOUNS:
+        return _soften_repeated_anh_chi(reply)
 
     def _repl(match: re.Match[str]) -> str:
         orig = match.group(0)

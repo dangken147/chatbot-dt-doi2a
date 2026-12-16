@@ -9,7 +9,7 @@ import httpx
 
 from app.config import load_bot_identity, load_system_prompt, settings
 from app.pricing import SKU_CODE_RE, normalize_text
-from app.pronoun import build_region_style_rule
+from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 
 MAX_LLM_REPLY_CHARS = 450
 
@@ -358,8 +358,17 @@ def build_upbase_question(
         rules.append(
             "Không tự đưa mã hàng/mã SKU nội bộ cho khách trừ khi khách hỏi mã. Nếu liệt kê từ 2 mẫu trở lên, đánh số 1., 2., 3. mỗi mẫu 1 dòng."
         )
-    if customer_pronoun:
+    if customer_pronoun == FORMAL_NEUTRAL_PRONOUN:
+        rules.append(
+            'Gọi khách là "quý khách" (xưng "em"), lịch sự trang trọng, không dùng "anh/chị" hay "bạn".'
+        )
+    elif customer_pronoun:
         rules.append(f'Gọi khách là "{customer_pronoun}".')
+    else:
+        rules.append(
+            'Chưa rõ giới tính khách: xưng "em", gọi "anh/chị" (vế sau có thể đổi mềm sang "mình"), '
+            'tuyệt đối không tự đoán "anh", "chị" hay "bạn".'
+        )
     region_rule = build_region_style_rule(customer_region, customer_pronoun)
     if region_rule:
         rules.append(region_rule)
@@ -499,8 +508,18 @@ async def generate_llm_reply(
                 f"{rule_idx}. Không tự đưa mã hàng/mã SKU nội bộ vào câu trả lời trừ khi khách hỏi mã; khi liệt kê từ 2 mẫu trở lên thì đánh số gọn 1., 2., 3. mỗi mẫu 1 dòng."
             )
             rule_idx += 1
-        if customer_pronoun:
+        if customer_pronoun == FORMAL_NEUTRAL_PRONOUN:
+            extra_rules.append(
+                f'{rule_idx}. Xưng hô: gọi khách là "quý khách" (xưng "em"), lịch sự trang trọng, không dùng "anh/chị" hay "bạn".'
+            )
+            rule_idx += 1
+        elif customer_pronoun:
             extra_rules.append(f'{rule_idx}. Xưng hô: gọi khách là "{customer_pronoun}" (không dùng "anh/chị" chung chung).')
+            rule_idx += 1
+        else:
+            extra_rules.append(
+                f'{rule_idx}. Xưng hô: chưa rõ giới tính khách nên xưng "em", gọi "anh/chị" (vế sau có thể đổi mềm sang "mình" cho tự nhiên), tuyệt đối không tự đoán "anh", "chị" hay "bạn".'
+            )
             rule_idx += 1
         region_rule = build_region_style_rule(customer_region, customer_pronoun)
         if region_rule:

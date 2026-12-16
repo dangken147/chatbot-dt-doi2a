@@ -5540,7 +5540,7 @@
           const ch = s.channel === "messenger" ? "Messenger" : (s.channel === "web_test" ? "Chat thử" : s.channel);
           const curP = s.customer_pronoun || "anh/chị";
           const curR = s.customer_region || "neutral";
-          const pOpts = ["anh/chị", "anh", "chị", "cô", "chú", "bác"]
+          const pOpts = ["anh/chị", "quý khách", "anh", "chị", "cô", "chú", "bác"]
             .map(p => `<option value="${esc(p)}"${p === curP ? " selected" : ""}>${esc(p)}</option>`).join("");
           const rOpts = [["neutral", "Toàn quốc"], ["bac", "Miền Bắc"], ["trung", "Miền Trung"], ["nam", "Miền Nam"]]
             .map(([val, lbl]) => `<option value="${val}"${val === curR ? " selected" : ""}>${lbl}</option>`).join("");
