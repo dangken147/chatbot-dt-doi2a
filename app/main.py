@@ -43,7 +43,7 @@ from app.config import (
     save_region_rules,
     settings,
 )
-from app.database import Database
+from app.database import BUG_CATEGORIES, BUG_STATUSES, Database
 from app.engine import ChatEngine, format_compact_summary
 from app.llm_client import (
     MAX_LLM_REPLY_CHARS,
@@ -348,6 +348,26 @@ class RegionTestRequest(BaseModel):
 class SessionProfileUpdate(BaseModel):
     customer_pronoun: str | None = None
     customer_region: str | None = None
+
+
+class BugReportCreate(BaseModel):
+    source: str = "conversation"
+    message_id: int | None = None
+    user_id: str = ""
+    channel: str = "web"
+    category: str = "misunderstood"
+    reporter: str = ""
+    user_message: str = ""
+    bot_reply: str = ""
+    expected_reply: str = ""
+    manual_transcript: str = ""
+
+
+class BugReportUpdate(BaseModel):
+    status: str | None = None
+    category: str | None = None
+    expected_reply: str | None = None
+    resolution_note: str | None = None
 
 
 # =========================================================================
@@ -1381,6 +1401,9 @@ async def api_conversation_detail(user_id: str) -> dict[str, Any]:
             "enabled": threshold > 0,
         },
         "messages": messages,
+        "reported_messages": {
+            str(k): v for k, v in db.get_reported_message_map(user_id).items()
+        },
     }
 
 
@@ -1600,6 +1623,167 @@ async def api_sync_sheets(scope: str = "all") -> dict[str, Any]:
 @app.post("/api/eval/run")
 async def api_eval_run() -> dict[str, Any]:
     return await engine.run_auto_eval()
+
+
+# =========================================================================
+# CHAT BUG CASES (Case lỗi hội thoại)
+# =========================================================================
+def _parse_bug_ids(raw: str) -> list[int] | None:
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    out: list[int] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if not part.isdigit():
+            raise HTTPException(status_code=400, detail=f"ID không hợp lệ: {part}")
+        out.append(int(part))
+    return out or None
+
+
+@app.get("/api/bug-cases")
+async def api_bug_cases(
+    status: str = "all",
+    category: str = "all",
+    q: str = "",
+    ids: str = "",
+) -> dict[str, Any]:
+    items = db.list_bug_reports(
+        status=status, category=category, query=q, ids=_parse_bug_ids(ids)
+    )
+    return {
+        "total": len(items),
+        "open_count": db.count_open_bug_reports(),
+        "items": items,
+    }
+
+
+@app.get("/api/bug-cases/export")
+async def api_bug_cases_export(
+    format: str = "md",
+    status: str = "all",
+    category: str = "all",
+    q: str = "",
+    ids: str = "",
+) -> PlainTextResponse:
+    items = db.list_bug_reports(
+        status=status,
+        category=category,
+        query=q,
+        ids=_parse_bug_ids(ids),
+        limit=2000,
+    )
+    fmt = (format or "md").strip().lower()
+    if fmt == "csv":
+        content = db.export_bug_reports_csv(items)
+        media_type = "text/csv; charset=utf-8"
+        filename = "chat-bug-cases.csv"
+    elif fmt == "md":
+        content = db.format_bug_reports_markdown(items)
+        media_type = "text/markdown; charset=utf-8"
+        filename = "chat-bug-cases.md"
+    else:
+        raise HTTPException(status_code=400, detail="format chỉ hỗ trợ md hoặc csv")
+    return PlainTextResponse(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/api/bug-cases")
+async def api_create_bug_case(body: BugReportCreate) -> dict[str, Any]:
+    if body.category not in BUG_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Loại lỗi không hợp lệ.")
+    if body.message_id is not None:
+        existing = db.find_bug_report_by_message_id(body.message_id)
+        if existing:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Tin nhắn này đã được ghi nhận tại Case #{existing['id']}.",
+            )
+        ctx = db.get_message_context(body.message_id, context_limit=6)
+        if ctx is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tin nhắn gốc.")
+        item = db.create_bug_report(
+            {
+                "source": "conversation",
+                "message_id": body.message_id,
+                "user_id": ctx["user_id"],
+                "channel": ctx["channel"],
+                "category": body.category,
+                "reporter": body.reporter,
+                "user_message": ctx["user_message"],
+                "bot_reply": ctx["bot_reply"],
+                "expected_reply": body.expected_reply,
+                "transcript": ctx["transcript"],
+                "session_snapshot": ctx["session_snapshot"],
+            }
+        )
+    else:
+        manual = (body.manual_transcript or "").strip()
+        if not manual and not body.user_message.strip() and not body.bot_reply.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Case thủ công cần ít nhất nội dung hội thoại.",
+            )
+        if manual:
+            transcript = [
+                {"role": "user", "message": line.strip()}
+                for line in manual.splitlines()
+                if line.strip()
+            ]
+        else:
+            transcript = [
+                {"role": "user", "message": body.user_message.strip()},
+                {"role": "assistant", "message": body.bot_reply.strip()},
+            ]
+        item = db.create_bug_report(
+            {
+                "source": "manual",
+                "user_id": body.user_id,
+                "channel": body.channel,
+                "category": body.category,
+                "reporter": body.reporter,
+                "user_message": body.user_message,
+                "bot_reply": body.bot_reply,
+                "expected_reply": body.expected_reply,
+                "transcript": transcript,
+                "session_snapshot": {},
+            }
+        )
+    return {"item": item, "open_count": db.count_open_bug_reports()}
+
+
+@app.patch("/api/bug-cases/{bug_id}")
+async def api_update_bug_case(bug_id: int, body: BugReportUpdate) -> dict[str, Any]:
+    if body.status is not None and body.status not in BUG_STATUSES:
+        raise HTTPException(status_code=400, detail="Trạng thái không hợp lệ.")
+    if body.category is not None and body.category not in BUG_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Loại lỗi không hợp lệ.")
+    item = db.update_bug_report(
+        bug_id,
+        status=body.status,
+        category=body.category,
+        expected_reply=body.expected_reply,
+        resolution_note=body.resolution_note,
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy case #{bug_id}")
+    return {"item": item, "open_count": db.count_open_bug_reports()}
+
+
+@app.delete("/api/bug-cases/{bug_id}")
+async def api_delete_bug_case(bug_id: int) -> dict[str, Any]:
+    if not db.delete_bug_report(bug_id):
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy case #{bug_id}")
+    return {
+        "status": "deleted",
+        "id": bug_id,
+        "open_count": db.count_open_bug_reports(),
+    }
 
 
 # =========================================================================

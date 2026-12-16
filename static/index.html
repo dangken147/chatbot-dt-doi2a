@@ -926,6 +926,89 @@
       font-size: 12px;
       margin-top: 4px;
       opacity: 0.8;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .msg-bug-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 999px;
+      font-size: 11px;
+      line-height: 1.6;
+      padding: 0 8px;
+      cursor: pointer;
+      min-block-size: 24px;
+    }
+    .msg-bug-btn:hover,
+    .msg-bug-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
+    .msg-bug-btn.is-reported {
+      border-color: var(--warn);
+      color: var(--warn);
+      background: var(--warn-soft);
+    }
+    .bug-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .bug-toolbar select,
+    .bug-toolbar input[type="search"] { min-inline-size: 140px; }
+    .bug-chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .bug-chip {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 999px;
+      font-size: 12px;
+      padding: 3px 10px;
+      cursor: pointer;
+    }
+    .bug-chip[aria-pressed="true"] {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .bug-list { display: grid; gap: 10px; }
+    .bug-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: var(--surface);
+    }
+    .bug-card.is-highlight { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .bug-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .bug-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-top: 8px;
+    }
+    .bug-card-actions input[type="text"] { flex: 1; min-inline-size: 160px; }
+    .bug-meta-strip { font-size: 12px; color: var(--muted); }
+    .bug-transcript-box {
+      background: var(--bg);
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12.5px;
+      max-block-size: 260px;
+      overflow: auto;
+      display: grid;
+      gap: 4px;
+      margin-top: 6px;
     }
     .chat-composer {
       padding: 8px 10px;
@@ -2279,6 +2362,7 @@
             <button type="button" role="tab" aria-selected="true" tabindex="0" class="subtab-btn active" data-sub="chats" onclick="switchSubtab('history', 'chats', this)">Hội thoại</button>
             <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="orders" onclick="switchSubtab('history', 'orders', this)">Đơn &amp; Hỗ trợ</button>
             <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="eval" onclick="switchSubtab('history', 'eval', this)">Auto-Eval</button>
+            <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="bugs" id="subtabHistoryBugs" onclick="switchSubtab('history', 'bugs', this)">Case lỗi <span class="badge badge-danger" id="bugOpenCountBadge" hidden>0</span></button>
           </div>
         </div>
         <div class="history-topbar-right">
@@ -2439,6 +2523,51 @@
                 <tr><td colspan="5" class="empty-cell">Chưa có lần chấm điểm nào. Bấm <strong>Chạy Eval</strong> để kiểm thử toàn bộ Kho Q&amp;A.</td></tr>
               </tbody>
             </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Subpanel 5.4: Case lỗi hội thoại -->
+      <div id="sub-history-bugs" class="subpanel" role="tabpanel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Case lỗi hội thoại</h2>
+              <div class="hint" style="margin:2px 0 0;">Ghi nhanh lỗi từ bubble “Báo lỗi” hoặc thêm case thủ công; copy Markdown sẵn cho AI.</div>
+            </div>
+          </div>
+          <div class="bug-toolbar">
+            <button type="button" class="btn btn-sm" id="btnNewManualBug" onclick="openManualBugReportModal()">+ Ghi case thủ công</button>
+            <button type="button" class="btn btn-sm" id="btnCopySelectedBugs" onclick="copySelectedBugCases()" disabled>Copy chọn cho AI</button>
+            <button type="button" class="btn btn-sm" id="btnExportBugsMd" onclick="exportBugCases('md')">Xuất .md</button>
+            <button type="button" class="btn btn-sm" id="btnExportBugsCsv" onclick="exportBugCases('csv')">Xuất .csv</button>
+          </div>
+          <div class="bug-toolbar">
+            <label for="bugFilterStatus" class="sr-only">Lọc theo trạng thái</label>
+            <select id="bugFilterStatus" onchange="loadBugCases()">
+              <option value="all">Tất cả trạng thái</option>
+              <option value="open">Mới</option>
+              <option value="in_progress">Đang sửa</option>
+              <option value="resolved">Đã sửa</option>
+              <option value="dismissed">Bỏ qua</option>
+            </select>
+            <label for="bugFilterCategory" class="sr-only">Lọc theo loại lỗi</label>
+            <select id="bugFilterCategory" onchange="loadBugCases()">
+              <option value="all">Tất cả loại lỗi</option>
+              <option value="pronoun">Sai xưng hô</option>
+              <option value="product_price">Sai SP / Giá</option>
+              <option value="order_flow">Lỗi đặt đơn</option>
+              <option value="misunderstood">Chưa hiểu ý / Fallback</option>
+              <option value="upsell_promo">Ưu đãi / Upsell</option>
+              <option value="other">Khác</option>
+            </select>
+            <label for="bugSearchInput" class="sr-only">Tìm case lỗi</label>
+            <input type="search" id="bugSearchInput" placeholder="Tìm case, user, nội dung..." oninput="debouncedLoadBugCases()" />
+            <label class="toggle-chip"><input type="checkbox" id="bugSelectAll" onchange="toggleSelectAllBugCases(this.checked)" /> Chọn tất cả</label>
+            <span class="hint" id="bugSelectedLabel">0 đã chọn</span>
+          </div>
+          <div id="bugCasesList" class="bug-list">
+            <div class="empty-cell" style="padding:20px;">Chưa có case lỗi nào. Bấm “Báo lỗi” trên bubble của bot hoặc “+ Ghi case thủ công”.</div>
           </div>
         </div>
       </div>
@@ -2806,6 +2935,55 @@
     </div>
   </dialog>
 
+  <dialog class="modal" id="bugReportModal" closedby="any" aria-labelledby="bugReportModalTitle">
+    <form method="dialog" onsubmit="event.preventDefault()">
+      <h2 id="bugReportModalTitle">Báo lỗi hội thoại</h2>
+      <div id="bugModalPreview" class="bug-transcript-box" hidden></div>
+      <div class="hint" id="bugModalHint">Tự động chụp 6 tin gần nhất tới tin này và trạng thái phiên hiện tại.</div>
+      <div id="bugModalManualFields" hidden>
+        <div class="field">
+          <label for="bugManualChannel">Kênh</label>
+          <select id="bugManualChannel">
+            <option value="web">Web API</option>
+            <option value="messenger">Messenger</option>
+            <option value="zalo">Zalo</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="bugManualUserId">User ID (nếu có)</label>
+          <input type="text" id="bugManualUserId" placeholder="VD: fb_01" />
+        </div>
+        <div class="field">
+          <label for="bugManualTranscript">Nội dung hội thoại (mỗi dòng 1 lượt)</label>
+          <textarea id="bugManualTranscript" rows="6" placeholder="Khách: ...&#10;Bot: ..."></textarea>
+        </div>
+      </div>
+      <div class="field">
+        <span id="bugCategoryLabel" style="display:block; margin-bottom:4px; font-weight:600;">Loại lỗi</span>
+        <div class="bug-chip-group" id="bugCategoryChips" role="group" aria-labelledby="bugCategoryLabel">
+          <button type="button" class="bug-chip" data-bug-cat="pronoun" aria-pressed="false">Sai xưng hô</button>
+          <button type="button" class="bug-chip" data-bug-cat="product_price" aria-pressed="false">Sai SP / Giá</button>
+          <button type="button" class="bug-chip" data-bug-cat="order_flow" aria-pressed="false">Lỗi đặt đơn</button>
+          <button type="button" class="bug-chip" data-bug-cat="misunderstood" aria-pressed="true">Chưa hiểu ý / Fallback</button>
+          <button type="button" class="bug-chip" data-bug-cat="upsell_promo" aria-pressed="false">Ưu đãi / Upsell</button>
+          <button type="button" class="bug-chip" data-bug-cat="other" aria-pressed="false">Khác</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="bugExpectedReply">Bot đáng ra nên trả lời thế nào?</label>
+        <textarea id="bugExpectedReply" autofocus placeholder="Để trống vẫn lưu được, Ctrl+Enter để lưu nhanh"></textarea>
+      </div>
+      <div class="field">
+        <label for="bugReporter">Tên người ghi</label>
+        <input type="text" id="bugReporter" placeholder="VD: Ken" />
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" id="btnSaveBugReport" onclick="saveBugReport(this)">Lưu case</button>
+        <button type="button" class="btn" onclick="closeModal('bugReportModal')">Hủy</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="modal confirm-modal" id="confirmModal" closedby="any" aria-labelledby="confirmModalTitle">
     <form method="dialog">
       <h2 id="confirmModalTitle">Xác nhận</h2>
@@ -2855,6 +3033,12 @@
       qaPageSize: 20,
       skuPage: 1,
       skuPageSize: 20,
+      bugCases: [],
+      bugOpenCount: 0,
+      selectedBugIds: new Set(),
+      activeReportedMessages: {},
+      activeMessages: [],
+      bugReportContext: null,
     };
 
     const IC = {
@@ -4934,7 +5118,7 @@
 
     /* ==================== PHÂN HỆ 5: LỊCH SỬ CHAT, ĐƠN, EVAL ==================== */
     async function loadHistoryBundle() {
-      await Promise.all([loadConversations(), loadOrdersAndSupport(), loadHealth()]);
+      await Promise.all([loadConversations(), loadOrdersAndSupport(), loadHealth(), loadBugCases()]);
     }
 
     function channelBadgeClass(ch) {
@@ -5078,6 +5262,8 @@
       try {
         const res = await api(`/api/conversations/${encodeURIComponent(userId)}`);
         state.renderedUserId = userId;
+        state.activeMessages = res.messages || [];
+        state.activeReportedMessages = res.reported_messages || {};
         const convMeta = state.conversations.find(c => c.user_id === userId);
         const log = document.getElementById("chatLog");
         const bar = document.getElementById("compactSummaryBar");
@@ -5128,16 +5314,421 @@
           const hasImage = m.role === "user" && String(m.message || "").startsWith(imagePrefix);
           const messageText = hasImage ? String(m.message).slice(imagePrefix.length).trim() : String(m.message || "");
           const metaText = `${esc(m.created_at)}${m.role === "assistant" ? ` · ${fmtIntent(m.intent)} · ${fmtMode(m.mode_used)} · ${m.latency_ms}ms` : ""}`;
+          const reported = state.activeReportedMessages || {};
+          const bugId = m.role === "assistant" ? (reported[m.id] ?? reported[String(m.id)]) : null;
+          const bugBtn = m.role === "assistant"
+            ? (bugId
+                ? `<button type="button" class="msg-bug-btn is-reported" data-jump-bug="${bugId}" title="Mở Case #${bugId} trong Case lỗi">Đã ghi #${bugId}</button>`
+                : `<button type="button" class="msg-bug-btn" data-report-msg="${m.id}">Báo lỗi</button>`)
+            : "";
           return `<div class="msg ${m.role === "user" ? "msg-user" : "msg-bot"}">` +
             (hasImage ? '<div class="msg-attachment-badge" aria-label="Tin nhắn có ảnh đính kèm">Ảnh đính kèm</div>' : "") +
             (messageText ? `<div class="msg-body">${esc(messageText)}</div>` : "") +
-            `<div class="msg-meta">${metaText}</div>` +
+            `<div class="msg-meta"><span>${metaText}</span>${bugBtn}</div>` +
           `</div>`;
         }).join("");
         log.scrollTop = log.scrollHeight;
       } catch (e) {
         renderLoadError("chatLog", e.message, () => loadConversationDetail(userId));
       }
+    }
+
+    /* ==================== CASE LỖI HỘI THOẠI ==================== */
+    const BUG_CATEGORY_LABELS = {
+      pronoun: "Sai xưng hô",
+      product_price: "Sai SP / Giá",
+      order_flow: "Lỗi đặt đơn",
+      misunderstood: "Chưa hiểu ý / Fallback",
+      upsell_promo: "Ưu đãi / Upsell",
+      other: "Khác",
+    };
+    const BUG_STATUS_LABELS = {
+      open: "Mới",
+      in_progress: "Đang sửa",
+      resolved: "Đã sửa",
+      dismissed: "Bỏ qua",
+    };
+    let bugSearchTimer = null;
+
+    function legacyCopy(text) {
+      const ta = document.createElement("textarea");
+      ta.value = String(text ?? "");
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch { ok = false; }
+      ta.remove();
+      return ok;
+    }
+
+    async function copyTextToClipboard(text) {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try { await navigator.clipboard.writeText(text); return true; } catch {}
+      }
+      return legacyCopy(text);
+    }
+
+    function formatBugCaseForAI(item) {
+      const cat = BUG_CATEGORY_LABELS[item.category] || item.category || "";
+      const st = BUG_STATUS_LABELS[item.status] || item.status || "";
+      const snap = item.session_snapshot || {};
+      const meta = snap.target_meta || {};
+      const lines = [`## Case #${item.id} [${cat}] (${st})`];
+      lines.push(`- Kênh: ${item.channel || ""} · User: ${item.user_id || ""} · ${item.created_at || ""} · Người ghi: ${item.reporter || "—"}`);
+      lines.push(`- Intent: ${meta.intent || "—"} · Mode: ${meta.mode_used || "—"} · Xưng hô: ${snap.customer_pronoun || "anh/chị"} · Vùng: ${snap.customer_region || "neutral"} · Bước đơn: ${(snap.order_state || {}).step || "—"}`);
+      lines.push("", "**Hội thoại:**");
+      (item.transcript || []).forEach(t => lines.push(`- ${t.role === "user" ? "Khách" : "Bot"}: ${t.message || ""}`));
+      if (item.expected_reply) lines.push("", `**Mong muốn:** ${item.expected_reply}`);
+      if (item.resolution_note) lines.push("", `**Ghi chú xử lý:** ${item.resolution_note}`);
+      return lines.join("\n");
+    }
+
+    function debouncedLoadBugCases() {
+      clearTimeout(bugSearchTimer);
+      bugSearchTimer = setTimeout(() => loadBugCases(), 300);
+    }
+
+    function updateBugSelectionLabel() {
+      const label = document.getElementById("bugSelectedLabel");
+      if (label) label.textContent = `${state.selectedBugIds.size} đã chọn`;
+      const copyBtn = document.getElementById("btnCopySelectedBugs");
+      if (copyBtn) {
+        copyBtn.disabled = state.selectedBugIds.size === 0;
+        copyBtn.textContent = state.selectedBugIds.size
+          ? `Copy chọn cho AI (${state.selectedBugIds.size})`
+          : "Copy chọn cho AI";
+      }
+    }
+
+    function renderBugCases() {
+      const badge = document.getElementById("bugOpenCountBadge");
+      if (badge) {
+        badge.textContent = state.bugOpenCount;
+        badge.hidden = state.bugOpenCount <= 0;
+      }
+      const list = document.getElementById("bugCasesList");
+      if (!list) return;
+      if (!state.bugCases.length) {
+        list.innerHTML = `<div class="empty-cell" style="padding:20px;">Chưa có case lỗi nào. Bấm “Báo lỗi” trên bubble của bot hoặc “+ Ghi case thủ công”.</div>`;
+        updateBugSelectionLabel();
+        return;
+      }
+      list.innerHTML = state.bugCases.map(b => {
+        const transcript = (b.transcript || []).map(t =>
+          `<div class="bug-tr-line"><strong>${t.role === "user" ? "Khách" : "Bot"}:</strong> ${esc(t.message || "")}</div>`
+        ).join("");
+        const checked = state.selectedBugIds.has(b.id) ? "checked" : "";
+        const snap = b.session_snapshot || {};
+        const meta = snap.target_meta || {};
+        const statusOpts = Object.entries(BUG_STATUS_LABELS).map(([k, v]) =>
+          `<option value="${k}" ${b.status === k ? "selected" : ""}>${esc(v)}</option>`
+        ).join("");
+        return `<article class="bug-card" data-bug-card-id="${b.id}">` +
+          `<div class="bug-card-head">` +
+            `<label class="bug-check"><input type="checkbox" data-select-bug="${b.id}" ${checked} /> <strong>#${b.id}</strong></label>` +
+            `<span class="badge badge-muted">${esc(BUG_CATEGORY_LABELS[b.category] || b.category)}</span>` +
+            `<label class="sr-only" for="bugStatus-${b.id}">Trạng thái Case #${b.id}</label>` +
+            `<select id="bugStatus-${b.id}" data-bug-status="${b.id}">${statusOpts}</select>` +
+            `<span class="bug-meta-strip">${esc(fmtShortTime(b.created_at))} · ${esc(b.channel || "web")} · ${esc(b.user_id || "manual")}${b.reporter ? " · " + esc(b.reporter) : ""}</span>` +
+          `</div>` +
+          `<div class="bug-meta-strip">Intent: ${esc(meta.intent || "—")} · Mode: ${esc(meta.mode_used || "—")} · Xưng hô: ${esc(snap.customer_pronoun || "anh/chị")} · Bước đơn: ${esc((snap.order_state || {}).step || "—")}</div>` +
+          `<div class="bug-transcript-box">${transcript || '<span class="hint">Không có transcript.</span>'}</div>` +
+          (b.expected_reply ? `<div class="hint" style="margin-top:6px;">Mong muốn: ${esc(b.expected_reply)}</div>` : "") +
+          `<div class="bug-card-actions">` +
+            `<label class="sr-only" for="bugNote-${b.id}">Ghi chú xử lý Case #${b.id}</label>` +
+            `<input type="text" id="bugNote-${b.id}" data-note-input="${b.id}" placeholder="Ghi chú xử lý..." value="${esc(b.resolution_note || "")}" />` +
+            `<button type="button" class="btn btn-sm" data-save-note="${b.id}">Lưu ghi chú</button>` +
+            `<button type="button" class="btn btn-sm" data-copy-bug="${b.id}">Copy AI</button>` +
+            `<button type="button" class="btn btn-sm" data-open-conv="${esc(b.user_id || "")}" ${b.user_id ? "" : "disabled"}>Mở hội thoại</button>` +
+            `<button type="button" class="btn btn-sm btn-danger" data-delete-bug="${b.id}">Xóa</button>` +
+          `</div>` +
+        `</article>`;
+      }).join("");
+      updateBugSelectionLabel();
+    }
+
+    async function loadBugCases() {
+      const status = document.getElementById("bugFilterStatus")?.value || "all";
+      const category = document.getElementById("bugFilterCategory")?.value || "all";
+      const q = document.getElementById("bugSearchInput")?.value || "";
+      const params = new URLSearchParams({ status, category, q });
+      try {
+        const res = await api(`/api/bug-cases?${params.toString()}`);
+        state.bugCases = res.items || [];
+        state.bugOpenCount = Number(res.open_count || 0);
+        const visible = new Set(state.bugCases.map(b => b.id));
+        state.selectedBugIds = new Set([...state.selectedBugIds].filter(id => visible.has(id)));
+        renderBugCases();
+      } catch (e) {
+        renderLoadError("bugCasesList", e.message, () => loadBugCases());
+      }
+    }
+
+    function toggleSelectAllBugCases(checked) {
+      state.bugCases.forEach(b => {
+        if (checked) state.selectedBugIds.add(b.id);
+        else state.selectedBugIds.delete(b.id);
+      });
+      renderBugCases();
+    }
+
+    async function copySelectedBugCases() {
+      const items = state.bugCases.filter(b => state.selectedBugIds.has(b.id));
+      if (!items.length) {
+        toast("Chưa chọn case nào.");
+        return;
+      }
+      const ok = await copyTextToClipboard(items.map(formatBugCaseForAI).join("\n\n"));
+      toast(ok ? `Đã copy ${items.length} case cho AI` : "Không copy được", ok ? "ok" : "err");
+    }
+
+    function exportBugCases(fmt) {
+      const params = new URLSearchParams({ format: fmt });
+      if (state.selectedBugIds.size) {
+        params.set("ids", [...state.selectedBugIds].join(","));
+      } else {
+        params.set("status", document.getElementById("bugFilterStatus")?.value || "all");
+        params.set("category", document.getElementById("bugFilterCategory")?.value || "all");
+        const q = document.getElementById("bugSearchInput")?.value || "";
+        if (q) params.set("q", q);
+      }
+      const a = document.createElement("a");
+      a.href = `/api/bug-cases/export?${params.toString()}`;
+      a.download = `chat-bug-cases.${fmt}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    function resetBugCategoryChips() {
+      document.querySelectorAll("#bugCategoryChips .bug-chip").forEach(c => {
+        c.setAttribute("aria-pressed", String(c.dataset.bugCat === "misunderstood"));
+      });
+    }
+
+    function openBugReportModalFromMessage(messageId) {
+      const messages = state.activeMessages || [];
+      const idx = messages.findIndex(m => Number(m.id) === Number(messageId));
+      if (idx < 0) {
+        toast("Không tìm thấy tin nhắn trong hội thoại đang mở.", "err");
+        return;
+      }
+      state.bugReportContext = {
+        mode: "conversation",
+        messageId,
+        userId: state.activeUserId,
+        channel: state.activeChannel,
+      };
+      const preview = document.getElementById("bugModalPreview");
+      if (preview) {
+        preview.hidden = false;
+        preview.innerHTML = messages.slice(Math.max(0, idx - 5), idx + 1).map(m =>
+          `<div class="bug-tr-line"><strong>${m.role === "user" ? "Khách" : "Bot"}:</strong> ${esc(String(m.message || "").slice(0, 400))}</div>`
+        ).join("");
+      }
+      const manual = document.getElementById("bugModalManualFields");
+      if (manual) manual.hidden = true;
+      const hint = document.getElementById("bugModalHint");
+      if (hint) hint.hidden = false;
+      const expected = document.getElementById("bugExpectedReply");
+      if (expected) expected.value = "";
+      resetBugCategoryChips();
+      const dlg = document.getElementById("bugReportModal");
+      if (dlg && !dlg.open) dlg.showModal();
+      expected?.focus();
+    }
+
+    function openManualBugReportModal() {
+      state.bugReportContext = { mode: "manual", messageId: null };
+      const preview = document.getElementById("bugModalPreview");
+      if (preview) {
+        preview.hidden = true;
+        preview.replaceChildren();
+      }
+      const manual = document.getElementById("bugModalManualFields");
+      if (manual) manual.hidden = false;
+      const hint = document.getElementById("bugModalHint");
+      if (hint) hint.hidden = true;
+      const transcript = document.getElementById("bugManualTranscript");
+      if (transcript) transcript.value = "";
+      const expected = document.getElementById("bugExpectedReply");
+      if (expected) expected.value = "";
+      resetBugCategoryChips();
+      const dlg = document.getElementById("bugReportModal");
+      if (dlg && !dlg.open) dlg.showModal();
+      transcript?.focus();
+    }
+
+    async function saveBugReport(btn) {
+      const ctx = state.bugReportContext || { mode: "conversation" };
+      const chip = document.querySelector("#bugCategoryChips .bug-chip[aria-pressed='true']");
+      const reporter = document.getElementById("bugReporter")?.value.trim() || "";
+      if (reporter) localStorage.setItem("dt_bug_reporter", reporter);
+      const payload = {
+        source: ctx.mode === "manual" ? "manual" : "conversation",
+        category: chip?.dataset.bugCat || "misunderstood",
+        reporter,
+        expected_reply: document.getElementById("bugExpectedReply")?.value.trim() || "",
+      };
+      if (ctx.mode === "manual") {
+        payload.user_id = document.getElementById("bugManualUserId")?.value.trim() || "";
+        payload.channel = document.getElementById("bugManualChannel")?.value || "web";
+        payload.manual_transcript = document.getElementById("bugManualTranscript")?.value || "";
+      } else {
+        payload.message_id = ctx.messageId;
+      }
+      await withButtonBusy(btn, async () => {
+        try {
+          const res = await api("/api/bug-cases", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          state.bugOpenCount = Number(res.open_count || 0);
+          closeModal("bugReportModal");
+          toast(`Đã lưu Case #${res.item.id}`, "ok");
+          if (ctx.mode === "conversation" && state.activeUserId) {
+            await loadConversationDetail(state.activeUserId);
+          }
+          await loadBugCases();
+        } catch (e) {
+          toast("Không lưu được case: " + e.message, "err");
+        }
+      }, "Đang lưu...");
+    }
+
+    document.getElementById("bugCategoryChips")?.addEventListener("click", ev => {
+      const chip = ev.target.closest("[data-bug-cat]");
+      if (!chip) return;
+      chip.parentElement.querySelectorAll(".bug-chip").forEach(c => {
+        c.setAttribute("aria-pressed", String(c === chip));
+      });
+    });
+
+    document.getElementById("bugReportModal")?.addEventListener("keydown", ev => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+        ev.preventDefault();
+        saveBugReport(document.getElementById("btnSaveBugReport"));
+      }
+    });
+
+    document.getElementById("chatLog")?.addEventListener("click", ev => {
+      const reportBtn = ev.target.closest("[data-report-msg]");
+      if (reportBtn) {
+        openBugReportModalFromMessage(Number(reportBtn.dataset.reportMsg));
+        return;
+      }
+      const jumpBtn = ev.target.closest("[data-jump-bug]");
+      if (jumpBtn) {
+        const bugsBtn = document.getElementById("subtabHistoryBugs");
+        if (bugsBtn) switchSubtab("history", "bugs", bugsBtn);
+        const card = document.querySelector(`[data-bug-card-id="${jumpBtn.dataset.jumpBug}"]`);
+        if (card) {
+          card.scrollIntoView({ block: "center", behavior: "smooth" });
+          card.classList.add("is-highlight");
+          setTimeout(() => card.classList.remove("is-highlight"), 1800);
+        }
+      }
+    });
+
+    document.getElementById("bugCasesList")?.addEventListener("change", async ev => {
+      const sel = ev.target.closest("[data-select-bug]");
+      if (sel) {
+        const id = Number(sel.dataset.selectBug);
+        if (sel.checked) state.selectedBugIds.add(id);
+        else state.selectedBugIds.delete(id);
+        updateBugSelectionLabel();
+        return;
+      }
+      const st = ev.target.closest("[data-bug-status]");
+      if (st) {
+        const id = Number(st.dataset.bugStatus);
+        try {
+          const res = await api(`/api/bug-cases/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: st.value }),
+          });
+          state.bugOpenCount = Number(res.open_count || 0);
+          const idx = state.bugCases.findIndex(b => b.id === id);
+          if (idx >= 0) state.bugCases[idx] = res.item;
+          renderBugCases();
+          toast(`Case #${id}: ${BUG_STATUS_LABELS[res.item.status] || res.item.status}`, "ok");
+        } catch (e) {
+          toast("Không cập nhật được case: " + e.message, "err");
+          await loadBugCases();
+        }
+      }
+    });
+
+    document.getElementById("bugCasesList")?.addEventListener("click", async ev => {
+      const copyBtn = ev.target.closest("[data-copy-bug]");
+      if (copyBtn) {
+        const id = Number(copyBtn.dataset.copyBug);
+        const item = state.bugCases.find(b => b.id === id);
+        if (!item) return;
+        const ok = await copyTextToClipboard(formatBugCaseForAI(item));
+        toast(ok ? `Đã copy Case #${id} cho AI` : "Không copy được", ok ? "ok" : "err");
+        return;
+      }
+      const noteBtn = ev.target.closest("[data-save-note]");
+      if (noteBtn) {
+        const id = Number(noteBtn.dataset.saveNote);
+        const input = document.querySelector(`[data-note-input="${id}"]`);
+        try {
+          const res = await api(`/api/bug-cases/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ resolution_note: input ? input.value : "" }),
+          });
+          const idx = state.bugCases.findIndex(b => b.id === id);
+          if (idx >= 0) state.bugCases[idx] = res.item;
+          toast(`Đã lưu ghi chú Case #${id}`, "ok");
+        } catch (e) {
+          toast("Không lưu được ghi chú: " + e.message, "err");
+        }
+        return;
+      }
+      const convBtn = ev.target.closest("[data-open-conv]");
+      if (convBtn) {
+        const userId = convBtn.dataset.openConv;
+        if (!userId) return;
+        const conv = state.conversations.find(c => c.user_id === userId);
+        const chatsBtn = document.querySelector("#tab-history .subtab-btn[data-sub='chats']");
+        if (chatsBtn) switchSubtab("history", "chats", chatsBtn);
+        await selectConversation(userId, conv?.channel || "messenger");
+        return;
+      }
+      const delBtn = ev.target.closest("[data-delete-bug]");
+      if (delBtn) {
+        const id = Number(delBtn.dataset.deleteBug);
+        const accepted = await confirmDialog({
+          title: "Xóa case lỗi",
+          message: `Xóa Case #${id}? Hành động không hoàn tác.`,
+          confirmText: "Xóa",
+          danger: true,
+        });
+        if (!accepted) return;
+        try {
+          const res = await api(`/api/bug-cases/${id}`, { method: "DELETE" });
+          state.bugOpenCount = Number(res.open_count || 0);
+          state.selectedBugIds.delete(id);
+          state.bugCases = state.bugCases.filter(b => b.id !== id);
+          renderBugCases();
+          toast(`Đã xóa Case #${id}`, "ok");
+        } catch (e) {
+          toast("Không xóa được case: " + e.message, "err");
+        }
+      }
+    });
+
+    const _savedBugReporter = localStorage.getItem("dt_bug_reporter");
+    if (_savedBugReporter) {
+      const reporterEl = document.getElementById("bugReporter");
+      if (reporterEl) reporterEl.value = _savedBugReporter;
     }
 
     function startNewTestThread() {

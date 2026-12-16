@@ -60,6 +60,21 @@ QA_CSV_HEADER_ALIASES: dict[str, set[str]] = {
     "expected_behavior": {"expected_behavior", "ky_vong", "ky_vong_auto_eval", "quy_tac_xu_ly"},
 }
 
+BUG_CATEGORIES: dict[str, str] = {
+    "pronoun": "Sai xưng hô",
+    "product_price": "Sai SP / Giá",
+    "order_flow": "Lỗi đặt đơn",
+    "misunderstood": "Chưa hiểu ý / Fallback",
+    "upsell_promo": "Ưu đãi / Upsell",
+    "other": "Khác",
+}
+BUG_STATUSES: dict[str, str] = {
+    "open": "Mới",
+    "in_progress": "Đang sửa",
+    "resolved": "Đã sửa",
+    "dismissed": "Bỏ qua",
+}
+
 
 def _normalize_csv_header(name: str) -> str:
     s = str(name or "").replace("\ufeff", "").strip().replace("đ", "d").replace("Đ", "D")
@@ -187,6 +202,31 @@ class Database:
                     pass_rate REAL NOT NULL,
                     details_json TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS chat_bug_reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'conversation',
+                    user_id TEXT NOT NULL DEFAULT '',
+                    channel TEXT NOT NULL DEFAULT 'web',
+                    message_id INTEGER,
+                    category TEXT NOT NULL DEFAULT 'other',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    reporter TEXT NOT NULL DEFAULT '',
+                    user_message TEXT NOT NULL DEFAULT '',
+                    bot_reply TEXT NOT NULL DEFAULT '',
+                    expected_reply TEXT NOT NULL DEFAULT '',
+                    resolution_note TEXT NOT NULL DEFAULT '',
+                    transcript_json TEXT NOT NULL DEFAULT '[]',
+                    session_snapshot_json TEXT NOT NULL DEFAULT '{}'
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_chat_bug_reports_status_id
+                ON chat_bug_reports (status, id DESC);
+
+                CREATE INDEX IF NOT EXISTS idx_chat_bug_reports_msg_id
+                ON chat_bug_reports (message_id);
                 """
             )
             # Tự động migrate an toàn nếu DB cũ chưa có cột mới
@@ -894,3 +934,307 @@ class Database:
                 ),
             )
             return int(cur.lastrowid)
+
+    # =========================================================================
+    # CHAT BUG REPORTS (Case lỗi hội thoại)
+    # =========================================================================
+    @staticmethod
+    def _hydrate_bug_row(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+        item = dict(row)
+        try:
+            transcript = json.loads(item.pop("transcript_json", "[]") or "[]")
+        except ValueError:
+            transcript = []
+        item["transcript"] = transcript if isinstance(transcript, list) else []
+        try:
+            snapshot = json.loads(item.pop("session_snapshot_json", "{}") or "{}")
+        except ValueError:
+            snapshot = {}
+        item["session_snapshot"] = snapshot if isinstance(snapshot, dict) else {}
+        return item
+
+    def get_message_context(
+        self, message_id: int, context_limit: int = 6
+    ) -> dict[str, Any] | None:
+        """Chụp tối đa `context_limit` tin gần nhất tới `message_id` + trạng thái phiên hiện tại."""
+        with self._connect() as conn:
+            target = conn.execute(
+                "SELECT * FROM chat_messages WHERE id = ?", (message_id,)
+            ).fetchone()
+            if not target:
+                return None
+            rows = conn.execute(
+                """
+                SELECT * FROM chat_messages
+                WHERE user_id = ? AND id <= ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (target["user_id"], message_id, max(1, int(context_limit))),
+            ).fetchall()
+        rows = list(reversed(rows))
+        transcript = [
+            {
+                "id": int(r["id"]),
+                "role": r["role"],
+                "message": r["message"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+        user_message = ""
+        for r in rows:
+            if int(r["id"]) == int(message_id):
+                break
+            if r["role"] == "user":
+                user_message = r["message"]
+        session = self.get_session(target["user_id"])
+        order_state = session.get("order_state") or {}
+        return {
+            "message_id": int(message_id),
+            "user_id": target["user_id"],
+            "channel": target["channel"],
+            "user_message": user_message,
+            "bot_reply": target["message"] if target["role"] == "assistant" else "",
+            "transcript": transcript,
+            "session_snapshot": {
+                "captured_at": now_iso(),
+                "customer_pronoun": session.get("customer_pronoun") or "anh/chị",
+                "customer_region": session.get("customer_region") or "neutral",
+                "order_state": order_state,
+                "last_products": session.get("last_products") or [],
+                "target_meta": {
+                    "intent": target["intent"] or "",
+                    "matched_level": target["matched_level"] or "",
+                    "mode_used": target["mode_used"] or "",
+                    "latency_ms": int(target["latency_ms"] or 0),
+                    "created_at": target["created_at"],
+                },
+            },
+        }
+
+    def find_bug_report_by_message_id(self, message_id: int) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM chat_bug_reports WHERE message_id = ? ORDER BY id DESC LIMIT 1",
+                (message_id,),
+            ).fetchone()
+        return self._hydrate_bug_row(row) if row else None
+
+    def get_reported_message_map(self, user_id: str) -> dict[int, int]:
+        """message_id -> bug_id để bubble hiển thị 'Đã ghi #id' thay vì 'Báo lỗi'."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT message_id, id FROM chat_bug_reports
+                WHERE user_id = ? AND message_id IS NOT NULL
+                """,
+                (user_id,),
+            ).fetchall()
+        return {int(r["message_id"]): int(r["id"]) for r in rows}
+
+    def create_bug_report(self, data: dict[str, Any]) -> dict[str, Any]:
+        created_at = now_iso()
+        transcript = data.get("transcript") or []
+        snapshot = data.get("session_snapshot") or {}
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO chat_bug_reports (
+                    created_at, updated_at, source, user_id, channel, message_id,
+                    category, status, reporter, user_message, bot_reply,
+                    expected_reply, resolution_note, transcript_json, session_snapshot_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    created_at,
+                    created_at,
+                    str(data.get("source") or "conversation"),
+                    str(data.get("user_id") or ""),
+                    str(data.get("channel") or "web"),
+                    data.get("message_id"),
+                    str(data.get("category") or "other"),
+                    str(data.get("status") or "open"),
+                    str(data.get("reporter") or ""),
+                    str(data.get("user_message") or ""),
+                    str(data.get("bot_reply") or ""),
+                    str(data.get("expected_reply") or ""),
+                    str(data.get("resolution_note") or ""),
+                    json.dumps(transcript, ensure_ascii=False),
+                    json.dumps(snapshot, ensure_ascii=False),
+                ),
+            )
+            bug_id = int(cur.lastrowid)
+        return self.get_bug_report(bug_id) or {}
+
+    def get_bug_report(self, bug_id: int) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM chat_bug_reports WHERE id = ?", (bug_id,)
+            ).fetchone()
+        return self._hydrate_bug_row(row) if row else None
+
+    def list_bug_reports(
+        self,
+        *,
+        status: str = "all",
+        category: str = "all",
+        query: str = "",
+        ids: list[int] | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        where: list[str] = []
+        params: list[Any] = []
+        if status and status != "all":
+            where.append("status = ?")
+            params.append(status)
+        if category and category != "all":
+            where.append("category = ?")
+            params.append(category)
+        if ids:
+            where.append(f"id IN ({','.join('?' for _ in ids)})")
+            params.extend(int(i) for i in ids)
+        sql = "SELECT * FROM chat_bug_reports"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(max(1, int(limit)))
+        with self._connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        items = [self._hydrate_bug_row(r) for r in rows]
+        q = (query or "").strip().lower()
+        if q:
+            items = [
+                it
+                for it in items
+                if q
+                in " ".join(
+                    [
+                        f"#{it.get('id')}",
+                        str(it.get("user_id") or ""),
+                        str(it.get("user_message") or ""),
+                        str(it.get("bot_reply") or ""),
+                        str(it.get("expected_reply") or ""),
+                        str(it.get("resolution_note") or ""),
+                        str(it.get("reporter") or ""),
+                    ]
+                ).lower()
+            ]
+        return items
+
+    def count_open_bug_reports(self) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM chat_bug_reports WHERE status IN ('open', 'in_progress')"
+            ).fetchone()
+        return int(row["n"] if row else 0)
+
+    def update_bug_report(
+        self,
+        bug_id: int,
+        *,
+        status: str | None = None,
+        category: str | None = None,
+        expected_reply: str | None = None,
+        resolution_note: str | None = None,
+    ) -> dict[str, Any] | None:
+        sets: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            sets.append("status = ?")
+            params.append(status)
+        if category is not None:
+            sets.append("category = ?")
+            params.append(category)
+        if expected_reply is not None:
+            sets.append("expected_reply = ?")
+            params.append(expected_reply)
+        if resolution_note is not None:
+            sets.append("resolution_note = ?")
+            params.append(resolution_note)
+        if not sets:
+            return self.get_bug_report(bug_id)
+        sets.append("updated_at = ?")
+        params.append(now_iso())
+        params.append(bug_id)
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE chat_bug_reports SET {', '.join(sets)} WHERE id = ?",
+                tuple(params),
+            )
+            if cur.rowcount == 0:
+                return None
+        return self.get_bug_report(bug_id)
+
+    def delete_bug_report(self, bug_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM chat_bug_reports WHERE id = ?", (bug_id,))
+            return cur.rowcount > 0
+
+    def export_bug_reports_csv(self, items: list[dict[str, Any]]) -> str:
+        buf = io.StringIO()
+        buf.write("\ufeff")
+        writer = csv.writer(buf)
+        writer.writerow(
+            [_csv_safe_cell(h) for h in (
+                "ID",
+                "Thời gian",
+                "Trạng thái",
+                "Loại lỗi",
+                "Nguồn",
+                "Kênh",
+                "User ID",
+                "Người ghi",
+                "Câu khách",
+                "Bot trả lời",
+                "Mong muốn",
+                "Ghi chú xử lý",
+            )]
+        )
+        for it in items:
+            writer.writerow(
+                [
+                    _csv_safe_cell(it.get("id")),
+                    _csv_safe_cell(it.get("created_at")),
+                    _csv_safe_cell(BUG_STATUSES.get(str(it.get("status")), it.get("status"))),
+                    _csv_safe_cell(BUG_CATEGORIES.get(str(it.get("category")), it.get("category"))),
+                    _csv_safe_cell(it.get("source")),
+                    _csv_safe_cell(it.get("channel")),
+                    _csv_safe_cell(it.get("user_id")),
+                    _csv_safe_cell(it.get("reporter")),
+                    _csv_safe_cell(it.get("user_message")),
+                    _csv_safe_cell(it.get("bot_reply")),
+                    _csv_safe_cell(it.get("expected_reply")),
+                    _csv_safe_cell(it.get("resolution_note")),
+                ]
+            )
+        return buf.getvalue()
+
+    def format_bug_reports_markdown(self, items: list[dict[str, Any]]) -> str:
+        blocks: list[str] = ["# Danh sách case lỗi Chatbot", ""]
+        for it in items:
+            snap = it.get("session_snapshot") or {}
+            meta = snap.get("target_meta") or {}
+            cat = BUG_CATEGORIES.get(str(it.get("category")), it.get("category") or "")
+            st = BUG_STATUSES.get(str(it.get("status")), it.get("status") or "")
+            blocks.append(f"## Case #{it.get('id')} [{cat}] ({st})")
+            blocks.append(
+                f"- Kênh: {it.get('channel') or ''} · User: {it.get('user_id') or ''}"
+                f" · {it.get('created_at') or ''} · Người ghi: {it.get('reporter') or '—'}"
+            )
+            blocks.append(
+                f"- Intent: {meta.get('intent') or '—'} · Mode: {meta.get('mode_used') or '—'}"
+                f" · Xưng hô: {snap.get('customer_pronoun') or 'anh/chị'}"
+                f" · Vùng: {snap.get('customer_region') or 'neutral'}"
+                f" · Bước đơn: {(snap.get('order_state') or {}).get('step') or '—'}"
+            )
+            blocks.extend(["", "**Hội thoại:**"])
+            for turn in it.get("transcript") or []:
+                role = "Khách" if turn.get("role") == "user" else "Bot"
+                blocks.append(f"- {role}: {turn.get('message') or ''}")
+            if it.get("expected_reply"):
+                blocks.extend(["", f"**Mong muốn:** {it['expected_reply']}"])
+            if it.get("resolution_note"):
+                blocks.extend(["", f"**Ghi chú xử lý:** {it['resolution_note']}"])
+            blocks.append("")
+        return "\n".join(blocks).strip() + "\n"
