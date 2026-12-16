@@ -8,7 +8,7 @@ from typing import Any
 from rapidfuzz import fuzz
 
 from app.guardrails import is_promo_inquiry
-from app.pricing import QTY_UNITS_PATTERN, normalize_text
+from app.pricing import EXPLICIT_QTY_RE, QTY_UNITS_PATTERN, normalize_text
 
 # Các nhóm từ khóa điều hướng phổ quát (không đóng cứng tên thương hiệu hay SKU riêng)
 INJECTION_KEYWORDS = [
@@ -303,8 +303,9 @@ def _has_meaningful_qa_overlap(norm: str, cand: str) -> bool:
     ]
     if not cand_distinct:
         return True
+    norm_clean = EXPLICIT_QTY_RE.sub(" ", norm)
     norm_tokens = [
-        w for w in norm.split() if len(w) >= 2 and w not in _QA_GENERIC_TOKENS
+        w for w in norm_clean.split() if len(w) >= 2 and w not in _QA_GENERIC_TOKENS
     ]
     hits = 0
     for cw in cand_distinct:
@@ -322,9 +323,13 @@ def has_product_buy_browse_intent(norm: str) -> bool:
     info_rx = (
         r"\b(?:tac dung|loi ich|tot cho|bao quan|cach dung|cach ngam|gion|"
         r"sieu thi|vung nuoi|nha may|quy trinh|cong nghe|ky luc|oem|gia cong|"
-        r"bao lau|het han|thanh phan)\b"
+        r"bao lau|het han|thanh phan|uong|an|ngay|may tuoi|duoc khong|"
+        r"tot khong|la gi|la sao)\b"
     )
-    return bool(re.search(buy_rx, norm) and not re.search(info_rx, norm))
+    return bool(
+        (re.search(buy_rx, norm) or bool(EXPLICIT_QTY_RE.search(norm)))
+        and not re.search(info_rx, norm)
+    )
 
 
 def match_qa_3_levels(

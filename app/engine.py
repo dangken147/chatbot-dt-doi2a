@@ -47,6 +47,9 @@ from app.guardrails import (
 from app.llm_client import generate_llm_reply, strip_markdown
 from app.matcher import has_product_buy_browse_intent, match_products_with_scores, route_message
 from app.order_flow import (
+    CANCEL_WORDS,
+    PENDING_CART_CONFIRM_EXACT,
+    _extract_qty_from_text,
     handle_order_step,
     has_contact_payload,
     is_side_question,
@@ -56,6 +59,7 @@ from app.order_flow import (
     pick_cart_by_brand,
     side_question_reminder,
     start_order_flow,
+    start_order_from_cart,
 )
 from app.pricing import (
     EXPLICIT_QTY_RE,
@@ -1065,11 +1069,80 @@ class ChatEngine:
                         last_products = [chosen_np["sku"]]
                         pending_qty_handled = True
 
+            # 1d. Chốt giỏ đã báo giá (pending_cart) khi khách xác nhận ngắn hoặc gửi ngay liên hệ/địa chỉ
+            pending_handled = pending_qty_handled
+            pending_raw = order_state.get("pending_cart") or []
+            if not pending_handled and pending_raw:
+                by_sku_pc = {p["sku"]: p for p in products}
+                pending_items = [
+                    {"product": by_sku_pc[it["sku"]], "qty": int(it["qty"])}
+                    for it in pending_raw
+                    if isinstance(it, dict) and it.get("sku") in by_sku_pc
+                ]
+                if pending_items:
+                    norm_pc = normalize_text(text)
+                    show_sku_pc = customer_wants_sku(text, norm_pc, products)
+                    if norm_pc in PENDING_CART_CONFIRM_EXACT:
+                        order_state, reply = start_order_from_cart(
+                            pending_items, show_sku=show_sku_pc
+                        )
+                        intent = "order_flow"
+                        matched_level = "exact"
+                        mode_used = "deterministic_state_machine"
+                        cards = self._build_product_cards(
+                            [c["product"] for c in pending_items]
+                        )
+                        last_products = [c["product"]["sku"] for c in pending_items[:6]]
+                        pending_handled = True
+                    elif has_contact_payload(text) or (
+                        re.search(r"\d", norm_pc)
+                        and re.search(
+                            r"\b(?:phuong|quan|huyen|tinh|thanh pho|duong|ngo|hem|thon|xa|ap|kcn|so nha)\b",
+                            norm_pc,
+                        )
+                    ):
+                        order_state, _ = start_order_from_cart(
+                            pending_items, show_sku=show_sku_pc
+                        )
+                        order_state, reply, order_saved = handle_order_step(
+                            user_id, text, order_state, products, self.db,
+                            dry_run=dry_run, defer_sheet_sync=True, promotions=promotions,
+                        )
+                        if order_saved and not dry_run and settings.has_gsheet_config:
+                            sheet_res = await asyncio.to_thread(
+                                sync_order_to_sheet, order_saved
+                            )
+                            if sheet_res.get("synced"):
+                                self.db.mark_order_synced(order_saved["id"])
+                                order_saved["sheet_synced"] = 1
+                            else:
+                                logger.warning(
+                                    "Order #%s Google Sheet sync failed: %s",
+                                    order_saved.get("id"),
+                                    sheet_res.get("detail"),
+                                )
+                        intent = "order_flow"
+                        matched_level = "exact"
+                        mode_used = "deterministic_state_machine"
+                        last_products = [c["product"]["sku"] for c in pending_items[:6]]
+                        pending_handled = True
+                    elif norm_pc in {
+                        "huy", "huy don", "thoi", "khong dat nua", "khong mua nua",
+                    }:
+                        order_state.pop("pending_cart", None)
+                        reply = (
+                            "Dạ không sao ạ, khi nào cần đặt hàng anh/chị cứ nhắn em nhé!"
+                        )
+                        intent = "order_flow"
+                        matched_level = "exact"
+                        mode_used = "deterministic_guardrail"
+                        pending_handled = True
+
             # 2. Kiểm tra tính khuyến mãi động (chỉ chạy khi Tab 3 đang BẬT ít nhất 1 ưu đãi)
             allow_stack = bool(promotions.get("allow_stacking", False))
             promo_hit = (
                 None
-                if pending_qty_handled
+                if pending_handled
                 else detect_and_solve_promo_trap(
                     text,
                     allow_stacking=allow_stack,
@@ -1077,7 +1150,7 @@ class ChatEngine:
                     brand_name=brand_name,
                 )
             )
-            if pending_qty_handled:
+            if pending_handled:
                 pass
             elif promo_hit:
                 reply = promo_hit["reply"]
@@ -1483,6 +1556,42 @@ class ChatEngine:
                         )
                     )
                     has_explicit_qty = bool(EXPLICIT_QTY_RE.search(norm))
+                    if (
+                        not cart_items
+                        and has_explicit_qty
+                        and not is_explain_ask
+                        and not is_comparison
+                        and last_products
+                        and (
+                            bool(re.search(r"\b(?:mua|lay|dat|chot|cho|them|tinh)\b", norm))
+                            or len(norm.split()) <= 4
+                        )
+                        and not is_usage_or_dosage
+                        and not re.search(r"\b(?:oem|gia cong|in logo|mua si|ban si)\b", norm)
+                    ):
+                        by_sku_lp = {p["sku"]: p for p in products}
+                        recalled = [
+                            by_sku_lp[s]
+                            for s in dict.fromkeys(last_products)
+                            if s in by_sku_lp
+                        ]
+                        m_qty_unit = EXPLICIT_QTY_RE.search(norm)
+                        if recalled and m_qty_unit:
+                            qty_val = _extract_qty_from_text(m_qty_unit.group(0))
+                            unit_tok = normalize_text(
+                                re.sub(r"\d+", " ", m_qty_unit.group(0))
+                            ).strip()
+                            unit_matched = [
+                                p
+                                for p in recalled
+                                if normalize_text(infer_product_unit(p["name"])) == unit_tok
+                            ]
+                            pool = unit_matched or recalled
+                            if qty_val and len(pool) == 1:
+                                cart_items = [{"product": pool[0], "qty": qty_val}]
+                                matched_prods = [pool[0]]
+                            elif len(pool) > 1:
+                                matched_prods = pool[:4]
                     has_calc_intent = (
                         ("+" in text and not (is_explain_ask and len(cart_items) < 2))
                         or (
@@ -1490,6 +1599,13 @@ class ChatEngine:
                             and not is_explain_ask
                             and not is_usage_or_dosage
                             and any(w in norm for w in ["tinh", "lay", "mua", "tong", "bao nhieu"])
+                        )
+                        or (
+                            has_explicit_qty
+                            and not is_explain_ask
+                            and not is_usage_or_dosage
+                            and len(cart_items) >= 1
+                            and len(norm.split()) <= 8
                         )
                     )
                     unknown_attr = detect_unknown_attr_query(norm, text)
@@ -1761,6 +1877,13 @@ class ChatEngine:
                         cards = self._build_product_cards(matched_prods)
                         reply = draft
                         mode_used = "deterministic_pricing"
+                        order_state = {
+                            "active": False,
+                            "pending_cart": [
+                                {"sku": c["product"]["sku"], "qty": int(c["qty"])}
+                                for c in cart_items
+                            ],
+                        }
                     elif qa_match and (matched_level == "exact" or qa_match.get("is_trap")):
                         draft = self._apply_brand(qa_match["answer"], identity)
                         cards = (
@@ -2277,6 +2400,11 @@ class ChatEngine:
 
                 if matched_prods:
                     last_products = [p["sku"] for p in matched_prods[:6]]
+
+        # 8. Xóa giỏ chờ nếu khách rẽ sang handoff/bẫy/hủy để "ok" sau đó không hồi sinh giỏ cũ.
+        end_norm = normalize_text(text)
+        if intent == "handoff" or intent.startswith("trap_") or end_norm in CANCEL_WORDS:
+            order_state.pop("pending_cart", None)
 
         reply = strip_markdown(reply)
         reply = apply_pronoun(reply, customer_pronoun, customer_region)

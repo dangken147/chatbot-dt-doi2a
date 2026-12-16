@@ -47,6 +47,19 @@ STRICT_CONFIRM_EXACT = {
     "dat luon",
 }
 
+PENDING_CART_CONFIRM_EXACT = STRICT_CONFIRM_EXACT | {
+    "oke",
+    "okie",
+    "ok nha",
+    "ok em",
+    "ok shop",
+    "chot luon",
+    "lay luon",
+    "dat",
+    "vang",
+    "da",
+}
+
 
 def validate_vn_phone(raw: str) -> tuple[bool, str]:
     """Kiểm tra SĐT Việt Nam đúng 10 chữ số bắt đầu bằng 0."""
@@ -302,6 +315,31 @@ def parse_numeric_choice(text: str, count: int) -> int | None:
     return idx if 0 <= idx < count else None
 
 
+def _format_order_start_intro(state: dict[str, Any], show_sku: bool = False) -> str:
+    """Tạo câu mở đầu lên đơn dùng chung cho start_order_flow và start_order_from_cart."""
+    if "product_sku" not in state:
+        return "Dạ em hỗ trợ lên đơn giao tận nơi ạ.\n\n"
+    items = state.get("items") or []
+    if len(items) > 1:
+        item_lines = "\n".join(
+            f"- {i['quantity']} {infer_product_unit(i['name'])} {i['name']}: {format_vnd(int(i['quantity']) * int(i['unit_price']))}"
+            for i in items
+        )
+        return (
+            f"Dạ em lên đơn gồm:\n{item_lines}\n"
+            f"- Tổng tiền hàng: {format_vnd(_state_total(state))}\n\n"
+        )
+    unit_lbl = infer_product_unit(state["product_name"])
+    qty = int(state.get("quantity", 1))
+    qty_str = f"{qty} {unit_lbl}" if unit_lbl != "sản phẩm" else f"{qty} ×"
+    price_part = (
+        f"(mã {state['product_sku']}, {format_vnd(state['unit_price'])})"
+        if show_sku
+        else f"({format_vnd(state['unit_price'])})"
+    )
+    return f"Dạ em lên đơn {qty_str} {state['product_name']} {price_part} ạ.\n\n"
+
+
 def start_order_flow(
     text: str,
     products: list[dict[str, Any]],
@@ -367,30 +405,17 @@ def start_order_flow(
             if qty_val:
                 state["quantity"] = qty_val
             state["total_price"] = _state_total(state)
-    if "product_sku" in state:
-        items = state.get("items") or []
-        if len(items) > 1:
-            item_lines = "\n".join(
-                f"- {i['quantity']} {infer_product_unit(i['name'])} {i['name']}: {format_vnd(int(i['quantity']) * int(i['unit_price']))}"
-                for i in items
-            )
-            intro = (
-                f"Dạ em lên đơn gồm:\n{item_lines}\n"
-                f"- Tổng tiền hàng: {format_vnd(_state_total(state))}\n\n"
-            )
-        else:
-            unit_lbl = infer_product_unit(state["product_name"])
-            qty = int(state.get("quantity", 1))
-            qty_str = f"{qty} {unit_lbl}" if unit_lbl != "sản phẩm" else f"{qty} ×"
-            price_part = (
-                f"(mã {state['product_sku']}, {format_vnd(state['unit_price'])})"
-                if show_sku
-                else f"({format_vnd(state['unit_price'])})"
-            )
-            intro = f"Dạ em lên đơn {qty_str} {state['product_name']} {price_part} ạ.\n\n"
-    else:
-        intro = "Dạ em hỗ trợ lên đơn giao tận nơi ạ.\n\n"
+    intro = _format_order_start_intro(state, show_sku)
+    return state, intro + "Anh/chị cho em xin họ tên người nhận nhé?"
 
+
+def start_order_from_cart(
+    cart_items: list[dict[str, Any]], show_sku: bool = False
+) -> tuple[dict[str, Any], str]:
+    """Khởi tạo luồng đặt đơn từ giỏ đã chốt giá (hard_pricing_cart)."""
+    state: dict[str, Any] = {"active": True, "step": "name"}
+    _apply_cart_to_state(state, cart_items)
+    intro = _format_order_start_intro(state, show_sku)
     return state, intro + "Anh/chị cho em xin họ tên người nhận nhé?"
 
 

@@ -346,3 +346,94 @@ def test_05_buy_and_availability_queries_never_hijacked_by_fuzzy_qa(accuracy_cli
         low = r["reply"].lower()
         assert r["intent"] == "company_qa", f"Không khớp company_qa cho '{msg}': {r}"
         assert any(k in low for k in keywords), f"Thiếu từ khóa QA {keywords} cho '{msg}': {r}"
+
+
+def test_06_cart_ok_qty_recall_and_homonym_goi_vs_goi(accuracy_client):
+    # Fixture nền có sẵn OK-RN100 trùng tên DT-RT100; xóa bản trùng để flow
+    # "20 gói rong nho" quy về đúng 1 SKU như kịch bản thực tế của plan.
+    main_mod.db.delete_product("OK-RN100")
+    for p in (
+        {
+            "sku": "DT-RT100",
+            "stt": 27,
+            "name": "Okinawa - Rong nho tách nước (Gói zip 100g)",
+            "brand": "Okinawa",
+            "category": "Rong nho",
+            "retail_price": 77000,
+            "target_users": ["gia đình"],
+            "synonyms": ["rong nho tách nước", "rong nho 100g"],
+        },
+        {
+            "sku": "DT-RH100",
+            "stt": 28,
+            "name": "Okinawa - Rong nho tách nước 100gr (Hộp 5 gói)",
+            "brand": "Okinawa",
+            "category": "Rong nho",
+            "retail_price": 94000,
+            "target_users": ["gia đình"],
+            "synonyms": ["rong nho tách nước 100gr"],
+        },
+        {
+            "sku": "DT-RH240",
+            "stt": 29,
+            "name": "Okinawa - Rong nho tách nước 240gr (Hộp 12 gói)",
+            "brand": "Okinawa",
+            "category": "Rong nho",
+            "retail_price": 209000,
+            "target_users": ["gia đình"],
+            "synonyms": ["rong nho tách nước 240gr"],
+        },
+    ):
+        main_mod.db.upsert_product(p)
+
+    main_mod.db.upsert_qa(
+        {
+            "id": "DT28",
+            "category": "thong_tin_san_pham",
+            "question": "Rong nho hay còn được gọi là gì?",
+            "exact_keywords": "rong nho còn gọi là gì|rong nho còn được gọi là gì|rong nho hay còn gọi là gì|vì sao gọi là nho biển",
+            "expanded_keywords": "rong nho có tên gọi khác là gì|rong nho biển là gì|tại sao rong nho gọi là nho biển",
+            "answer": 'Được gọi là "nho biển" (Sea Grapes) do có hình dạng chùm tròn giống quả nho.',
+            "is_trap": False,
+        }
+    )
+
+    def ask_live(uid: str, msg: str) -> dict:
+        res = accuracy_client.post(
+            "/api/chat", json={"user_id": uid, "message": msg, "dry_run": False}
+        )
+        assert res.status_code == 200
+        return res.json()
+
+    # Flow A: báo giá giỏ -> "ok" phải chuyển sang luồng đặt đơn, không rơi fallback.
+    a1 = ask_live("acc_cart_ok", "tôi  mua 20 gói rong nho tách nước")
+    assert a1["intent"] == "hard_pricing_cart", f"Sai nhánh giỏ hàng: {a1}"
+    assert a1["order_active"] is False, f"Giỏ báo giá không được active: {a1}"
+    assert "1.540.000" in a1["reply"], f"Thiếu tổng tiền giỏ: {a1}"
+
+    a2 = ask_live("acc_cart_ok", "ok")
+    assert a2["intent"] == "order_flow", f"'ok' không mở luồng đặt đơn: {a2}"
+    assert a2["order_active"] is True, f"Luồng đặt đơn chưa active: {a2}"
+    assert "chưa có thông tin khớp" not in a2["reply"].lower(), a2
+    assert "họ tên" in a2["reply"].lower(), f"Không hỏi tên người nhận: {a2}"
+
+    # Flow B: câu số lượng thuần phải nhớ last_products thay vì rơi fallback.
+    b1 = ask_live("acc_qty_recall", "tôi  mua 20 gói rong nho tách nước")
+    assert b1["intent"] == "hard_pricing_cart", f"Sai nhánh giỏ hàng: {b1}"
+    b2 = ask_live("acc_qty_recall", "tui mua 20 gói")
+    assert b2["intent"] == "hard_pricing_cart", f"Mất ngữ cảnh last_products: {b2}"
+    assert b2["mode_used"] != "deterministic_fallback", b2
+    assert "1.540.000" in b2["reply"], f"Thiếu tổng tiền sau recall: {b2}"
+
+    # Flow C: "<qty> <unit> <product>" vào thẳng giỏ và không bị DT28 "nho biển" cướp.
+    c1 = ask_live("acc_direct_qty", "20 gói rong nho")
+    assert c1["intent"] == "hard_pricing_cart", f"Sai nhánh giỏ hàng trực tiếp: {c1}"
+    assert "1.540.000" in c1["reply"], f"Thiếu tổng tiền giỏ trực tiếp: {c1}"
+    assert "nho biển" not in c1["reply"].lower(), f"Bị DT28 cướp: {c1}"
+
+    # Flow D: câu hỏi "gọi" thật vẫn khớp DT28; câu hỏi liều dùng không vào giỏ.
+    d1 = ask_live("acc_dt28", "rong nho còn gọi là gì")
+    assert "nho biển" in d1["reply"].lower(), f"DT28 không còn khớp: {d1}"
+    d2 = ask_live("acc_dosage", "uống 2 hũ yến 1 ngày được không")
+    assert d2["intent"] != "hard_pricing_cart", f"Câu liều dùng bị đẩy vào giỏ: {d2}"
+
