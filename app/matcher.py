@@ -7,6 +7,7 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
+from app.guardrails import is_promo_inquiry
 from app.pricing import QTY_UNITS_PATTERN, normalize_text
 
 # Các nhóm từ khóa điều hướng phổ quát (không đóng cứng tên thương hiệu hay SKU riêng)
@@ -834,7 +835,13 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         )
     )
     kw_order = _has_any(norm, ORDER_TRIGGER_KEYWORDS)
-    if not is_price_question and not is_order_policy_question and not is_policy_qa_hit and (kw_order or direct_qty_order):
+    if (
+        not is_price_question
+        and not is_order_policy_question
+        and not is_policy_qa_hit
+        and not is_promo_inquiry(text, norm)
+        and (kw_order or direct_qty_order)
+    ):
         matched_prods, p_level = match_products_3_levels(text, products, limit=3)
         return {
             "branch": "order_flow",

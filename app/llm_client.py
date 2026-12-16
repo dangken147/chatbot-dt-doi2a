@@ -79,11 +79,11 @@ _NUM_UNIT_RE = re.compile(
 
 _REMINDER_TAG_RE = re.compile(r"</?reminder\b[^>]*>", re.IGNORECASE)
 _BAD_PRICE_PLUS_RE = re.compile(
-    r"(?m)^\s*[-•]\s+[^\n:+]*\s+\+\s*\d+(?:[.,]\d{3})*(?:\s*(?:d|dong|vnd|k))\b",
+    r"(?m)^\s*(?:[-•]|\d+[.)])\s+[^\n:+]*\s+\+\s*\d+(?:[.,]\d{3})*(?:\s*(?:d|dong|vnd|k))\b",
     re.IGNORECASE,
 )
 _BULLET_PRICE_LINE_RE = re.compile(
-    r"^\s*[-•]\s+(.+?)\s*(?::|—|–|\+)\s*(?:gia\s*(?:le\s*)?)?\d+(?:[.,]\d{3})*\s*(?:d|dong|vnd|k)\b",
+    r"^\s*(?:[-•]|\d+[.)])\s+(.+?)\s*(?::|—|–|\+)\s*(?:gia\s*(?:le\s*)?)?\d+(?:[.,]\d{3})*\s*(?:d|dong|vnd|k)\b",
     re.IGNORECASE,
 )
 _BARE_SPEC_LABEL_RE = re.compile(
@@ -352,11 +352,11 @@ def build_upbase_question(
             if show_sku
             else "Trả lời tối đa 3 câu ngắn gọn, giữ nguyên 100% con số giá, không bịa khuyến mãi hay chữa bệnh."
         ),
-        "Viết văn bản thuần (plain text) tự nhiên như nhân viên tư vấn trên Messenger/Zalo: không dùng Markdown (**, *, _, #, `), không dùng dấu gạch ngang dài '—', tránh từ nội bộ (CTKM, hệ thống, hồ sơ, Google Sheet). Khi liệt kê từ 2 sản phẩm trở lên, viết mỗi sản phẩm 1 dòng đúng mẫu '- Tên sản phẩm đầy đủ: Giá' (dùng dấu ':', tuyệt đối không dùng '+' nối tên và giá, không cắt bớt tên sản phẩm) rồi chừa 1 dòng trống trước câu chốt.",
+        "Viết văn bản thuần (plain text) tự nhiên như nhân viên tư vấn trên Messenger/Zalo: không dùng Markdown (**, *, _, #, `), không dùng dấu gạch ngang dài '—', tránh từ nội bộ (CTKM, hệ thống, hồ sơ, Google Sheet). Khi liệt kê từ 2 sản phẩm trở lên, đánh số thứ tự mỗi sản phẩm 1 dòng đúng mẫu '1. Tên sản phẩm đầy đủ: Giá', '2. ...' (giữ đúng thứ tự trong gợi ý, dùng dấu ':', tuyệt đối không dùng '+' nối tên và giá, không cắt bớt tên sản phẩm) rồi chừa 1 dòng trống trước câu chốt.",
     ]
     if not show_sku:
         rules.append(
-            "Không tự đưa mã hàng/mã SKU nội bộ cho khách trừ khi khách hỏi mã. Nếu liệt kê từ 2 mẫu trở lên, tách mỗi mẫu 1 dòng bắt đầu bằng '- '."
+            "Không tự đưa mã hàng/mã SKU nội bộ cho khách trừ khi khách hỏi mã. Nếu liệt kê từ 2 mẫu trở lên, đánh số 1., 2., 3. mỗi mẫu 1 dòng."
         )
     if customer_pronoun:
         rules.append(f'Gọi khách là "{customer_pronoun}".')
@@ -496,7 +496,7 @@ async def generate_llm_reply(
         rule_idx = 5
         if not show_sku:
             extra_rules.append(
-                f"{rule_idx}. Không tự đưa mã hàng/mã SKU nội bộ vào câu trả lời trừ khi khách hỏi mã; khi liệt kê từ 2 mẫu trở lên thì xuống dòng gọn bằng '- '."
+                f"{rule_idx}. Không tự đưa mã hàng/mã SKU nội bộ vào câu trả lời trừ khi khách hỏi mã; khi liệt kê từ 2 mẫu trở lên thì đánh số gọn 1., 2., 3. mỗi mẫu 1 dòng."
             )
             rule_idx += 1
         if customer_pronoun:
@@ -516,7 +516,7 @@ async def generate_llm_reply(
             f"{rule1}"
             "2. Tuyệt đối không bịa thêm freeship, khuyến mãi hay công dụng chữa bệnh.\n"
             "3. Bám sát ý chính và giọng điệu tự nhiên của [CÂU TRẢ LỜI GỢI Ý ĐÃ KIỂM CHỨNG] (chỉ chỉnh nhẹ chi tiết cho khớp ngữ cảnh khách hỏi), không đáp máy móc kiểu 'không có thông tin liên quan'. Trả lời tối đa 3 câu ngắn gọn.\n"
-            "4. Viết văn bản thuần (plain text) tự nhiên như nhân viên tư vấn trên Messenger/Zalo: tuyệt đối không dùng định dạng Markdown (không in đậm **...**, không *...*, không _, không #, không `...`), không dùng dấu gạch ngang dài '—', không nhắc từ nội bộ (CTKM, hệ thống, hồ sơ, Google Sheet). Khi liệt kê từ 2 sản phẩm trở lên, viết mỗi sản phẩm 1 dòng đúng mẫu '- Tên sản phẩm đầy đủ: Giá' (dùng dấu ':', tuyệt đối không dùng '+' giữa tên và giá, không cắt bớt tên sản phẩm) rồi chừa 1 dòng trống trước câu chốt.\n"
+            "4. Viết văn bản thuần (plain text) tự nhiên như nhân viên tư vấn trên Messenger/Zalo: tuyệt đối không dùng định dạng Markdown (không in đậm **...**, không *...*, không _, không #, không `...`), không dùng dấu gạch ngang dài '—', không nhắc từ nội bộ (CTKM, hệ thống, hồ sơ, Google Sheet). Khi liệt kê từ 2 sản phẩm trở lên, đánh số thứ tự mỗi sản phẩm 1 dòng đúng mẫu '1. Tên sản phẩm đầy đủ: Giá', '2. ...' (giữ đúng thứ tự trong gợi ý, dùng dấu ':', tuyệt đối không dùng '+' giữa tên và giá, không cắt bớt tên sản phẩm) rồi chừa 1 dòng trống trước câu chốt.\n"
             f"{extra_block}"
             "</reminder>"
         )

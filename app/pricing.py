@@ -172,6 +172,118 @@ def _extract_qty(segment: str, matched_sku: str) -> int:
     return 1
 
 
+_UNIT_CANONICAL_MAP = {
+    "log": "loc",
+}
+
+_AMBIG_QUERY_STOPWORDS = frozenset(
+    {
+        "mua", "lay", "dat", "tinh", "tong", "cong", "bao", "nhieu", "tien",
+        "thi", "gia", "cho", "minh", "em", "anh", "chi", "shop", "ben", "co",
+        "loai", "mau", "san", "pham", "het", "may", "can", "muon", "duoc",
+        "giam", "phan", "tram", "tang", "qua", "khuyen", "mai", "uu", "dai",
+        "moi", "la", "cua", "khong", "nha", "nhe", "voi", "va", "giup", "toi",
+        "tui", "hoi", "xem", "thu", "gi", "sao", "nao", "bao",
+    }
+)
+
+
+def extract_explicit_qty_and_unit(norm: str) -> tuple[int | None, str]:
+    """Tách (số lượng, đơn vị chuẩn hóa) từ câu đã chuẩn hóa, bỏ qua trọng lượng và quy cách đóng gói."""
+    if not norm:
+        return None, ""
+    cleaned = re.sub(r"\b\d+\s*(?:ml|g|gr|kg|l)\b", " ", norm)
+    cleaned = strip_pack_spec_phrases(cleaned)
+    m = re.search(rf"\b(\d{{1,3}})\s*({QTY_UNITS_PATTERN})\b", cleaned)
+    if not m:
+        return None, ""
+    qty = int(m.group(1))
+    if not (1 <= qty <= 500):
+        return None, ""
+    unit = _UNIT_CANONICAL_MAP.get(m.group(2), m.group(2))
+    return qty, unit
+
+
+def filter_products_by_unit(
+    products: list[dict[str, Any]], unit_norm: str
+) -> list[dict[str, Any]]:
+    """Lọc danh sách SKU theo đơn vị chuẩn hóa (vd 'hop', 'goi', 'hu'); trả nguyên nếu không có SKU khớp."""
+    if not products or not unit_norm:
+        return list(products or [])
+    target = _UNIT_CANONICAL_MAP.get(unit_norm, unit_norm)
+    matched = [
+        p for p in products
+        if normalize_text(infer_product_unit(p.get("name", ""))) == target
+    ]
+    return matched if matched else list(products)
+
+
+def resolve_single_sku_from_candidates(
+    norm: str, candidates: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Trả về đúng 1 SKU nếu mã/trọng lượng/quy cách/từ khóa phân biệt khóa duy nhất 1 ứng viên; None nếu còn mơ hồ."""
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+
+    # 1. Đã nêu đích danh mã SKU
+    sku_hits = [
+        p for p in candidates
+        if str(p.get("sku") or "").strip()
+        and re.search(rf"\b{re.escape(str(p['sku']).strip().lower())}\b", norm)
+    ]
+    if len(sku_hits) == 1:
+        return sku_hits[0]
+
+    cand_names = [normalize_text(p.get("name", "")) for p in candidates]
+
+    # 2. Đã nêu trọng lượng / dung tích khóa đúng 1 mẫu (vd 100g vs 240g)
+    size_tokens = re.findall(r"\b\d+(?:g|ml|kg)\b", norm)
+    if size_tokens:
+        sized = [
+            p for p, nm in zip(candidates, cand_names)
+            if all(re.search(rf"\b{re.escape(tok)}\b", nm) for tok in size_tokens)
+        ]
+        if len(sized) == 1:
+            return sized[0]
+
+    # 3. Đã nêu quy cách gói/hũ bên trong (vd 'hop 5 goi' vs 'hop 12 goi')
+    pack_specs = _PACK_SPEC_RE.findall(norm)
+    if pack_specs:
+        packed = [
+            p for p, nm in zip(candidates, cand_names)
+            if all(ps in nm for ps in pack_specs)
+        ]
+        if len(packed) == 1:
+            return packed[0]
+
+    # 4. Kiểm tra token phân biệt giữa các ứng viên (không xuất hiện ở tất cả ứng viên)
+    cand_tok_sets = [set(re.findall(r"[a-z0-9]+", nm)) for nm in cand_names]
+    common_toks = set.intersection(*cand_tok_sets) if cand_tok_sets else set()
+    cleaned_norm = EXPLICIT_QTY_RE.sub(" ", norm)
+    q_toks = {
+        t for t in re.findall(r"[a-z0-9]+", cleaned_norm)
+        if len(t) >= 2 and t not in _AMBIG_QUERY_STOPWORDS and t not in common_toks
+    }
+    if q_toks:
+        narrowed = [
+            p for p, tset in zip(candidates, cand_tok_sets)
+            if any(t in tset for t in q_toks)
+        ]
+        if len(narrowed) == 1:
+            return narrowed[0]
+
+    return None
+
+
+def is_ambiguous_single_sku_query(
+    norm: str, candidates: list[dict[str, Any]]
+) -> bool:
+    """True khi có >=2 SKU ứng viên và câu hỏi chưa nêu mã/quy cách/đặc điểm đủ để khóa 1 SKU duy nhất."""
+    return len(candidates) >= 2 and resolve_single_sku_from_candidates(norm, candidates) is None
+
+
 def parse_cart_items(
     text: str, products: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:

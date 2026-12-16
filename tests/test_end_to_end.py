@@ -2256,11 +2256,11 @@ def test_31_hide_sku_by_default_and_price_override_guards(isolated_env, monkeypa
     client.put("/api/context/identity", json={"brand_name": "DT Food", "hotline": "0833 83 11 83"})
     skus = [p["sku"] for p in gift_products]
 
-    # 1. Mặc định hỏi hộp quà yến: ẩn toàn bộ mã SKU, xuống dòng "- ", context giữ đủ dải 240k..380k
+    # 1. Mặc định hỏi hộp quà yến: ẩn toàn bộ mã SKU, đánh số "1. ", "2. ", context giữ đủ dải 240k..380k
     r_list = client.post("/api/chat", json={"user_id": "sku_u1", "message": "hộp quà yến giá sao"}).json()
     for s in skus:
         assert s not in r_list["reply"]
-    assert "\n- " in r_list["reply"]
+    assert "\n1. " in r_list["reply"] and "\n2. " in r_list["reply"]
     assert len(db.get_session("sku_u1")["last_products"]) == 6
     ctx_hidden = eng._build_context_block(gift_products, None, {"hotline": "0833 83 11 83"}, {}, scope="product", show_sku=False)
     assert "240.000đ đến 380.000đ" in ctx_hidden
@@ -2295,7 +2295,7 @@ def test_31_hide_sku_by_default_and_price_override_guards(isolated_env, monkeypa
     for s in skus:
         assert s not in r_abs["reply"]
     assert "240.000đ" in r_abs["reply"] and "380.000đ" in r_abs["reply"]
-    assert "\n- " in r_abs["reply"]
+    assert "\n1. " in r_abs["reply"] and "\n2. " in r_abs["reply"]
     assert "0833 83 11 83" in r_abs["reply"] and "20 hộp" in r_abs["reply"]
     assert len(r_abs["reply"]) <= 450
 

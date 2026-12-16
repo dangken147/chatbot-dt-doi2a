@@ -274,6 +274,34 @@ def _has_pronoun_ref(norm: str) -> bool:
     return bool(re.search(r"\b(cai do|cai nay|mau do|mau tren|mau nay|loai do|loai nay|san pham do|mon do|no|nay)\b", norm))
 
 
+_NUMERIC_CHOICE_RE = re.compile(
+    r"^(?:(?:chon|xem|lay|dat|chot|tinh)\s+)?(?:(?:so|mau|loai|cai|thu)\s+)?([1-9])$"
+)
+
+
+def parse_numeric_choice(text: str, count: int) -> int | None:
+    """Trả về chỉ số 0-based (0..count-1) khi khách gõ tắt 1, 2, 3, 'số 2', 'chọn 2', 'đặt 2' (không kèm đơn vị/giá)."""
+    if count <= 0 or not text:
+        return None
+    raw = text.strip().rstrip(".")
+    raw_low = raw.lower()
+    if (
+        not raw
+        or "%" in raw_low
+        or "+" in raw_low
+        or bool(re.search(r"\d\s*(?:k|đ|₫|đồng|dong|vnd)\b", raw_low))
+    ):
+        return None
+    norm = normalize_text(raw)
+    if not norm:
+        return None
+    m = _NUMERIC_CHOICE_RE.fullmatch(norm)
+    if not m:
+        return None
+    idx = int(m.group(1)) - 1
+    return idx if 0 <= idx < count else None
+
+
 def start_order_flow(
     text: str,
     products: list[dict[str, Any]],
@@ -299,17 +327,21 @@ def start_order_flow(
     if not cart and last_products and len(set(last_products)) > 1:
         candidates = [by_sku[sku] for sku in dict.fromkeys(last_products) if sku in by_sku]
         if len(candidates) > 1:
-            state["step"] = "choose_product"
-            state["candidate_skus"] = [p["sku"] for p in candidates]
-            choices = "\n".join(
-                f"- {p['name']}: {format_vnd(int(p['retail_price']))}"
-                for p in candidates
-            )
-            return (
-                state,
-                "Dạ em sẵn sàng lên đơn ạ. Em vừa gửi nhiều mẫu nên chưa tự chọn thay anh/chị:\n"
-                f"{choices}\n\nAnh/chị nhắn tên hoặc mã sản phẩm muốn đặt nhé!",
-            )
+            num_idx = parse_numeric_choice(text, len(candidates))
+            if num_idx is not None:
+                cart = [{"product": candidates[num_idx], "qty": 1}]
+            else:
+                state["step"] = "choose_product"
+                state["candidate_skus"] = [p["sku"] for p in candidates]
+                choices = "\n".join(
+                    f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
+                    for i, p in enumerate(candidates, 1)
+                )
+                return (
+                    state,
+                    "Dạ em sẵn sàng lên đơn ạ. Em vừa gửi nhiều mẫu nên chưa tự chọn thay anh/chị:\n"
+                    f"{choices}\n\nAnh/chị nhắn số (1, 2...), tên hoặc mã sản phẩm muốn đặt nhé!",
+                )
 
     if cart:
         cart = pick_cart_by_brand(text, cart, products)
@@ -535,14 +567,19 @@ def handle_order_step(
     if state.get("step") == "choose_product":
         by_sku = {p["sku"]: p for p in products}
         allowed = [by_sku[sku] for sku in state.get("candidate_skus", []) if sku in by_sku]
-        cart = pick_cart_by_brand(text, parse_cart_items(text, allowed), allowed)
+        num_idx = parse_numeric_choice(text, len(allowed))
+        if num_idx is not None:
+            cart = [{"product": allowed[num_idx], "qty": 1}]
+        else:
+            cart = pick_cart_by_brand(text, parse_cart_items(text, allowed), allowed)
         if not cart:
             choices = "\n".join(
-                f"- {p['name']}: {format_vnd(int(p['retail_price']))}" for p in allowed
+                f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
+                for i, p in enumerate(allowed, 1)
             )
             return (
                 state,
-                "Dạ em chưa rõ mẫu anh/chị chọn. Mình nhắn tên hoặc mã sản phẩm trong danh sách nhé:\n"
+                f"Dạ em chưa rõ mẫu anh/chị chọn. Mình nhắn số (1–{len(allowed)}), tên hoặc mã sản phẩm trong danh sách nhé:\n"
                 + choices,
                 None,
             )

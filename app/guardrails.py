@@ -6,9 +6,11 @@ import re
 from typing import Any
 
 from app.pricing import (
+    filter_products_by_unit,
     format_sku_promo_label,
     format_vnd,
     get_sku_promo,
+    infer_product_unit,
     normalize_text,
     recommend_by_budget,
 )
@@ -231,15 +233,15 @@ def detect_budget_query(
 
     items_str = "\n".join(
         (
-            f"- {p['name']} (mã {p['sku']}): {format_vnd(p['retail_price'])}"
+            f"{i}. {p['name']} (mã {p['sku']}): {format_vnd(p['retail_price'])}"
             if show_sku
-            else f"- {p['name']}: {format_vnd(p['retail_price'])}"
+            else f"{i}. {p['name']}: {format_vnd(p['retail_price'])}"
         )
-        for p in picks
+        for i, p in enumerate(picks, 1)
     )
     reply = (
         f"Dạ với tầm {format_vnd(budget)}, em gợi ý {len(picks)} mẫu phù hợp ạ:\n"
-        f"{items_str}\n\nAnh/chị muốn xem kỹ mẫu nào hoặc đặt giao luôn ạ?"
+        f"{items_str}\n\nAnh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ / đặt giao luôn nhé?"
     )
     return reply, picks
 
@@ -676,11 +678,43 @@ def is_promo_claim_question(norm: str) -> bool:
     )
 
 
+def is_promo_inquiry(text: str, norm: str) -> bool:
+    """True khi khách hỏi về khuyến mãi, ưu đãi, giảm giá (%) hoặc mốc tặng quà (loại trừ hàm lượng % yến / hoàn tiền)."""
+    if any(k in norm for k in ("phan tram yen", "ham luong yen", "hoan tien", "doi tra", "tra hang")):
+        return False
+    if is_promo_claim_question(norm):
+        return True
+    if "%" in (text or "") and any(
+        k in norm for k in ("giam", "chiet khau", "uu dai", "khuyen mai", "bao nhieu", "off")
+    ):
+        return True
+    return any(
+        k in norm
+        for k in (
+            "giam bao nhieu",
+            "duoc giam",
+            "co giam",
+            "tang qua",
+            "duoc tang",
+            "moi duoc tang",
+            "co qua tang",
+            "qua tang kem",
+        )
+    ) or (
+        "phan tram" in norm
+        and any(k in norm for k in ("giam", "chiet khau", "uu dai", "khuyen mai"))
+    )
+
+
 def answer_promo_claim(
     norm: str,
     promotions: dict[str, Any],
     identity: dict[str, Any],
     matched_prods: list[dict[str, Any]] | None = None,
+    *,
+    qty: int | None = None,
+    unit: str = "",
+    raw_text: str = "",
 ) -> str:
     promo = (promotions or {}).get("promo_rules_demo") or {}
     bogo = promo.get("buy_x_get_y") or {}
@@ -694,23 +728,109 @@ def answer_promo_claim(
     asks_bogo = any(k in norm for k in ("mua 1 tang 1", "mua mot tang mot", "mua 1 tặng 1"))
     asks_freeship = any(k in norm for k in ("freeship", "free ship", "mien phi ship"))
     asks_ship_nation = "toan quoc" in norm
+    asks_percent_discount = (
+        ("%" in raw_text)
+        or any(
+            k in norm
+            for k in ("phan tram", "giam bao nhieu", "duoc giam", "co giam", "giam gia", "chiet khau")
+        )
+    ) and not any(k in norm for k in ("phan tram yen", "ham luong yen"))
+    hot = (identity.get("hotline") or "").strip()
+    hot_cta = f" hoặc gọi Hotline {hot}" if hot else ""
 
-    # Nếu khách hỏi ưu đãi của sản phẩm cụ thể -> trả đúng ưu đãi của các SKU khớp
+    # Nếu khách hỏi ưu đãi/giảm giá/tặng quà của sản phẩm cụ thể -> trả đúng chính sách của các SKU khớp
     if matched_prods and not asks_bogo and not asks_freeship:
-        prod_promo_lines: list[str] = []
-        for p in matched_prods[:3]:
+        target_prods = filter_products_by_unit(matched_prods, unit) if unit else list(matched_prods)
+        primary_cat = str(target_prods[0].get("category") or "").strip() if target_prods else ""
+        if primary_cat:
+            same_cat = [p for p in target_prods if str(p.get("category") or "").strip() == primary_cat]
+            if same_cat:
+                target_prods = same_cat
+        prod_promo_items: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        qty_notes: list[str] = []
+        seen_qty_rules: set[tuple[int, int, str, str]] = set()
+        for p in target_prods[:4]:
             rule = get_sku_promo(p["sku"], promotions)
             if rule:
-                prod_promo_lines.append(
-                    f"- {p['name']} ({format_vnd(int(p['retail_price']))})\n"
-                    f"  + Ưu đãi: {format_sku_promo_label(rule, p['name'])}"
-                )
-        if prod_promo_lines:
-            return (
-                "Dạ sản phẩm anh/chị hỏi hiện có ưu đãi:\n"
-                + "\n".join(prod_promo_lines)
-                + "\n\nAnh/chị muốn em lên đơn luôn không ạ?"
+                prod_promo_items.append((p, rule))
+                if qty and qty >= 1:
+                    buy_qty = int(rule.get("buy_qty") or 0)
+                    free_qty = int(rule.get("free_qty") or 0)
+                    gift_type = str(rule.get("gift_type") or "same_sku").strip().lower()
+                    gift_unit = str(rule.get("gift_unit") or "gói cùng loại").strip()
+                    unit_lbl = infer_product_unit(p["name"])
+                    sig = (buy_qty, free_qty, gift_type, unit_lbl)
+                    if buy_qty >= 1 and free_qty >= 1 and sig not in seen_qty_rules:
+                        seen_qty_rules.add(sig)
+                        if qty >= buy_qty:
+                            earned = (qty // buy_qty) * free_qty
+                            gift_txt = (
+                                f"{earned} {gift_unit}"
+                                if gift_type == "bonus_item"
+                                else f"{earned} {unit_lbl} cùng loại"
+                            )
+                            qty_notes.append(
+                                f"Với {qty} {unit_lbl}, anh/chị đã đủ mốc được tặng {gift_txt} ạ."
+                            )
+                        else:
+                            need = buy_qty - qty
+                            gift_suffix = gift_unit if gift_type == "bonus_item" else f"{unit_lbl} cùng loại"
+                            qty_notes.append(
+                                f"Với {qty} {unit_lbl}, anh/chị chỉ cần lấy thêm {need} {unit_lbl} nữa "
+                                f"để đủ mốc mua {buy_qty} tặng {free_qty} {gift_suffix} ạ."
+                            )
+
+        use_numbered = len(prod_promo_items) >= 2
+        prod_promo_lines = [
+            (
+                f"{idx}. {p['name']} ({format_vnd(int(p['retail_price']))})\n"
+                f"  + Ưu đãi: {format_sku_promo_label(rule, p['name'])}"
+                if use_numbered
+                else f"- {p['name']} ({format_vnd(int(p['retail_price']))})\n"
+                f"  + Ưu đãi: {format_sku_promo_label(rule, p['name'])}"
             )
+            for idx, (p, rule) in enumerate(prod_promo_items, 1)
+        ]
+
+        blocks: list[str] = []
+        if asks_percent_discount:
+            if threshold.get("enabled") and int(threshold.get("discount_amount") or 0) > 0:
+                blocks.append(
+                    "Dạ hiện bên em chưa áp dụng giảm theo phần trăm (%), nhưng đang có ưu đãi giảm "
+                    f"{format_vnd(int(threshold['discount_amount']))} cho đơn từ "
+                    f"{format_vnd(int(threshold.get('min_subtotal') or 0))} ạ."
+                )
+            else:
+                blocks.append("Dạ hiện bên em chưa áp dụng giảm theo phần trăm (%) cho đơn lẻ ạ.")
+
+        if prod_promo_lines:
+            header = (
+                "Ưu đãi tặng quà đang áp dụng cho dòng sản phẩm anh/chị hỏi:"
+                if blocks
+                else "Dạ sản phẩm anh/chị hỏi hiện có ưu đãi:"
+            )
+            blocks.append(header + "\n" + "\n".join(prod_promo_lines))
+            if qty_notes:
+                blocks.append("\n".join(qty_notes))
+            cta = (
+                "Anh/chị nhắn số (1, 2...) hoặc tên mẫu muốn chọn để em tính tổng tiền chi tiết ạ?"
+                if len(prod_promo_items) >= 2
+                else "Anh/chị muốn em lên đơn luôn không ạ?"
+            )
+            blocks.append(cta)
+            return "\n\n".join(blocks)
+
+        # Không có CTKM riêng cho sản phẩm khớp
+        if bogo.get("enabled") and int(bogo.get("buy_qty") or 0) > 0:
+            blocks.append(f"Dạ hiện có ưu đãi chung: {bogo.get('description', 'mua X tặng Y')}.")
+        elif not blocks or not threshold.get("enabled"):
+            blocks.append(
+                "Dạ hiện hệ thống chưa có dữ liệu chương trình giảm giá hay tặng quà riêng cho sản phẩm này ạ."
+            )
+        blocks.append(
+            f"Anh/chị để lại SĐT{hot_cta} để nhân viên kiểm tra và tư vấn ưu đãi mới nhất cho mình nhé!"
+        )
+        return "\n\n".join(blocks)
 
     if asks_bogo:
         if bogo.get("enabled") and int(bogo.get("buy_qty") or 0) > 0:
@@ -735,8 +855,14 @@ def answer_promo_claim(
                 f"- {str(r.get('title') or format_sku_promo_label(r)).replace(' — ', ': ')}"
                 for r in sku_promos[:6]
             ]
+            pct_prefix = (
+                "Dạ hiện bên em chưa áp dụng giảm theo phần trăm (%) cho đơn lẻ; "
+                if asks_percent_discount
+                else "Dạ "
+            )
             head = (
-                "Dạ hiện bên em đang có ưu đãi theo từng dòng sản phẩm"
+                pct_prefix
+                + "hiện bên em đang có ưu đãi theo từng dòng sản phẩm"
                 + (f" (cùng ưu đãi {', '.join(active)})" if active else "")
                 + ":\n"
             )
@@ -745,8 +871,6 @@ def answer_promo_claim(
             lines.append("Dạ ưu đãi đang áp dụng hiện tại:\n" + "\n".join(f"- {a}" for a in active))
         else:
             lines.append("Dạ hiện bên em chưa có chương trình khuyến mãi hay freeship toàn quốc mặc định ạ.")
-    hot = (identity.get("hotline") or "").strip()
-    hot_cta = f" hoặc gọi Hotline {hot}" if hot else ""
     lines.append(f"Anh/chị nhắn địa chỉ nhận hàng{hot_cta} để em báo phí ship thực tế nhé!")
     return "\n\n".join(lines)
 
@@ -984,18 +1108,18 @@ def format_compact_list(
             brand_pfx = prefixes[0]
             tail_lines = [
                 (
-                    f"- {p['name'].split(' - ', 1)[1].strip()} (mã {p['sku']}): {format_vnd(p['retail_price'])}"
+                    f"{idx}. {p['name'].split(' - ', 1)[1].strip()} (mã {p['sku']}): {format_vnd(p['retail_price'])}"
                     if show_sku
-                    else f"- {p['name'].split(' - ', 1)[1].strip()}: {format_vnd(p['retail_price'])}"
+                    else f"{idx}. {p['name'].split(' - ', 1)[1].strip()}: {format_vnd(p['retail_price'])}"
                 )
-                for p in items
+                for idx, p in enumerate(items, 1)
             ]
             body = "\n".join(tail_lines)
             if len(body) <= 320:
                 return f"dòng {brand_pfx} gồm:\n{body}"
     lines = [
-        f"- {format_sku_detail(p, spec_flags if has_spec else None, show_sku=show_sku)}"
-        for p in items
+        f"{idx}. {format_sku_detail(p, spec_flags if has_spec else None, show_sku=show_sku)}"
+        for idx, p in enumerate(items, 1)
     ]
     if not all_variants and len(lines) >= 3 and len("\n".join(lines)) > 320:
         lines = lines[:2]
