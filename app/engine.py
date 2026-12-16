@@ -45,7 +45,12 @@ from app.guardrails import (
     lookup_company_profile_answer,
 )
 from app.llm_client import generate_llm_reply, strip_markdown
-from app.matcher import has_product_buy_browse_intent, match_products_with_scores, route_message
+from app.matcher import (
+    has_product_buy_browse_intent,
+    match_products_with_scores,
+    match_qa_3_levels,
+    route_message,
+)
 from app.order_flow import (
     CANCEL_WORDS,
     PENDING_CART_CONFIRM_EXACT,
@@ -405,11 +410,93 @@ class ChatEngine:
         promotions: dict[str, Any],
         identity: dict[str, Any],
         order_state: dict[str, Any],
+        policies_cfg: dict[str, Any] | None = None,
+        qa_list: list[dict[str, Any]] | None = None,
     ) -> str:
         """Trả lời câu hỏi ngang khi khách đang đặt dở, không đụng vào order_state."""
         hotline = (identity.get("hotline") or "").strip()
         if is_shipping_query(norm) or "ship" in norm or "giao hang" in norm:
             return format_shipping_reply(promotions, hotline)
+
+        # 2. Giá SKU khác vs tổng tiền/khuyến mãi của đơn đang đặt.
+        mentioned_cart = parse_cart_items(text, products)
+        if not mentioned_cart:
+            # "còn loại hộp 240gr..." : khớp theo dung tích/khối lượng ghi trong tên SP.
+            for tok in re.findall(r"\b\d{2,4}\s*(?:gr|g|ml)\b", norm):
+                hit = next(
+                    (
+                        p
+                        for p in products
+                        if tok.strip() in normalize_text(p.get("name") or "")
+                    ),
+                    None,
+                )
+                if hit:
+                    mentioned_cart = [{"product": hit, "qty": 1}]
+                    break
+        by_sku = {p["sku"]: p for p in products}
+        active_items: list[dict[str, Any]] = []
+        for it in order_state.get("items") or []:
+            p = by_sku.get(str(it.get("sku") or ""))
+            if p:
+                active_items.append({"product": p, "qty": int(it.get("quantity") or 1)})
+        if not active_items and order_state.get("product_sku"):
+            sku = str(order_state["product_sku"])
+            p = by_sku.get(sku) or {
+                "sku": sku,
+                "name": order_state.get("product_name") or "",
+                "retail_price": int(order_state.get("unit_price") or 0),
+            }
+            active_items = [
+                {"product": p, "qty": int(order_state.get("quantity") or 1)}
+            ]
+        active_skus = {i["product"]["sku"] for i in active_items}
+        asks_price = bool(re.search(r"\b(gia|bao nhieu|nhieu|bn)\b", norm))
+        if mentioned_cart and asks_price:
+            other = next(
+                (
+                    c["product"]
+                    for c in mentioned_cart
+                    if c["product"]["sku"] not in active_skus
+                ),
+                None,
+            )
+            if other is None and not active_skus:
+                other = mentioned_cart[0]["product"]
+            if other is not None:
+                reply = (
+                    f"Dạ, {other['name']} hiện có giá "
+                    f"{format_vnd(int(other['retail_price']))} ạ."
+                )
+                rule = get_sku_promo(other["sku"], promotions)
+                if rule:
+                    reply += (
+                        f" Ưu đãi hiện có: {format_sku_promo_label(rule, other['name'])}."
+                    )
+                return reply
+
+        if active_items and re.search(
+            r"\b(?:tong|nhieu|bao nhieu|bn|thanh tien|tam tinh|tien|gia|khuyen mai|uu dai|tang|giam)\b"
+            r"|dat duoc gi|co duoc gi",
+            norm,
+        ):
+            calc = calculate_cart(active_items, promotions=promotions)
+            line_parts = [
+                f"- {l['qty']} {l['unit_label']} {l['name']}: {format_vnd(int(l['line_total']))}"
+                + (f" ({l['promo_gift']})" if l.get("promo_gift") else "")
+                for l in calc["lines"]
+            ]
+            out = "Dạ đơn hiện tại của mình:\n" + "\n".join(line_parts)
+            if calc.get("promo_gifts"):
+                out += "\n- Ưu đãi: " + "; ".join(calc["promo_gifts"])
+            elif calc.get("promo_hints"):
+                out += "\n- Gợi ý ưu đãi: " + "; ".join(calc["promo_hints"])
+            out += (
+                f"\n- Tạm tính: {calc['subtotal_formatted']} "
+                "(chưa gồm phí ship)"
+            )
+            return out
+
         ooc = detect_out_of_catalog_query(text, products, identity)
         if ooc:
             return ooc
@@ -421,17 +508,42 @@ class ChatEngine:
                     "Anh/chị muốn xem dòng nào em gửi giá nhé!"
                 )
             return "Dạ bên em không bán món đó ạ. Hiện danh mục sản phẩm chưa được cập nhật, anh/chị để lại SĐT để nhân viên hỗ trợ thêm nhé!"
+
+        # 4. Chính sách toàn văn (đổi trả / kiểm hàng / thanh toán / vận chuyển...).
+        if policies_cfg:
+            policy_res = detect_policy_query(text, norm, policies_cfg, identity)
+            if not policy_res and "kiem tra" in norm:
+                policy_res = detect_policy_query(
+                    text, norm.replace("kiem tra", "kiem hang"), policies_cfg, identity
+                )
+            if policy_res:
+                return (
+                    policy_res["draft"]
+                    if policy_res.get("enabled")
+                    else policy_res.get("reply") or ""
+                )
+
+        # 5. Tri thức Q&A (khớp 3 mức, thử ghép tên sản phẩm đang đặt nếu trượt).
+        if qa_list:
+            qa, level, _score = match_qa_3_levels(text, qa_list)
+            if (not qa or level == "none") and order_state.get("product_name"):
+                qa, level, _score = match_qa_3_levels(
+                    f"{order_state.get('product_name', '')} {text}", qa_list
+                )
+            if qa and level != "none":
+                answer = str(qa.get("answer") or "").strip()
+                if answer and not (qa.get("is_trap") and not answer):
+                    return self._apply_brand(answer, identity)
+
         if any(k in norm for k in ("bao quan", "de duoc bao lau", "han dung", "hsd")):
             prod = order_state.get("product_name") or "sản phẩm này"
             return (
                 f"Dạ {prod} nên bảo quản nơi khô ráo, thoáng mát, tránh ánh nắng trực tiếp và nhiệt độ cao ạ. "
                 "Thời hạn sử dụng cụ thể được in trên nhãn bao bì, anh/chị xem trực tiếp giúp em nhé!"
             )
-        if re.search(r"\b(gia|bao nhieu|bn)\b", norm):
-            cart = parse_cart_items(text, products)
-            if cart:
-                p = cart[0]["product"]
-                return f"Dạ, {p['name']} hiện có giá {format_vnd(int(p['retail_price']))} ạ."
+        company_ans = lookup_company_profile_answer(text, load_company_profile())
+        if company_ans:
+            return company_ans
         return "Dạ anh/chị cứ hỏi thoải mái ạ, em trả lời ngay rồi mình quay lại đơn đang đặt dở nhé!"
 
     @staticmethod
@@ -1003,7 +1115,14 @@ class ChatEngine:
                 # Hỏi ngang/rẽ nhánh khi đơn đang dở: trả lời câu hỏi, giữ nguyên order_state,
                 # rồi nhắc quay lại đúng bước đang dở — không ghi câu hỏi vào name/phone.
                 reply = self._answer_side_question(
-                    text, norm_order, products, promotions, identity, order_state
+                    text,
+                    norm_order,
+                    products,
+                    promotions,
+                    identity,
+                    order_state,
+                    policies_cfg=policies_cfg,
+                    qa_list=qa_list,
                 )
                 reply = reply + "\n\n" + side_question_reminder(order_state)
                 intent = "order_flow"
@@ -1079,7 +1198,7 @@ class ChatEngine:
                     chosen_np = np_cands[np_idx]
                     if re.match(r"^(?:dat|chot)\b", norm_np):
                         order_state, reply = start_order_flow(
-                            text, products, last_products, show_sku=show_sku_np
+                            text, products, last_products, show_sku=show_sku_np, promotions=promotions
                         )
                         if recent_proxy and order_state.get("active"):
                             order_state["is_proxy_order"] = True
@@ -1127,7 +1246,7 @@ class ChatEngine:
                     show_sku_pc = customer_wants_sku(text, norm_pc, products)
                     if norm_pc in PENDING_CART_CONFIRM_EXACT:
                         order_state, reply = start_order_from_cart(
-                            pending_items, show_sku=show_sku_pc
+                            pending_items, show_sku=show_sku_pc, promotions=promotions
                         )
                         if recent_proxy and order_state.get("active"):
                             order_state["is_proxy_order"] = True
@@ -1147,7 +1266,7 @@ class ChatEngine:
                         )
                     ):
                         order_state, _ = start_order_from_cart(
-                            pending_items, show_sku=show_sku_pc
+                            pending_items, show_sku=show_sku_pc, promotions=promotions
                         )
                         if recent_proxy and order_state.get("active"):
                             order_state["is_proxy_order"] = True
@@ -1427,7 +1546,12 @@ class ChatEngine:
                         if top_brand and top_brand in norm_query:
                             prefer_sku = matched_prods[0]["sku"]
                     order_state, reply = start_order_flow(
-                        text, products, last_products, show_sku=show_sku, prefer_sku=prefer_sku
+                        text,
+                        products,
+                        last_products,
+                        show_sku=show_sku,
+                        prefer_sku=prefer_sku,
+                        promotions=promotions,
                     )
                     if recent_proxy and order_state.get("active"):
                         order_state["is_proxy_order"] = True
