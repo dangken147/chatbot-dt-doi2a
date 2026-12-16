@@ -1020,6 +1020,17 @@
       flex-shrink: 0;
     }
     .chat-composer input[type="text"] { flex: 1; min-inline-size: 0; }
+    .chat-new-msg {
+      position: absolute;
+      inset-inline-start: 50%;
+      transform: translateX(-50%);
+      inset-block-end: 72px;
+      z-index: 5;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+    }
+    @media (pointer: coarse) {
+      .chat-new-msg { min-block-size: 38px; }
+    }
     .sandbox-warn {
       display: block;
       margin: 0 10px 7px;
@@ -2437,6 +2448,7 @@
               </button>
             </div>
             <div class="chat-send-status" id="chatSendStatus" role="status" aria-live="polite" hidden></div>
+            <button type="button" id="chatNewMsgBtn" class="btn btn-sm btn-primary chat-new-msg" hidden>Có tin mới ↓</button>
             <form class="chat-composer" id="chatComposer" autocomplete="off" onsubmit="event.preventDefault(); sendTestMessage();">
               <input type="file" id="chatImageFile" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden onchange="onSelectChatImage(event)" />
               <button type="button" class="btn btn-icon" id="chatImageBtn" onclick="document.getElementById('chatImageFile').click()" title="Đính kèm JPEG, PNG hoặc WebP (tối đa 4 MB)" aria-label="Đính kèm ảnh sản phẩm">
@@ -2533,12 +2545,11 @@
           <div class="card-head">
             <div>
               <h2>Case lỗi hội thoại</h2>
-              <div class="hint" style="margin:2px 0 0;">Ghi nhanh lỗi từ bubble “Báo lỗi” hoặc thêm case thủ công; copy Markdown sẵn cho AI.</div>
             </div>
           </div>
           <div class="bug-toolbar">
             <button type="button" class="btn btn-sm" id="btnNewManualBug" onclick="openManualBugReportModal()">+ Ghi case thủ công</button>
-            <button type="button" class="btn btn-sm" id="btnCopySelectedBugs" onclick="copySelectedBugCases()" disabled>Copy chọn cho AI</button>
+            <button type="button" class="btn btn-sm" id="btnCopySelectedBugs" onclick="copySelectedBugCases()" disabled>Copy</button>
             <button type="button" class="btn btn-sm" id="btnExportBugsMd" onclick="exportBugCases('md')">Xuất .md</button>
             <button type="button" class="btn btn-sm" id="btnExportBugsCsv" onclick="exportBugCases('csv')">Xuất .csv</button>
           </div>
@@ -3039,6 +3050,13 @@
       activeReportedMessages: {},
       activeMessages: [],
       bugReportContext: null,
+      lastMsgId: 0,
+      chatPollTimer: null,
+      chatPollInFlight: false,
+      pollBackoffMs: 3000,
+      pollFailures: 0,
+      newMsgPending: 0,
+      pollTick: 0,
     };
 
     const IC = {
@@ -5264,6 +5282,8 @@
         state.renderedUserId = userId;
         state.activeMessages = res.messages || [];
         state.activeReportedMessages = res.reported_messages || {};
+        state.lastMsgId = Number(res.last_id || 0);
+        hideNewMsgButton();
         const convMeta = state.conversations.find(c => c.user_id === userId);
         const log = document.getElementById("chatLog");
         const bar = document.getElementById("compactSummaryBar");
@@ -5309,28 +5329,30 @@
           log.innerHTML = '<div class="empty-cell">Luồng mới chưa có tin nhắn.</div>';
           return;
         }
-        log.innerHTML = res.messages.map(m => {
-          const imagePrefix = "[Khách gửi hình ảnh]";
-          const hasImage = m.role === "user" && String(m.message || "").startsWith(imagePrefix);
-          const messageText = hasImage ? String(m.message).slice(imagePrefix.length).trim() : String(m.message || "");
-          const metaText = `${esc(m.created_at)}${m.role === "assistant" ? ` · ${fmtIntent(m.intent)} · ${fmtMode(m.mode_used)} · ${m.latency_ms}ms` : ""}`;
-          const reported = state.activeReportedMessages || {};
-          const bugId = m.role === "assistant" ? (reported[m.id] ?? reported[String(m.id)]) : null;
-          const bugBtn = m.role === "assistant"
-            ? (bugId
-                ? `<button type="button" class="msg-bug-btn is-reported" data-jump-bug="${bugId}" title="Mở Case #${bugId} trong Case lỗi">Đã ghi #${bugId}</button>`
-                : `<button type="button" class="msg-bug-btn" data-report-msg="${m.id}">Báo lỗi</button>`)
-            : "";
-          return `<div class="msg ${m.role === "user" ? "msg-user" : "msg-bot"}">` +
-            (hasImage ? '<div class="msg-attachment-badge" aria-label="Tin nhắn có ảnh đính kèm">Ảnh đính kèm</div>' : "") +
-            (messageText ? `<div class="msg-body">${esc(messageText)}</div>` : "") +
-            `<div class="msg-meta"><span>${metaText}</span>${bugBtn}</div>` +
-          `</div>`;
-        }).join("");
+        log.innerHTML = res.messages.map(renderChatMessageHtml).join("");
         log.scrollTop = log.scrollHeight;
       } catch (e) {
         renderLoadError("chatLog", e.message, () => loadConversationDetail(userId));
       }
+    }
+
+    function renderChatMessageHtml(m) {
+      const imagePrefix = "[Khách gửi hình ảnh]";
+      const hasImage = m.role === "user" && String(m.message || "").startsWith(imagePrefix);
+      const messageText = hasImage ? String(m.message).slice(imagePrefix.length).trim() : String(m.message || "");
+      const metaText = `${esc(m.created_at)}${m.role === "assistant" ? ` · ${fmtIntent(m.intent)} · ${fmtMode(m.mode_used)} · ${m.latency_ms}ms` : ""}`;
+      const reported = state.activeReportedMessages || {};
+      const bugId = m.role === "assistant" ? (reported[m.id] ?? reported[String(m.id)]) : null;
+      const bugBtn = m.role === "assistant"
+        ? (bugId
+            ? `<button type="button" class="msg-bug-btn is-reported" data-jump-bug="${bugId}" title="Mở Case #${bugId} trong Case lỗi">Đã ghi #${bugId}</button>`
+            : `<button type="button" class="msg-bug-btn" data-report-msg="${m.id}">Báo lỗi</button>`)
+        : "";
+      return `<div class="msg ${m.role === "user" ? "msg-user" : "msg-bot"}" data-msg-id="${m.id}">` +
+        (hasImage ? '<div class="msg-attachment-badge" aria-label="Tin nhắn có ảnh đính kèm">Ảnh đính kèm</div>' : "") +
+        (messageText ? `<div class="msg-body">${esc(messageText)}</div>` : "") +
+        `<div class="msg-meta"><span>${metaText}</span>${bugBtn}</div>` +
+      `</div>`;
     }
 
     /* ==================== CASE LỖI HỘI THOẠI ==================== */
@@ -5398,8 +5420,8 @@
       if (copyBtn) {
         copyBtn.disabled = state.selectedBugIds.size === 0;
         copyBtn.textContent = state.selectedBugIds.size
-          ? `Copy chọn cho AI (${state.selectedBugIds.size})`
-          : "Copy chọn cho AI";
+          ? `Copy (${state.selectedBugIds.size})`
+          : "Copy";
       }
     }
 
@@ -5441,7 +5463,6 @@
             `<label class="sr-only" for="bugNote-${b.id}">Ghi chú xử lý Case #${b.id}</label>` +
             `<input type="text" id="bugNote-${b.id}" data-note-input="${b.id}" placeholder="Ghi chú xử lý..." value="${esc(b.resolution_note || "")}" />` +
             `<button type="button" class="btn btn-sm" data-save-note="${b.id}">Lưu ghi chú</button>` +
-            `<button type="button" class="btn btn-sm" data-copy-bug="${b.id}">Copy AI</button>` +
             `<button type="button" class="btn btn-sm" data-open-conv="${esc(b.user_id || "")}" ${b.user_id ? "" : "disabled"}>Mở hội thoại</button>` +
             `<button type="button" class="btn btn-sm btn-danger" data-delete-bug="${b.id}">Xóa</button>` +
           `</div>` +
@@ -5665,15 +5686,6 @@
     });
 
     document.getElementById("bugCasesList")?.addEventListener("click", async ev => {
-      const copyBtn = ev.target.closest("[data-copy-bug]");
-      if (copyBtn) {
-        const id = Number(copyBtn.dataset.copyBug);
-        const item = state.bugCases.find(b => b.id === id);
-        if (!item) return;
-        const ok = await copyTextToClipboard(formatBugCaseForAI(item));
-        toast(ok ? `Đã copy Case #${id} cho AI` : "Không copy được", ok ? "ok" : "err");
-        return;
-      }
       const noteBtn = ev.target.closest("[data-save-note]");
       if (noteBtn) {
         const id = Number(noteBtn.dataset.saveNote);
