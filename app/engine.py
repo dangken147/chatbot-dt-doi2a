@@ -697,6 +697,41 @@ class ChatEngine:
             return parsed[0]["product"]
         return None
 
+    def _run_order_sheet_sync(self, order_saved: dict[str, Any]) -> None:
+        """Ghi đơn lên Google Sheets rồi đánh dấu đã đồng bộ (chạy nền)."""
+        sheet_res = sync_order_to_sheet(order_saved)
+        if sheet_res.get("synced"):
+            self.db.mark_order_synced(order_saved["id"])
+            order_saved["sheet_synced"] = 1
+        else:
+            logger.warning(
+                "Order #%s Google Sheet sync failed: %s",
+                order_saved.get("id"),
+                sheet_res.get("detail"),
+            )
+
+    def _run_support_sheet_sync(self, ticket: dict[str, Any]) -> None:
+        """Ghi ticket hỗ trợ lên Google Sheets rồi đánh dấu đã đồng bộ (chạy nền)."""
+        sheet_res = sync_support_to_sheet(ticket)
+        if sheet_res.get("synced"):
+            self.db.mark_ticket_synced(ticket["id"])
+            ticket["sheet_synced"] = 1
+        elif settings.has_gsheet_config:
+            logger.warning(
+                "Support ticket #%s Google Sheet sync failed: %s",
+                ticket.get("id"),
+                sheet_res.get("detail"),
+            )
+
+    async def _schedule_sheet_sync(
+        self, background_tasks: Any, fn, payload: dict[str, Any]
+    ) -> None:
+        """Ưu tiên BackgroundTasks (không chặn phản hồi); fallback to_thread khi gọi trực tiếp."""
+        if background_tasks is not None:
+            background_tasks.add_task(fn, payload)
+        else:
+            await asyncio.to_thread(fn, payload)
+
     async def chat(
         self,
         user_id: str,
@@ -706,6 +741,7 @@ class ChatEngine:
         customer_name: str = "",
         image_urls: list[str] | None = None,
         is_sticker: bool = False,
+        background_tasks: Any = None,
     ) -> dict[str, Any]:
         if dry_run:
             return await self._chat_impl(
@@ -716,6 +752,7 @@ class ChatEngine:
                 customer_name=customer_name,
                 image_urls=image_urls,
                 is_sticker=is_sticker,
+                background_tasks=background_tasks,
             )
         async with self._get_user_lock(user_id):
             return await self._chat_impl(
@@ -726,6 +763,7 @@ class ChatEngine:
                 customer_name=customer_name,
                 image_urls=image_urls,
                 is_sticker=is_sticker,
+                background_tasks=background_tasks,
             )
 
     async def _chat_impl(
@@ -737,6 +775,7 @@ class ChatEngine:
         customer_name: str = "",
         image_urls: list[str] | None = None,
         is_sticker: bool = False,
+        background_tasks: Any = None,
     ) -> dict[str, Any]:
         t0 = time.perf_counter()
         identity = load_bot_identity()
@@ -897,16 +936,9 @@ class ChatEngine:
                             "status": "Chờ xử lý",
                         }
                     )
-                    sheet_res = await asyncio.to_thread(sync_support_to_sheet, ticket)
-                    if sheet_res.get("synced"):
-                        self.db.mark_ticket_synced(ticket["id"])
-                        ticket["sheet_synced"] = 1
-                    elif settings.has_gsheet_config:
-                        logger.warning(
-                            "Support ticket #%s Google Sheet sync failed: %s",
-                            ticket.get("id"),
-                            sheet_res.get("detail"),
-                        )
+                    await self._schedule_sheet_sync(
+                        background_tasks, self._run_support_sheet_sync, ticket
+                    )
                     support_saved = ticket
             if matched_via_vision and len(clean_images) > 1:
                 reply += " Em đã kiểm tra ảnh đầu tiên; anh/chị cần tra thêm ảnh còn lại cứ gửi riêng từng ảnh giúp em nhé!"
@@ -970,16 +1002,9 @@ class ChatEngine:
                 )
                 order_state = new_state
             if order_saved and not dry_run and settings.has_gsheet_config:
-                sheet_res = await asyncio.to_thread(sync_order_to_sheet, order_saved)
-                if sheet_res.get("synced"):
-                    self.db.mark_order_synced(order_saved["id"])
-                    order_saved["sheet_synced"] = 1
-                else:
-                    logger.warning(
-                        "Order #%s Google Sheet sync failed: %s",
-                        order_saved.get("id"),
-                        sheet_res.get("detail"),
-                    )
+                await self._schedule_sheet_sync(
+                    background_tasks, self._run_order_sheet_sync, order_saved
+                )
             customer_pronoun = resolve_pronoun(
                 customer_pronoun,
                 "",
@@ -1109,18 +1134,9 @@ class ChatEngine:
                             dry_run=dry_run, defer_sheet_sync=True, promotions=promotions,
                         )
                         if order_saved and not dry_run and settings.has_gsheet_config:
-                            sheet_res = await asyncio.to_thread(
-                                sync_order_to_sheet, order_saved
+                            await self._schedule_sheet_sync(
+                                background_tasks, self._run_order_sheet_sync, order_saved
                             )
-                            if sheet_res.get("synced"):
-                                self.db.mark_order_synced(order_saved["id"])
-                                order_saved["sheet_synced"] = 1
-                            else:
-                                logger.warning(
-                                    "Order #%s Google Sheet sync failed: %s",
-                                    order_saved.get("id"),
-                                    sheet_res.get("detail"),
-                                )
                         intent = "order_flow"
                         matched_level = "exact"
                         mode_used = "deterministic_state_machine"
@@ -1465,16 +1481,9 @@ class ChatEngine:
                                 "status": "Chờ xử lý",
                             }
                         )
-                        sheet_res = await asyncio.to_thread(sync_support_to_sheet, ticket)
-                        if sheet_res.get("synced"):
-                            self.db.mark_ticket_synced(ticket["id"])
-                            ticket["sheet_synced"] = 1
-                        elif settings.has_gsheet_config:
-                            logger.warning(
-                                "Support ticket #%s Google Sheet sync failed: %s",
-                                ticket.get("id"),
-                                sheet_res.get("detail"),
-                            )
+                        await self._schedule_sheet_sync(
+                            background_tasks, self._run_support_sheet_sync, ticket
+                        )
                         support_saved = ticket
                     reply = draft
 
@@ -1941,16 +1950,9 @@ class ChatEngine:
                                         "status": "Chờ xử lý",
                                     }
                                 )
-                                sheet_res = await asyncio.to_thread(sync_support_to_sheet, ticket)
-                                if sheet_res.get("synced"):
-                                    self.db.mark_ticket_synced(ticket["id"])
-                                    ticket["sheet_synced"] = 1
-                                elif settings.has_gsheet_config:
-                                    logger.warning(
-                                        "Support ticket #%s Google Sheet sync failed: %s",
-                                        ticket.get("id"),
-                                        sheet_res.get("detail"),
-                                    )
+                                await self._schedule_sheet_sync(
+                                    background_tasks, self._run_support_sheet_sync, ticket
+                                )
                                 support_saved = ticket
                         else:
                             matched_level = "exact"

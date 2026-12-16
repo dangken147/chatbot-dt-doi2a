@@ -53,7 +53,16 @@ from app.llm_client import (
 )
 from app.pricing import VALID_SALES_CHANNELS, is_online_product
 from app.pronoun import VALID_PRONOUNS, VALID_REGIONS, inspect_region_signals
-from app.sheets_sync import sync_order_to_sheet, sync_support_to_sheet, test_gsheet_connection
+from app.sheets_sync import (
+    get_last_sheet_sync_error,
+    sync_order_to_sheet,
+    sync_orders_batch,
+    sync_support_to_sheet,
+    sync_tickets_batch,
+    test_gsheet_connection,
+    update_order_status_in_sheet,
+    update_ticket_status_in_sheet,
+)
 from app.vision import ALLOWED_IMAGE_MIMES, MAX_IMAGE_BYTES, extract_product_from_image
 from app.zalo_bot import (
     ZaloBotError,
@@ -91,6 +100,11 @@ app.add_middleware(
 PUBLIC_PATHS = {"/webhook", "/webhook/zalo", "/api/health"}
 CHAT_API_PATHS = {"/api/chat", "/api/chat/image", "/api/reset"}
 MAX_CSV_BYTES = 5 * 1024 * 1024
+
+# Giữ tham chiếu hàm gốc để phân biệt "đang bị monkeypatch trong test" và chạy batch thật.
+_ORIG_SYNC_ORDER = sync_order_to_sheet
+_ORIG_SYNC_SUPPORT = sync_support_to_sheet
+_sync_sheets_lock = asyncio.Lock()
 
 
 class _SlidingWindowCounter:
@@ -676,7 +690,7 @@ async def health_check() -> dict[str, Any]:
 # CHAT API (Headless API cho Nhóm 1 & Kiểm thử nội bộ)
 # =========================================================================
 @app.post("/api/chat")
-async def api_chat(req: ChatRequest) -> dict[str, Any]:
+async def api_chat(req: ChatRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
     img = (req.image_url or "").strip()
     return await engine.chat(
         user_id=req.user_id,
@@ -685,6 +699,7 @@ async def api_chat(req: ChatRequest) -> dict[str, Any]:
         dry_run=req.dry_run,
         customer_name=req.customer_name,
         image_urls=[img] if img else None,
+        background_tasks=background_tasks,
     )
 
 
@@ -701,6 +716,7 @@ def _sniff_upload_image_mime(data: bytes) -> str | None:
 
 @app.post("/api/chat/image")
 async def api_chat_image(
+    background_tasks: BackgroundTasks,
     image: UploadFile = File(...),
     user_id: str = Form("fb_test_user"),
     message: str = Form(""),
@@ -736,6 +752,7 @@ async def api_chat_image(
         dry_run=dry_run,
         customer_name=customer_name or "",
         image_urls=[image_data_url],
+        background_tasks=background_tasks,
     )
 
 
@@ -1440,14 +1457,23 @@ async def api_delete_conversation(user_id: str) -> dict[str, Any]:
 @app.get("/api/orders")
 async def api_orders() -> dict[str, Any]:
     items = db.list_orders()
-    return {"total": len(items), "items": items}
+    return {
+        "total": len(items),
+        "items": items,
+        "unsynced_count": len(db.list_unsynced_orders()),
+        "last_sheet_error": get_last_sheet_sync_error(),
+    }
 
 
 @app.patch("/api/orders/{order_id}")
-async def api_update_order(order_id: int, body: StatusUpdate) -> dict[str, Any]:
+async def api_update_order(
+    order_id: int, body: StatusUpdate, background_tasks: BackgroundTasks
+) -> dict[str, Any]:
     ok = db.update_order_status(order_id, body.status)
     if not ok:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy đơn #{order_id}")
+    if settings.has_gsheet_config:
+        background_tasks.add_task(update_order_status_in_sheet, order_id, body.status)
     return {"status": "ok", "id": order_id, "order_status": body.status}
 
 
@@ -1462,14 +1488,22 @@ async def api_delete_order(order_id: int) -> dict[str, Any]:
 @app.get("/api/support")
 async def api_support() -> dict[str, Any]:
     items = db.list_support_tickets()
-    return {"total": len(items), "items": items}
+    return {
+        "total": len(items),
+        "items": items,
+        "unsynced_count": len(db.list_unsynced_tickets()),
+    }
 
 
 @app.patch("/api/support/{ticket_id}")
-async def api_update_support(ticket_id: int, body: StatusUpdate) -> dict[str, Any]:
+async def api_update_support(
+    ticket_id: int, body: StatusUpdate, background_tasks: BackgroundTasks
+) -> dict[str, Any]:
     ok = db.update_ticket_status(ticket_id, body.status)
     if not ok:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy ticket #{ticket_id}")
+    if settings.has_gsheet_config:
+        background_tasks.add_task(update_ticket_status_in_sheet, ticket_id, body.status)
     return {"status": "ok", "id": ticket_id, "ticket_status": body.status}
 
 
@@ -1493,26 +1527,57 @@ async def api_sync_sheets(scope: str = "all") -> dict[str, Any]:
     synced_tickets = 0
     failed = 0
     errors: list[str] = []
-    if scope in {"all", "orders"}:
-        for row in db.list_unsynced_orders():
-            res = await asyncio.to_thread(sync_order_to_sheet, row)
-            if res.get("synced"):
-                db.mark_order_synced(row["id"])
-                synced_orders += 1
+    async with _sync_sheets_lock:
+        if scope in {"all", "orders"}:
+            pending_orders = db.list_unsynced_orders()
+            if pending_orders and sync_order_to_sheet is _ORIG_SYNC_ORDER:
+                batch_res = await asyncio.to_thread(sync_orders_batch, pending_orders)
+                if batch_res.get("ok"):
+                    done_ids = list(batch_res.get("synced_ids") or []) + list(
+                        batch_res.get("skipped_ids") or []
+                    )
+                    for oid in done_ids:
+                        db.mark_order_synced(oid)
+                    synced_orders += len(done_ids)
+                else:
+                    failed += len(pending_orders)
+                    if len(errors) < 5:
+                        errors.append(batch_res.get("detail") or "Lỗi đồng bộ đơn hàng")
             else:
-                failed += 1
-                if len(errors) < 5:
-                    errors.append(f"Đơn #{row['id']}: {res.get('detail', 'Lỗi')}")
-    if scope in {"all", "support"}:
-        for row in db.list_unsynced_tickets():
-            res = await asyncio.to_thread(sync_support_to_sheet, row)
-            if res.get("synced"):
-                db.mark_ticket_synced(row["id"])
-                synced_tickets += 1
+                for row in pending_orders:
+                    res = await asyncio.to_thread(sync_order_to_sheet, row)
+                    if res.get("synced"):
+                        db.mark_order_synced(row["id"])
+                        synced_orders += 1
+                    else:
+                        failed += 1
+                        if len(errors) < 5:
+                            errors.append(f"Đơn #{row['id']}: {res.get('detail', 'Lỗi')}")
+        if scope in {"all", "support"}:
+            pending_tickets = db.list_unsynced_tickets()
+            if pending_tickets and sync_support_to_sheet is _ORIG_SYNC_SUPPORT:
+                batch_res = await asyncio.to_thread(sync_tickets_batch, pending_tickets)
+                if batch_res.get("ok"):
+                    done_ids = list(batch_res.get("synced_ids") or []) + list(
+                        batch_res.get("skipped_ids") or []
+                    )
+                    for tid in done_ids:
+                        db.mark_ticket_synced(tid)
+                    synced_tickets += len(done_ids)
+                else:
+                    failed += len(pending_tickets)
+                    if len(errors) < 5:
+                        errors.append(batch_res.get("detail") or "Lỗi đồng bộ hỗ trợ")
             else:
-                failed += 1
-                if len(errors) < 5:
-                    errors.append(f"Hỗ trợ #{row['id']}: {res.get('detail', 'Lỗi')}")
+                for row in pending_tickets:
+                    res = await asyncio.to_thread(sync_support_to_sheet, row)
+                    if res.get("synced"):
+                        db.mark_ticket_synced(row["id"])
+                        synced_tickets += 1
+                    else:
+                        failed += 1
+                        if len(errors) < 5:
+                            errors.append(f"Hỗ trợ #{row['id']}: {res.get('detail', 'Lỗi')}")
     if synced_orders == 0 and synced_tickets == 0 and failed == 0:
         ok = True
         message = "Tất cả đơn hàng và yêu cầu hỗ trợ đã đồng bộ Google Sheets."

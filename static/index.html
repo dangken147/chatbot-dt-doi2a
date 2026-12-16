@@ -2374,6 +2374,7 @@
       <div id="sub-history-orders" class="subpanel" role="tabpanel">
         <div class="card">
           <div class="card-head"><div><h2>Đơn hàng</h2><div class="hint" style="margin:2px 0 0;">Đơn mới tự đẩy lên tab DonHang nếu Google Sheets đã sẵn sàng.</div></div><button type="button" class="btn btn-sm" id="btnSyncSheets" onclick="syncPendingSheets(this)">Đồng bộ Google Sheets</button></div>
+          <div id="sheetsLastErr" class="hint" style="margin:-4px 0 10px; color:var(--danger);" hidden></div>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng đơn hàng">
             <table>
               <thead>
@@ -5384,6 +5385,19 @@
     async function loadOrdersAndSupport() {
       try {
         const [ord, sup] = await Promise.all([api("/api/orders"), api("/api/support")]);
+        const pendingCount = Number(ord.unsynced_count ?? (ord.items || []).filter(o => !o.sheet_synced).length) + Number(sup.unsynced_count ?? (sup.items || []).filter(t => !t.sheet_synced).length);
+        const syncBtn = document.getElementById("btnSyncSheets");
+        if (syncBtn) syncBtn.textContent = pendingCount > 0 ? `Đồng bộ Google Sheets (${pendingCount})` : "Đồng bộ Google Sheets";
+        const errEl = document.getElementById("sheetsLastErr");
+        if (errEl) {
+          if (ord.last_sheet_error) {
+            errEl.textContent = "Lỗi đồng bộ gần nhất: " + ord.last_sheet_error;
+            errEl.hidden = false;
+          } else {
+            errEl.textContent = "";
+            errEl.hidden = true;
+          }
+        }
         document.getElementById("ordersTbody").innerHTML = (ord.items || []).map(o => `
           <tr>
             <td data-label="#">#${o.id}</td>
@@ -5426,15 +5440,18 @@
     }
 
     async function syncPendingSheets(btn = null) {
-      return withButtonBusy(btn, async () => {
-        try {
-          const res = await api("/api/orders/sync-sheets", { method: "POST" });
-          await loadOrdersAndSupport();
-          toast(res.message, res.ok ? "ok" : "warn");
-        } catch (e) {
-          toast("Lỗi đồng bộ Google Sheets: " + e.message);
-        }
-      });
+      let res;
+      try {
+        res = await withButtonBusy(btn, async () => {
+          return await api("/api/orders/sync-sheets", { method: "POST" });
+        });
+      } catch (e) {
+        toast("Lỗi đồng bộ Google Sheets: " + e.message);
+        return;
+      }
+      if (!res) return;
+      await loadOrdersAndSupport();
+      toast(res.message, res.ok ? "ok" : "warn");
     }
 
     async function updateOrderStatus(id, status) {
