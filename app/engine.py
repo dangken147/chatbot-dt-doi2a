@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from typing import Any
@@ -69,6 +70,8 @@ from app.pricing import (
 from app.pronoun import apply_pronoun, resolve_pronoun, resolve_region
 from app.sheets_sync import sync_order_to_sheet, sync_support_to_sheet
 from app.vision import extract_product_from_image
+
+logger = logging.getLogger(__name__)
 
 
 class ChatEngine:
@@ -803,6 +806,12 @@ class ChatEngine:
                     if sheet_res.get("synced"):
                         self.db.mark_ticket_synced(ticket["id"])
                         ticket["sheet_synced"] = 1
+                    elif settings.has_gsheet_config:
+                        logger.warning(
+                            "Support ticket #%s Google Sheet sync failed: %s",
+                            ticket.get("id"),
+                            sheet_res.get("detail"),
+                        )
                     support_saved = ticket
             if matched_via_vision and len(clean_images) > 1:
                 reply += " Em đã kiểm tra ảnh đầu tiên; anh/chị cần tra thêm ảnh còn lại cứ gửi riêng từng ảnh giúp em nhé!"
@@ -870,6 +879,12 @@ class ChatEngine:
                 if sheet_res.get("synced"):
                     self.db.mark_order_synced(order_saved["id"])
                     order_saved["sheet_synced"] = 1
+                else:
+                    logger.warning(
+                        "Order #%s Google Sheet sync failed: %s",
+                        order_saved.get("id"),
+                        sheet_res.get("detail"),
+                    )
             customer_pronoun = resolve_pronoun(
                 customer_pronoun,
                 "",
@@ -1171,6 +1186,12 @@ class ChatEngine:
                         if sheet_res.get("synced"):
                             self.db.mark_ticket_synced(ticket["id"])
                             ticket["sheet_synced"] = 1
+                        elif settings.has_gsheet_config:
+                            logger.warning(
+                                "Support ticket #%s Google Sheet sync failed: %s",
+                                ticket.get("id"),
+                                sheet_res.get("detail"),
+                            )
                         support_saved = ticket
                     reply = draft
 
@@ -1528,6 +1549,12 @@ class ChatEngine:
                                 if sheet_res.get("synced"):
                                     self.db.mark_ticket_synced(ticket["id"])
                                     ticket["sheet_synced"] = 1
+                                elif settings.has_gsheet_config:
+                                    logger.warning(
+                                        "Support ticket #%s Google Sheet sync failed: %s",
+                                        ticket.get("id"),
+                                        sheet_res.get("detail"),
+                                    )
                                 support_saved = ticket
                         else:
                             matched_level = "exact"

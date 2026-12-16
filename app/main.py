@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -52,6 +53,7 @@ from app.llm_client import (
 )
 from app.pricing import VALID_SALES_CHANNELS, is_online_product
 from app.pronoun import VALID_PRONOUNS, VALID_REGIONS, inspect_region_signals
+from app.sheets_sync import sync_order_to_sheet, sync_support_to_sheet, test_gsheet_connection
 from app.vision import ALLOWED_IMAGE_MIMES, MAX_IMAGE_BYTES, extract_product_from_image
 from app.zalo_bot import (
     ZaloBotError,
@@ -1292,6 +1294,11 @@ async def api_test_zalo() -> dict[str, Any]:
     }
 
 
+@app.post("/api/settings/test-gsheet")
+async def api_test_gsheet() -> dict[str, Any]:
+    return await asyncio.to_thread(test_gsheet_connection)
+
+
 @app.post("/api/settings/zalo/set-webhook")
 async def api_set_zalo_webhook() -> dict[str, Any]:
     if not settings.has_zalo_webhook_config:
@@ -1464,6 +1471,65 @@ async def api_update_support(ticket_id: int, body: StatusUpdate) -> dict[str, An
     if not ok:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy ticket #{ticket_id}")
     return {"status": "ok", "id": ticket_id, "ticket_status": body.status}
+
+
+@app.post("/api/orders/sync-sheets")
+async def api_sync_sheets(scope: str = "all") -> dict[str, Any]:
+    if scope not in {"all", "orders", "support"}:
+        raise HTTPException(
+            status_code=400,
+            detail="scope phải là một trong: all, orders, support.",
+        )
+    if not settings.has_gsheet_config:
+        return {
+            "ok": False,
+            "synced_orders": 0,
+            "synced_tickets": 0,
+            "failed": 0,
+            "errors": [],
+            "message": "Chưa đủ cấu hình Google Sheets (cần GSHEET_ID và tệp credentials.json).",
+        }
+    synced_orders = 0
+    synced_tickets = 0
+    failed = 0
+    errors: list[str] = []
+    if scope in {"all", "orders"}:
+        for row in db.list_unsynced_orders():
+            res = await asyncio.to_thread(sync_order_to_sheet, row)
+            if res.get("synced"):
+                db.mark_order_synced(row["id"])
+                synced_orders += 1
+            else:
+                failed += 1
+                if len(errors) < 5:
+                    errors.append(f"Đơn #{row['id']}: {res.get('detail', 'Lỗi')}")
+    if scope in {"all", "support"}:
+        for row in db.list_unsynced_tickets():
+            res = await asyncio.to_thread(sync_support_to_sheet, row)
+            if res.get("synced"):
+                db.mark_ticket_synced(row["id"])
+                synced_tickets += 1
+            else:
+                failed += 1
+                if len(errors) < 5:
+                    errors.append(f"Hỗ trợ #{row['id']}: {res.get('detail', 'Lỗi')}")
+    if synced_orders == 0 and synced_tickets == 0 and failed == 0:
+        ok = True
+        message = "Tất cả đơn hàng và yêu cầu hỗ trợ đã đồng bộ Google Sheets."
+    elif failed == 0:
+        ok = True
+        message = f"Đã đồng bộ {synced_orders} đơn hàng và {synced_tickets} yêu cầu hỗ trợ lên Google Sheets."
+    else:
+        ok = False
+        message = f"Đã đồng bộ {synced_orders} đơn, {synced_tickets} hỗ trợ; lỗi {failed} mục: {errors[0]}"
+    return {
+        "ok": ok,
+        "synced_orders": synced_orders,
+        "synced_tickets": synced_tickets,
+        "failed": failed,
+        "errors": errors,
+        "message": message,
+    }
 
 
 @app.post("/api/eval/run")

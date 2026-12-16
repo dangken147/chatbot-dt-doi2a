@@ -819,6 +819,14 @@ class Database:
         with self._connect() as conn:
             conn.execute("UPDATE orders SET sheet_synced = 1 WHERE id = ?", (order_id,))
 
+    def list_unsynced_orders(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM orders WHERE sheet_synced = 0 ORDER BY id ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def create_support_ticket(self, ticket: dict[str, Any]) -> dict[str, Any]:
         created_at = now_iso()
         with self._connect() as conn:
@@ -858,6 +866,14 @@ class Database:
     def mark_ticket_synced(self, ticket_id: int) -> None:
         with self._connect() as conn:
             conn.execute("UPDATE support_tickets SET sheet_synced = 1 WHERE id = ?", (ticket_id,))
+
+    def list_unsynced_tickets(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM support_tickets WHERE sheet_synced = 0 ORDER BY id ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def save_eval_run(self, summary: dict[str, Any]) -> int:
         with self._connect() as conn:

@@ -127,6 +127,24 @@ def is_masked_value(value: str | None) -> bool:
     return bool(value and "••••" in value)
 
 
+def normalize_gsheet_id(raw: str) -> str:
+    """Chuẩn hóa GSHEET_ID: nhận nguyên link Google Sheet hoặc ID trần."""
+    s = (raw or "").strip()
+    m = re.search(r"/spreadsheets/d/([A-Za-z0-9_-]+)", s)
+    return m.group(1) if m else s
+
+
+def _read_gsheet_service_email(path: Path) -> str:
+    """Đọc an toàn client_email từ tệp Service Account JSON (không bao giờ lộ khóa)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("client_email") or "").strip()
+
+
 class Settings:
     """Đọc cấu hình từ biến môi trường (.env)."""
 
@@ -177,7 +195,7 @@ class Settings:
         ).strip()
         self.zalo_bot_webhook_url: str = os.getenv("ZALO_BOT_WEBHOOK_URL", "").strip()
 
-        self.gsheet_id: str = os.getenv("GSHEET_ID", "").strip()
+        self.gsheet_id: str = normalize_gsheet_id(os.getenv("GSHEET_ID", ""))
         self.gsheet_creds_path: Path = BASE_DIR / os.getenv(
             "GSHEET_CREDS_PATH", "credentials.json"
         ).strip()
@@ -311,6 +329,8 @@ class Settings:
             if str(self.gsheet_creds_path).startswith(str(BASE_DIR))
             else str(self.gsheet_creds_path),
             "GSHEET_CONFIGURED": self.has_gsheet_config,
+            "GSHEET_CREDS_EXISTS": self.gsheet_creds_path.exists(),
+            "GSHEET_SERVICE_EMAIL": _read_gsheet_service_email(self.gsheet_creds_path),
             "ZALO_BOT_TOKEN": mask_secret(self.zalo_bot_token),
             "ZALO_BOT_TOKEN_SET": bool(self.zalo_bot_token),
             "ZALO_BOT_WEBHOOK_SECRET": mask_secret(self.zalo_bot_webhook_secret),
@@ -327,6 +347,10 @@ class Settings:
             ),
             "APP_PORT": self.app_port,
         }
+
+    def to_public_dict(self) -> dict[str, Any]:
+        """Alias công khai cho cấu hình an toàn (không chứa bí mật)."""
+        return self.to_safe_dict()
 
 
 settings = Settings()
@@ -383,6 +407,8 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
             resolved = (BASE_DIR / cand_path).resolve()
             if not resolved.is_relative_to(BASE_DIR.resolve()):
                 raise ValueError("GSHEET_CREDS_PATH không được vượt ra ngoài thư mục dự án.")
+        elif k == "GSHEET_ID":
+            val_str = normalize_gsheet_id(val_str)
 
         filtered[k] = val_str
 

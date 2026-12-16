@@ -2373,7 +2373,7 @@
       <!-- Subpanel 5.2: Đơn & Hỗ trợ -->
       <div id="sub-history-orders" class="subpanel" role="tabpanel">
         <div class="card">
-          <h2>Đơn hàng</h2>
+          <div class="card-head"><div><h2>Đơn hàng</h2><div class="hint" style="margin:2px 0 0;">Đơn mới tự đẩy lên tab DonHang nếu Google Sheets đã sẵn sàng.</div></div><button type="button" class="btn btn-sm" id="btnSyncSheets" onclick="syncPendingSheets(this)">Đồng bộ Google Sheets</button></div>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng đơn hàng">
             <table>
               <thead>
@@ -4514,7 +4514,8 @@
       const metaOk = Boolean(s.META_VERIFY_TOKEN && (s.META_PAGE_ACCESS_TOKEN_SET || s.META_PAGE_ACCESS_TOKEN));
       const metaHmac = Boolean(s.META_APP_SECRET_SET || s.META_APP_SECRET);
       const zaloOk = Boolean(s.ZALO_BOT_CONFIGURED || ((s.ZALO_BOT_TOKEN_SET || s.ZALO_BOT_TOKEN) && (s.ZALO_BOT_WEBHOOK_SECRET_SET || s.ZALO_BOT_WEBHOOK_SECRET) && s.ZALO_BOT_WEBHOOK_URL));
-      const sheetOk = Boolean(s.GSHEET_CONFIGURED || s.GSHEET_ID);
+      const sheetReady = Boolean(s.GSHEET_CONFIGURED);
+      const sheetPartial = Boolean(s.GSHEET_ID && !sheetReady);
 
       const cards = [
         {
@@ -4554,10 +4555,14 @@
         },
         {
           key: "storage", title: "Google Sheets & Bộ nhớ", desc: "Đồng bộ đơn bất đồng bộ & Auto-Compact",
-          tone: sheetOk ? "ok" : "muted",
-          badge: sheetOk ? "Sheets đã nối" : "Chưa nối Sheets",
-          lines: [`Auto-Compact: sau ${s.COMPACT_AFTER_MESSAGES ?? 6} tin (giữ ${s.COMPACT_KEEP_RECENT ?? 4})`, `Sheet ID: ${s.GSHEET_ID ? s.GSHEET_ID : "Chưa đặt"}`],
-          testFn: "",
+          tone: sheetReady ? "ok" : (sheetPartial ? "warn" : "muted"),
+          badge: sheetReady ? "Sheets sẵn sàng" : (sheetPartial ? "Thiếu credentials.json" : "Chưa nối Sheets"),
+          lines: [
+            `Auto-Compact: sau ${s.COMPACT_AFTER_MESSAGES ?? 6} tin (giữ ${s.COMPACT_KEEP_RECENT ?? 4})`,
+            `Sheet ID: ${s.GSHEET_ID ? s.GSHEET_ID : "Chưa đặt"}`,
+            `Khóa JSON: ${s.GSHEET_CREDS_EXISTS ? (s.GSHEET_SERVICE_EMAIL || s.GSHEET_CREDS_PATH || "credentials.json") : "Thiếu " + (s.GSHEET_CREDS_PATH || "credentials.json")}`,
+          ],
+          testFn: "testGsheetConn()",
         },
       ];
 
@@ -4662,14 +4667,21 @@
       } else if (key === "storage") {
         title = "Google Sheets &amp; Bộ nhớ hội thoại";
         sub = "Ngưỡng nén tin cũ (Auto-Compact) và đồng bộ đơn hàng.";
-        testKey = "";
+        testKey = "storage";
+        const credsPath = s.GSHEET_CREDS_PATH || "credentials.json";
+        const credsBlock = s.GSHEET_CREDS_EXISTS
+          ? (s.GSHEET_SERVICE_EMAIL
+              ? `<div class="hint">Đã thấy tệp khóa <strong>${esc(credsPath)}</strong> · Service Account: <strong>${esc(s.GSHEET_SERVICE_EMAIL)}</strong>. Hãy Share Google Sheet cho email này với quyền Editor (Người chỉnh sửa). Tự động tạo tab <code>DonHang</code> và <code>CanHoTro</code> khi đồng bộ lần đầu.</div>`
+              : `<div class="hint">Đã thấy tệp khóa <strong>${esc(credsPath)}</strong> nhưng chưa đọc được <code>client_email</code>. Hãy kiểm tra tệp JSON Service Account.</div>`)
+          : `<div class="hint">Chưa thấy tệp <strong>${esc(credsPath)}</strong>. Hãy đặt JSON Service Account của Google Cloud tại thư mục gốc dự án với đúng tên tệp, sau đó Share Google Sheet cho <code>client_email</code> của tệp với quyền Editor (Người chỉnh sửa).</div>`;
         fieldsHtml =
           `<div class="grid-2">` +
             _textInputHtml("COMPACT_AFTER_MESSAGES", "setCompactAfter", "Tự nén sau (tin · 0 = tắt)", "6", "number", "4B: 6 · 7–14B: 10–12 · Lớn: 20+") +
             _textInputHtml("COMPACT_KEEP_RECENT", "setCompactKeep", "Giữ gần nhất (tin)", "4", "number", "Mặc định 4 tin (2 lượt)") +
           `</div>` +
           `<div class="section-divider"><h3>Google Sheets (Tùy chọn)</h3>` +
-            _textInputHtml("GSHEET_ID", "setGsheetId", "Spreadsheet ID", "ID giữa /d/ và /edit") +
+            _textInputHtml("GSHEET_ID", "setGsheetId", "Spreadsheet ID", "ID giữa /d/ và /edit (có thể dán nguyên link)") +
+            credsBlock +
           `</div>`;
       }
 
@@ -4719,6 +4731,7 @@
       else if (key === "vision") await testVisionConn();
       else if (key === "meta") await testMetaConn();
       else if (key === "zalo") await testZaloConn();
+      else if (key === "storage") await testGsheetConn();
     }
 
     async function loadSettings() {
@@ -4877,6 +4890,17 @@
       }
     }
 
+    async function testGsheetConn() {
+      const el = document.getElementById("connTestResult");
+      if (el) el.textContent = "Đang kiểm tra Google Sheets...";
+      try {
+        const res = await api("/api/settings/test-gsheet", { method: "POST" });
+        _setConnTestResult("storage", res);
+      } catch (e) {
+        renderLoadError("connTestResult", e.message, () => testGsheetConn());
+      }
+    }
+
     async function testAllConns() {
       await Promise.all([
         testLlmConn("openai"),
@@ -4884,8 +4908,9 @@
         testVisionConn(),
         testMetaConn(),
         testZaloConn(),
+        testGsheetConn(),
       ]);
-      const keys = ["openai", "upbase", "vision", "meta", "zalo"];
+      const keys = ["openai", "upbase", "vision", "meta", "zalo", "storage"];
       const okCount = keys.filter(k => state.connStatuses[k]?.ok).length;
       const el = document.getElementById("connTestResult");
       if (el) {
@@ -5370,6 +5395,7 @@
               <select onchange="updateOrderStatus(${o.id}, this.value)" style="width:auto; padding:4px 8px; font-size:13px;">
                 ${["Mới", "Đã xác nhận", "Đang giao", "Hoàn tất", "Hủy"].map(s => `<option value="${s}" ${o.status === s ? "selected" : ""}>${s}</option>`).join("")}
               </select>
+              <div style="margin-top:4px;"><span class="badge ${o.sheet_synced ? "badge-ok" : "badge-muted"}">${o.sheet_synced ? "Đã lên Sheet" : "Chưa lên Sheet"}</span></div>
             </td>
             <td data-label="Thao tác">
               <button type="button" class="btn btn-icon btn-sm btn-danger" onclick="deleteOrder(${o.id})" title="Xóa đơn" aria-label="Xóa đơn #${o.id}">${IC.trash}</button>
@@ -5388,6 +5414,7 @@
               <select onchange="updateTicketStatus(${t.id}, this.value)" style="width:auto; padding:4px 8px; font-size:13px;">
                 ${["Chờ xử lý", "Đang hỗ trợ", "Đã xong"].map(s => `<option value="${s}" ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}
               </select>
+              <div style="margin-top:4px;"><span class="badge ${t.sheet_synced ? "badge-ok" : "badge-muted"}">${t.sheet_synced ? "Đã lên Sheet" : "Chưa lên Sheet"}</span></div>
             </td>
           </tr>
         `).join("") || '<tr><td colspan="6" class="empty-cell">Chưa có yêu cầu hỗ trợ nào.</td></tr>';
@@ -5396,6 +5423,18 @@
         renderLoadError("supportTbody", e.message, () => loadOrdersAndSupport(), 6);
         toast("Không tải được Đơn hàng / Hỗ trợ: " + e.message);
       }
+    }
+
+    async function syncPendingSheets(btn = null) {
+      return withButtonBusy(btn, async () => {
+        try {
+          const res = await api("/api/orders/sync-sheets", { method: "POST" });
+          await loadOrdersAndSupport();
+          toast(res.message, res.ok ? "ok" : "warn");
+        } catch (e) {
+          toast("Lỗi đồng bộ Google Sheets: " + e.message);
+        }
+      });
     }
 
     async function updateOrderStatus(id, status) {
