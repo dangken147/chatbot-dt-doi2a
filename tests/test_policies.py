@@ -98,6 +98,15 @@ def test_extract_policy_excerpt_targets_matching_clauses():
     assert "info@dtvietnam.com" in ex_priv or "0833 83 11 83" in ex_priv
 
 
+def test_index_html_policy_listeners_are_wired_to_policy_groups_host():
+    html = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text(encoding="utf-8")
+    assert 'id="policyGroupsHost"' in html
+    assert "policyAccordion" not in html
+    assert 'document.getElementById("policyGroupsHost")' in html
+    assert 'input[data-pol-toggle]' in html
+    assert 'textarea[data-pol-input]' in html
+
+
 def test_policies_api_roundtrip_and_shipping_sync(policy_client):
     client, _ = policy_client
     r_get = client.get("/api/policies")

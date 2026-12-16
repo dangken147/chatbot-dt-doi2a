@@ -1047,23 +1047,64 @@
       overflow-x: auto;
       margin: 10px 0 0;
     }
-    .toast {
+    .toast-stack {
       position: fixed;
-      right: 18px;
-      bottom: 18px;
+      inset: auto 18px 18px auto;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      overflow: visible;
+      width: fit-content;
+      max-width: calc(100vw - 24px);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 1000;
+      pointer-events: none;
+    }
+    .toast-stack:popover-open { display: flex; }
+    .toast-stack[popover]:not(:popover-open) { display: none; }
+    .toast-item {
+      pointer-events: auto;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      max-width: min(420px, calc(100vw - 24px));
       background: var(--text);
       color: #ffffff;
-      padding: 10px 15px;
+      padding: 10px 10px 10px 15px;
       border-radius: 8px;
+      border-left: 4px solid #94a3b8;
       font-size: 13.5px;
       font-weight: 500;
       box-shadow: 0 8px 24px rgba(0,0,0,0.18);
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 0.18s;
-      z-index: 1000;
+      animation: toastIn 0.18s ease;
     }
-    .toast.show { opacity: 1; }
+    .toast-item.toast-ok { border-left-color: #4ade80; }
+    .toast-item.toast-warn { border-left-color: #fbbf24; }
+    .toast-item.toast-err { border-left-color: #f87171; }
+    .toast-item.toast-info { border-left-color: #7dd3fc; }
+    .toast-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .toast-close {
+      flex-shrink: 0;
+      border: 0;
+      background: transparent;
+      color: #cbd5e1;
+      font: inherit;
+      font-size: 18px;
+      line-height: 1;
+      padding: 0 4px;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+    .toast-close:hover { color: #ffffff; }
+    .toast-close:focus-visible { outline: 2px solid #ffffff; outline-offset: 1px; }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
 
     /* Integration Hub + Drawer (Tab 4 API) */
     .btn-zalo { background: var(--zalo); color: #ffffff; border-color: var(--zalo); }
@@ -1114,7 +1155,7 @@
     .hub-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .hub-card-status { font-size: 12px; display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
     .hub-card-status-msg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .hub-card-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 2px; }
+    .hub-card-foot { margin-top: auto; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-top: 2px; }
     .secret-wrap { display: flex; gap: 6px; align-items: stretch; }
     .secret-wrap input { flex: 1; min-inline-size: 0; }
     .inline-status { margin-top: 10px; padding: 8px 11px; border-radius: 8px; background: var(--surface-2); font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -1132,8 +1173,8 @@
     .drawer-head { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
     .drawer-head h2 { margin: 0; font-size: 16px; font-weight: 700; }
     .drawer-body { flex: 1; padding: 16px 18px; overflow-y: auto; overscroll-behavior: contain; }
-    .drawer-foot { padding: 12px 18px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #fafbfc; }
-    @media (pointer: coarse) { #tab-api .btn, #apiConfigDrawer .btn { min-block-size: 38px; min-inline-size: 38px; } }
+    .drawer-foot { padding: 12px 18px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; background: #fafbfc; }
+    @media (pointer: coarse) { #tab-api .btn, #apiConfigDrawer .btn { min-block-size: 44px; min-inline-size: 44px; } }
 
     /* Modal (Native <dialog>) */
     dialog.modal {
@@ -1148,6 +1189,10 @@
       box-shadow: 0 18px 40px rgba(0,0,0,0.22);
     }
     dialog.modal:modal { overscroll-behavior: contain; }
+    dialog.confirm-modal { width: min(440px, calc(100vw - 32px)); }
+    .confirm-modal h2 { margin: 0 0 8px; font-size: 17px; font-weight: 700; }
+    .confirm-modal p { margin: 0 0 16px; color: var(--muted); }
+    .confirm-modal .btn-row { justify-content: flex-end; }
     .mode-fieldset {
       border: 0;
       padding: 0;
@@ -1611,7 +1656,10 @@
       body.sidebar-collapsed .nav-count { display: block; }
       body.sidebar-collapsed .nav-btn { justify-content: space-between; padding: 10px 11px; }
       body.sidebar-collapsed .nav-label { gap: 9px; }
-      .nav { flex-direction: row; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+      .nav {
+        flex-direction: row; overflow-x: auto; overscroll-behavior-x: contain;
+        scrollbar-width: thin; scroll-padding-inline: 16px;
+      }
       .nav-btn { white-space: nowrap; flex-shrink: 0; }
       .main { padding: 14px 16px 28px; }
       .grid-2, .grid-3, .chat-layout, .promo-layout, .promo-stats { grid-template-columns: 1fr; }
@@ -1631,6 +1679,25 @@
       .btn, .btn-sm, .subtab-btn, .nav-btn, .seg-btn {
         min-block-size: 44px;
       }
+    }
+    .embed-frame {
+      width: 100%;
+      border: 0;
+      display: block;
+      background: var(--surface);
+      height: clamp(460px, calc(100dvh - 170px), 920px);
+    }
+    @media (max-width: 960px) {
+      .embed-frame { height: clamp(460px, 75dvh, 760px); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .sidebar, .toast-item, .btn, .btn-sm, .btn-icon, .subtab-btn, .nav-btn, .seg-btn, .toggle-chip {
+        transition: none;
+      }
+      .toast-item, .chat-send-spinner {
+        animation: none;
+      }
+      .chat-send-spinner { opacity: 0.75; }
     }
   </style>
 </head>
@@ -1678,7 +1745,7 @@
     </div>
 
     <nav class="nav" aria-label="8 phân hệ quản trị">
-      <button class="nav-btn active" data-tab="context" onclick="switchTab('context')" title="Context">
+      <button class="nav-btn active" data-tab="context" aria-current="page" onclick="switchTab('context')" title="Context">
         <span class="nav-label"><svg class="ic"><use href="#i-book"/></svg><span class="nav-text">Context</span></span>
         <span class="nav-count" id="cntQa">0</span>
       </button>
@@ -1740,19 +1807,19 @@
         </div>
       </div>
 
-      <div class="subtabs">
-        <button class="subtab-btn active" onclick="switchSubtab('context', 'identity', this)">Danh xưng & Hồ sơ</button>
-        <button class="subtab-btn" onclick="switchSubtab('context', 'qa', this)">Kho Q&A</button>
-        <button class="subtab-btn" onclick="switchSubtab('context', 'prompt', this)">System Prompt</button>
+      <div class="subtabs" role="tablist" aria-label="Phân mục Context">
+        <button type="button" role="tab" aria-selected="true" tabindex="0" class="subtab-btn active" data-sub="identity" onclick="switchSubtab('context', 'identity', this)">Danh xưng & Hồ sơ</button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="qa" onclick="switchSubtab('context', 'qa', this)">Kho Q&A</button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="prompt" onclick="switchSubtab('context', 'prompt', this)">System Prompt</button>
       </div>
 
       <!-- Subpanel 1.1 -->
-      <div id="sub-context-identity" class="subpanel active">
+      <div id="sub-context-identity" class="subpanel active" role="tabpanel">
         <div class="grid-2">
           <div class="card">
             <div class="card-head">
               <h2>Danh xưng & Văn phong</h2>
-              <button class="btn btn-primary" onclick="saveIdentity()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
+              <button class="btn btn-primary" onclick="saveIdentity(this)"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
             </div>
             <div class="field">
               <label for="idBrandName">Tên thương hiệu</label>
@@ -1788,7 +1855,7 @@
                 <h2>Hồ sơ công ty (JSON)</h2>
                 <span class="badge badge-ok" id="companyJsonStatus" role="status" aria-live="polite">JSON hợp lệ</span>
               </div>
-              <button class="btn btn-primary" onclick="saveCompany()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
+              <button class="btn btn-primary" onclick="saveCompany(this)"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
             </div>
             <div class="field" style="margin-bottom:0;">
               <textarea id="companyJson" oninput="validateCompanyJsonLive()" style="min-height: 410px; font-family: Consolas, monospace; font-size: 13px;"></textarea>
@@ -1799,7 +1866,7 @@
       </div>
 
       <!-- Subpanel 1.2: Kho Q&A -->
-      <div id="sub-context-qa" class="subpanel">
+      <div id="sub-context-qa" class="subpanel" role="tabpanel">
         <div class="card">
           <div class="toolbar">
             <div class="toolbar-left">
@@ -1850,12 +1917,12 @@
       </div>
 
       <!-- Subpanel 1.3: System Prompt -->
-      <div id="sub-context-prompt" class="subpanel">
+      <div id="sub-context-prompt" class="subpanel" role="tabpanel">
         <div class="grid-2">
           <div class="card">
             <div class="card-head">
               <h2>Soạn System Prompt</h2>
-              <button class="btn btn-primary" onclick="saveNewPrompt()"><svg class="ic"><use href="#i-save"/></svg>Lưu phiên bản</button>
+              <button class="btn btn-primary" onclick="saveNewPrompt(this)"><svg class="ic"><use href="#i-save"/></svg>Lưu phiên bản</button>
             </div>
             <div class="field">
               <label for="promptLabel">Nhãn phiên bản</label>
@@ -1939,7 +2006,7 @@
         <div class="btn-row">
           <span id="promoDirtyBadge" class="badge badge-warn" hidden>Có thay đổi chưa lưu</span>
           <button class="btn" type="button" id="btnPromoRestore" onclick="loadPromotions(true)"><svg class="ic"><use href="#i-rotate"/></svg>Khôi phục đã lưu</button>
-          <button class="btn btn-primary" type="button" id="btnPromoSave" onclick="savePromotions()"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
+          <button class="btn btn-primary" type="button" id="btnPromoSave" onclick="savePromotions(this)"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
         </div>
       </div>
 
@@ -2128,7 +2195,7 @@
         <div class="btn-row">
           <span id="policyDirtyBadge" class="badge badge-warn" hidden>Có thay đổi chưa lưu</span>
           <button class="btn" type="button" onclick="loadPolicies(true)"><svg class="ic"><use href="#i-rotate"/></svg>Khôi phục đã lưu</button>
-          <button class="btn btn-primary" type="button" onclick="savePolicies()"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
+          <button class="btn btn-primary" type="button" onclick="savePolicies(this)"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
         </div>
       </div>
 
@@ -2152,7 +2219,7 @@
         </div>
         <div class="btn-row">
           <span id="apiDirtyBadge" class="badge badge-warn" hidden>Có thay đổi chưa lưu</span>
-          <button type="button" class="btn btn-primary" onclick="saveSettings()"><svg class="ic" aria-hidden="true"><use href="#i-save"/></svg>Lưu cấu hình</button>
+          <button type="button" class="btn btn-primary" onclick="saveSettings(this)"><svg class="ic" aria-hidden="true"><use href="#i-save"/></svg>Lưu cấu hình</button>
         </div>
       </div>
 
@@ -2175,7 +2242,7 @@
       <div id="connTestResult" role="status" aria-live="polite"></div>
       <div class="hub-grid" id="apiHubGrid"></div>
 
-      <dialog id="apiConfigDrawer" class="drawer" aria-labelledby="apiDrawerTitle">
+      <dialog id="apiConfigDrawer" class="drawer" closedby="any" aria-labelledby="apiDrawerTitle">
         <div class="drawer-inner">
           <div class="drawer-head">
             <div>
@@ -2208,10 +2275,10 @@
       <div class="history-topbar">
         <div class="history-topbar-left">
           <h1>Lịch sử chat &amp; Vận hành</h1>
-          <div class="subtabs">
-            <button class="subtab-btn active" onclick="switchSubtab('history', 'chats', this)">Hội thoại</button>
-            <button class="subtab-btn" onclick="switchSubtab('history', 'orders', this)">Đơn &amp; Hỗ trợ</button>
-            <button class="subtab-btn" onclick="switchSubtab('history', 'eval', this)">Auto-Eval</button>
+          <div class="subtabs" role="tablist" aria-label="Phân mục Lịch sử chat">
+            <button type="button" role="tab" aria-selected="true" tabindex="0" class="subtab-btn active" data-sub="chats" onclick="switchSubtab('history', 'chats', this)">Hội thoại</button>
+            <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="orders" onclick="switchSubtab('history', 'orders', this)">Đơn &amp; Hỗ trợ</button>
+            <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="eval" onclick="switchSubtab('history', 'eval', this)">Auto-Eval</button>
           </div>
         </div>
         <div class="history-topbar-right">
@@ -2227,7 +2294,7 @@
       </div>
 
       <!-- Subpanel 5.1: Hội thoại -->
-      <div id="sub-history-chats" class="subpanel active">
+      <div id="sub-history-chats" class="subpanel active" role="tabpanel">
         <div class="chat-layout">
           <aside class="conv-list" aria-label="Danh sách khách hàng">
             <div class="conv-head">
@@ -2266,7 +2333,7 @@
                 </button>
               </div>
             </div>
-            <div id="compactSummaryBar" class="compact-summary-strip" title="Bấm để mở rộng / thu gọn tóm tắt ngữ cảnh"></div>
+            <div id="compactSummaryBar" class="compact-summary-strip" role="button" tabindex="0" aria-expanded="false" title="Bấm để mở rộng / thu gọn tóm tắt ngữ cảnh"></div>
 
             <div class="chat-log" id="chatLog">
               <div class="empty-cell">Chọn khách bên trái hoặc tạo luồng test để nhắn thử.</div>
@@ -2304,7 +2371,7 @@
       </div>
 
       <!-- Subpanel 5.2: Đơn & Hỗ trợ -->
-      <div id="sub-history-orders" class="subpanel">
+      <div id="sub-history-orders" class="subpanel" role="tabpanel">
         <div class="card">
           <h2>Đơn hàng</h2>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng đơn hàng">
@@ -2346,7 +2413,7 @@
       </div>
 
       <!-- Subpanel 5.3: Auto-Eval -->
-      <div id="sub-history-eval" class="subpanel">
+      <div id="sub-history-eval" class="subpanel" role="tabpanel">
         <div class="card">
           <div class="card-head">
             <div>
@@ -2391,7 +2458,7 @@
             Bật chuyển vùng động
           </label>
           <button type="button" class="btn" onclick="resetRegionRules()"><svg class="ic"><use href="#i-rotate"/></svg>Khôi phục mặc định</button>
-          <button type="button" class="btn btn-primary" onclick="saveRegionRules()"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
+          <button type="button" class="btn btn-primary" onclick="saveRegionRules(this)"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
         </div>
       </div>
 
@@ -2448,14 +2515,14 @@
 
       <div class="card">
         <h2>Bộ từ khóa & Sắc thái 3 miền</h2>
-        <div class="subtabs" role="tablist">
-          <button type="button" class="subtab-btn active" onclick="switchSubtab('region','bac',this)">Miền Bắc</button>
-          <button type="button" class="subtab-btn" onclick="switchSubtab('region','trung',this)">Miền Trung</button>
-          <button type="button" class="subtab-btn" onclick="switchSubtab('region','nam',this)">Miền Nam</button>
-          <button type="button" class="subtab-btn" onclick="switchSubtab('region','noise',this)">Từ loại trừ</button>
+        <div class="subtabs" role="tablist" aria-label="Phân mục Vùng miền">
+          <button type="button" role="tab" aria-selected="true" tabindex="0" class="subtab-btn active" data-sub="bac" onclick="switchSubtab('region','bac',this)">Miền Bắc</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="trung" onclick="switchSubtab('region','trung',this)">Miền Trung</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="nam" onclick="switchSubtab('region','nam',this)">Miền Nam</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="noise" onclick="switchSubtab('region','noise',this)">Từ loại trừ</button>
         </div>
 
-        <div id="sub-region-bac" class="subpanel active">
+        <div id="sub-region-bac" class="subpanel active" role="tabpanel">
           <div class="grid-2">
             <div class="field">
               <label for="regBacKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
@@ -2478,7 +2545,7 @@
           </div>
         </div>
 
-        <div id="sub-region-trung" class="subpanel">
+        <div id="sub-region-trung" class="subpanel" role="tabpanel">
           <div class="grid-2">
             <div class="field">
               <label for="regTrungKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
@@ -2501,7 +2568,7 @@
           </div>
         </div>
 
-        <div id="sub-region-nam" class="subpanel">
+        <div id="sub-region-nam" class="subpanel" role="tabpanel">
           <div class="grid-2">
             <div class="field">
               <label for="regNamKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
@@ -2524,7 +2591,7 @@
           </div>
         </div>
 
-        <div id="sub-region-noise" class="subpanel">
+        <div id="sub-region-noise" class="subpanel" role="tabpanel">
           <div class="field">
             <label for="regNoise">Cụm từ loại trừ trước khi quét (chống nhầm từ ghép như nha khoa, nhà máy, trung tâm...)</label>
             <textarea id="regNoise" style="min-height:110px;"></textarea>
@@ -2548,20 +2615,20 @@
         </a>
       </div>
 
-      <div class="subtabs">
-        <button class="subtab-btn active" data-sub="flow" onclick="switchGraphSubtab('flow', this)">Sơ đồ 6 Luồng (Live)</button>
-        <button class="subtab-btn" data-sub="aimap" onclick="switchGraphSubtab('aimap', this)">Sơ đồ AI &amp; Cấu hình</button>
+      <div class="subtabs" role="tablist" aria-label="Phân mục Graph">
+        <button type="button" role="tab" aria-selected="true" tabindex="0" class="subtab-btn active" data-sub="flow" onclick="switchGraphSubtab('flow', this)">Sơ đồ 6 Luồng (Live)</button>
+        <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="aimap" onclick="switchGraphSubtab('aimap', this)">Sơ đồ AI &amp; Cấu hình</button>
       </div>
 
-      <div id="sub-graph-flow" class="subpanel active">
+      <div id="sub-graph-flow" class="subpanel active" role="tabpanel">
         <div class="card" style="padding:0; overflow:hidden; margin-bottom:0;">
-          <iframe id="graphFrame" src="/graph?embed=1" title="Live Execution Graph" style="width:100%; height:clamp(460px, calc(100dvh - 160px), 860px); border:0; display:block; background:#ffffff;"></iframe>
+          <iframe id="graphFrame" class="embed-frame" src="/graph?embed=1" title="Live Execution Graph"></iframe>
         </div>
       </div>
 
-      <div id="sub-graph-aimap" class="subpanel">
+      <div id="sub-graph-aimap" class="subpanel" role="tabpanel">
         <div class="card" style="padding:0; overflow:hidden; margin-bottom:0;">
-          <iframe id="aiMapFrame" src="/ai-map?embed=1" title="Sơ đồ AI &amp; Cấu hình Live" style="width:100%; height:clamp(460px, calc(100dvh - 160px), 860px); border:0; display:block; background:#ffffff;"></iframe>
+          <iframe id="aiMapFrame" class="embed-frame" src="/ai-map?embed=1" title="Sơ đồ AI &amp; Cấu hình Live"></iframe>
         </div>
       </div>
     </section>
@@ -2623,7 +2690,7 @@
       </div>
     </div>
     <div class="btn-row">
-      <button type="button" class="btn btn-primary" onclick="saveQaItem()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
+      <button type="button" class="btn btn-primary" onclick="saveQaItem(this)"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
       <button type="button" class="btn" onclick="closeModal('qaModal')">Hủy</button>
     </div>
   </dialog>
@@ -2733,12 +2800,24 @@
       <textarea id="mSkuNotes"></textarea>
     </div>
     <div class="btn-row">
-      <button type="button" class="btn btn-primary" onclick="saveSkuItem()"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
+      <button type="button" class="btn btn-primary" onclick="saveSkuItem(this)"><svg class="ic"><use href="#i-save"/></svg>Lưu</button>
       <button type="button" class="btn" onclick="closeModal('skuModal')">Hủy</button>
     </div>
   </dialog>
 
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <dialog class="modal confirm-modal" id="confirmModal" closedby="any" aria-labelledby="confirmModalTitle">
+    <form method="dialog">
+      <h2 id="confirmModalTitle">Xác nhận</h2>
+      <p id="confirmModalMsg"></p>
+      <div class="btn-row">
+        <button type="submit" value="cancel" class="btn" autofocus>Hủy</button>
+        <button type="submit" value="confirm" id="confirmModalOkBtn" class="btn btn-primary">Xác nhận</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast-stack" id="toastStack" popover="manual" role="region" aria-label="Thông báo hệ thống"></div>
+  <div class="sr-only" id="toastLive" aria-live="polite"></div>
 
   <script>
     const state = {
@@ -2755,6 +2834,10 @@
       policies: {},
       policyOpenKeys: new Set(),
       policyDirty: false,
+      identityDirty: false,
+      companyDirty: false,
+      promptDirty: false,
+      regionDirty: false,
       conversations: [],
       activeUserId: "",
       renderedUserId: "",
@@ -2863,13 +2946,105 @@
       }
     }
 
-    let _toastTimer = null;
-    function toast(msg) {
-      const el = document.getElementById("toast");
-      el.textContent = msg;
-      el.classList.add("show");
-      clearTimeout(_toastTimer);
-      _toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
+    const TOAST_MAX_VISIBLE = 4;
+    function _toastResolveType(type, msg) {
+      if (type && type !== "auto") return type;
+      const m = String(msg || "");
+      if (/^(Lỗi|Không |Chưa |Sai )/.test(m)) return "err";
+      if (/^(Đã |Lưu |Khôi phục |Auto-Eval)/.test(m)) return "ok";
+      return "info";
+    }
+    function toast(msg, type = "auto") {
+      const stack = document.getElementById("toastStack");
+      const live = document.getElementById("toastLive");
+      const textMsg = String(msg ?? "");
+      if (!stack) return;
+      const kind = _toastResolveType(type, textMsg);
+      if (typeof stack.showPopover === "function") {
+        try {
+          if (stack.matches(":popover-open")) stack.hidePopover();
+          stack.showPopover();
+        } catch {}
+      }
+      while (stack.children.length >= TOAST_MAX_VISIBLE) stack.firstElementChild.remove();
+      const item = document.createElement("div");
+      item.className = `toast-item toast-${kind}`;
+      item.setAttribute("role", kind === "err" || kind === "warn" ? "alert" : "status");
+      const text = document.createElement("span");
+      text.className = "toast-msg";
+      text.textContent = textMsg;
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "toast-close";
+      closeBtn.setAttribute("aria-label", "Đóng thông báo");
+      closeBtn.textContent = "×";
+      item.append(text, closeBtn);
+      const duration = (kind === "warn" || kind === "err") ? 6500 : 4000;
+      let timer = null;
+      let remaining = duration;
+      let startedAt = 0;
+      const dismiss = () => {
+        clearTimeout(timer);
+        timer = null;
+        if (!item.isConnected) return;
+        item.remove();
+        if (!stack.children.length && typeof stack.hidePopover === "function") {
+          try { if (stack.matches(":popover-open")) stack.hidePopover(); } catch {}
+        }
+      };
+      const startTimer = () => {
+        startedAt = Date.now();
+        timer = setTimeout(dismiss, remaining);
+      };
+      const pauseTimer = () => {
+        if (!timer) return;
+        clearTimeout(timer);
+        timer = null;
+        remaining = Math.max(0, remaining - (Date.now() - startedAt));
+      };
+      const resumeTimer = () => { if (!timer) startTimer(); };
+      closeBtn.addEventListener("click", dismiss);
+      item.addEventListener("mouseenter", pauseTimer);
+      item.addEventListener("mouseleave", resumeTimer);
+      item.addEventListener("focusin", pauseTimer);
+      item.addEventListener("focusout", resumeTimer);
+      stack.appendChild(item);
+      startTimer();
+      if (typeof window.ariaNotify === "function") {
+        try { window.ariaNotify(textMsg); } catch {}
+      }
+      if (live) {
+        live.textContent = "";
+        setTimeout(() => { live.textContent = textMsg; }, 10);
+      }
+    }
+
+    function hasUnsavedChanges() {
+      return Boolean(
+        state.promoDirty || state.policyDirty || state.settingsDirty ||
+        state.identityDirty || state.companyDirty || state.promptDirty || state.regionDirty
+      );
+    }
+
+    window.addEventListener("beforeunload", ev => {
+      if (hasUnsavedChanges()) {
+        ev.preventDefault();
+        ev.returnValue = "";
+      }
+    });
+
+    async function withButtonBusy(btn, fn, busyText = "Đang lưu...") {
+      if (!btn) return await fn();
+      if (btn.disabled) return undefined;
+      const prevHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.textContent = busyText;
+      try {
+        return await fn();
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = prevHtml;
+      }
     }
 
     function esc(str) {
@@ -2892,20 +3067,42 @@
       return data;
     }
 
+    function _updateTabHash(tab, subtab = "") {
+      const nextHash = subtab ? `#tab=${encodeURIComponent(tab)}:${encodeURIComponent(subtab)}` : `#tab=${encodeURIComponent(tab)}`;
+      if (location.hash !== nextHash) history.replaceState(null, "", nextHash);
+    }
+
     function switchTab(tab, subtab = "") {
-      document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      if (!document.getElementById(`tab-${tab}`)) tab = "context";
+      let activeNavBtn = null;
+      document.querySelectorAll(".nav-btn").forEach(b => {
+        const active = b.dataset.tab === tab;
+        b.classList.toggle("active", active);
+        if (active) {
+          b.setAttribute("aria-current", "page");
+          activeNavBtn = b;
+        } else {
+          b.removeAttribute("aria-current");
+        }
+      });
+      if (activeNavBtn && window.matchMedia("(max-width: 960px)").matches) {
+        activeNavBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
       document.querySelectorAll(".section").forEach(s => s.classList.toggle("active", s.id === `tab-${tab}`));
+      const sec = document.getElementById(`tab-${tab}`);
       if (subtab) {
-        const sec = document.getElementById(`tab-${tab}`);
-        const subBtn = sec && sec.querySelector(`.subtab-btn[data-sub="${subtab}"], .subtab-btn[onclick*="'${subtab}'"]`);
+        const subBtn = sec && sec.querySelector(`.subtab-btn[data-sub="${subtab}"]`);
         if (subBtn) {
           if (tab === "graph") switchGraphSubtab(subtab, subBtn);
           else switchSubtab(tab, subtab, subBtn);
         }
       }
+      const activeSub = sec ? sec.querySelector(".subtab-btn.active") : null;
+      const resolvedSubtab = activeSub && activeSub.dataset.sub ? activeSub.dataset.sub : (subtab || "");
+      _updateTabHash(tab, resolvedSubtab);
       if (tab === "history") loadHistoryBundle();
-      if (tab === "region") loadRegionTab();
-      if (tab === "api") loadSettings();
+      if (tab === "region" && !state.regionDirty) loadRegionTab();
+      if (tab === "api" && !state.settingsDirty) loadSettings();
       if (tab === "promo" && !state.promoDirty) loadPromotions();
       if (tab === "policy" && !state.policyDirty) loadPolicies();
       if (tab === "graph") {
@@ -2940,16 +3137,49 @@
 
     function switchSubtab(parent, name, btn) {
       const sec = document.getElementById(`tab-${parent}`);
-      sec.querySelectorAll(".subtab-btn").forEach(b => b.classList.remove("active"));
+      sec.querySelectorAll(".subtab-btn").forEach(b => {
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+        b.tabIndex = active ? 0 : -1;
+      });
       sec.querySelectorAll(".subpanel").forEach(p => p.classList.remove("active"));
       btn.classList.add("active");
       document.getElementById(`sub-${parent}-${name}`).classList.add("active");
+      if (sec.classList.contains("active")) _updateTabHash(parent, name);
       if (parent === "history") syncHistoryViewportMode();
     }
 
     function closeModal(id) {
       const d = document.getElementById(id);
       if (d && d.open) d.close();
+    }
+
+    function confirmDialog({ title = "Xác nhận", message = "", confirmText = "Xác nhận", cancelText = "Hủy", danger = false } = {}) {
+      return new Promise(resolve => {
+        const dlg = document.getElementById("confirmModal");
+        if (!dlg || dlg.open) { resolve(false); return; }
+        const titleEl = document.getElementById("confirmModalTitle");
+        const msgEl = document.getElementById("confirmModalMsg");
+        const okBtn = document.getElementById("confirmModalOkBtn");
+        const cancelBtn = dlg.querySelector('button[value="cancel"]');
+        if (titleEl) titleEl.textContent = title;
+        if (msgEl) msgEl.textContent = message;
+        if (okBtn) {
+          okBtn.textContent = confirmText;
+          okBtn.classList.toggle("btn-danger", Boolean(danger));
+          okBtn.classList.toggle("btn-primary", !danger);
+        }
+        if (cancelBtn) cancelBtn.textContent = cancelText;
+        dlg.returnValue = "";
+        dlg.addEventListener("close", () => {
+          const accepted = dlg.returnValue === "confirm";
+          dlg.returnValue = "";
+          resolve(accepted);
+        }, { once: true });
+        dlg.showModal();
+        if (cancelBtn) cancelBtn.focus();
+      });
     }
 
     function validateCompanyJsonLive() {
@@ -3035,6 +3265,9 @@
 
         state.qa = qaRes.items || [];
         renderQaTable();
+        state.identityDirty = false;
+        state.companyDirty = false;
+        state.promptDirty = false;
       } catch (e) {
         renderLoadError("qaTbody", e.message, () => loadContext(), 5);
         renderLoadError("promptList", e.message, () => loadContext());
@@ -3042,7 +3275,7 @@
       }
     }
 
-    async function saveIdentity() {
+    async function saveIdentity(btn = null) {
       const payload = {
         brand_name: document.getElementById("idBrandName").value.trim(),
         short_name: document.getElementById("idShortName").value.trim(),
@@ -3051,35 +3284,45 @@
         persona_rules: document.getElementById("idPersonaRules").value.trim(),
         greeting_text: document.getElementById("idGreeting").value.trim(),
       };
-      if (!Object.values(payload).some(Boolean) && !confirm("Tất cả ô Danh xưng & Văn phong đang trống. Bạn có chắc muốn lưu trống?")) {
+      if (!Object.values(payload).some(Boolean) && !(await confirmDialog({
+        title: "Lưu danh xưng trống?",
+        message: "Tất cả ô Danh xưng & Văn phong đang trống. Bạn có chắc muốn lưu trống?",
+        confirmText: "Lưu trống",
+      }))) {
         return;
       }
-      try {
-        await api("/api/context/identity", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        toast("Đã lưu danh xưng & văn phong.");
-        loadHealth();
-      } catch (e) { toast("Lỗi: " + e.message); }
+      return withButtonBusy(btn, async () => {
+        try {
+          await api("/api/context/identity", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          state.identityDirty = false;
+          toast("Đã lưu danh xưng & văn phong.");
+          loadHealth();
+        } catch (e) { toast("Lỗi: " + e.message); }
+      });
     }
 
-    async function saveCompany() {
+    async function saveCompany(btn = null) {
       const check = validateCompanyJsonLive();
       if (!check.ok) {
         toast("JSON chưa hợp lệ: " + check.error);
         document.getElementById("companyJson").focus();
         return;
       }
-      try {
-        await api("/api/context/company", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(check.parsed),
-        });
-        toast("Đã lưu hồ sơ công ty.");
-      } catch (e) { toast("Lỗi lưu hồ sơ công ty: " + e.message); }
+      return withButtonBusy(btn, async () => {
+        try {
+          await api("/api/context/company", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(check.parsed),
+          });
+          state.companyDirty = false;
+          toast("Đã lưu hồ sơ công ty.");
+        } catch (e) { toast("Lỗi lưu hồ sơ công ty: " + e.message); }
+      });
     }
 
     function renderPromptList() {
@@ -3098,26 +3341,29 @@
       `).join("") || '<div class="empty-cell">Chưa có phiên bản prompt nào.</div>';
     }
 
-    async function saveNewPrompt() {
+    async function saveNewPrompt(btn = null) {
       const content = document.getElementById("promptContent").value;
       if (!content.trim()) {
         toast("Nội dung System Prompt không được để trống.");
         document.getElementById("promptContent").focus();
         return;
       }
-      try {
-        const res = await api("/api/context/prompts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            label: document.getElementById("promptLabel").value.trim(),
-            content,
-          }),
-        });
-        state.prompts = res.items || [];
-        renderPromptList();
-        toast("Đã lưu & kích hoạt: " + res.filename);
-      } catch (e) { toast("Lỗi: " + e.message); }
+      return withButtonBusy(btn, async () => {
+        try {
+          const res = await api("/api/context/prompts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              label: document.getElementById("promptLabel").value.trim(),
+              content,
+            }),
+          });
+          state.prompts = res.items || [];
+          renderPromptList();
+          state.promptDirty = false;
+          toast("Đã lưu & kích hoạt: " + res.filename);
+        } catch (e) { toast("Lỗi: " + e.message); }
+      });
     }
 
     async function activatePrompt(filename) {
@@ -3244,7 +3490,7 @@
       document.getElementById("mQaQuestion").focus();
     }
 
-    async function saveQaItem() {
+    async function saveQaItem(btn = null) {
       const payload = {
         id: document.getElementById("mQaId").value.trim(),
         category: document.getElementById("mQaCat").value,
@@ -3257,22 +3503,24 @@
         expected_behavior: document.getElementById("mQaExpected").value.trim(),
       };
       if (!payload.question || !payload.answer) return toast("Cần nhập đủ Câu hỏi và Câu trả lời.");
-      try {
-        const url = state.editingQaId ? `/api/qa/${encodeURIComponent(state.editingQaId)}` : "/api/qa";
-        const method = state.editingQaId ? "PUT" : "POST";
-        const savedRes = await api(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-        if (savedRes.item && savedRes.item.id) delete state.qaTestResults[savedRes.item.id];
-        closeModal("qaModal");
-        const qaRes = await api("/api/qa");
-        state.qa = qaRes.items || [];
-        renderQaTable();
-        loadHealth();
-        toast("Đã lưu Q&A.");
-      } catch (e) { toast("Lỗi: " + e.message); }
+      return withButtonBusy(btn, async () => {
+        try {
+          const url = state.editingQaId ? `/api/qa/${encodeURIComponent(state.editingQaId)}` : "/api/qa";
+          const method = state.editingQaId ? "PUT" : "POST";
+          const savedRes = await api(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+          if (savedRes.item && savedRes.item.id) delete state.qaTestResults[savedRes.item.id];
+          closeModal("qaModal");
+          const qaRes = await api("/api/qa");
+          state.qa = qaRes.items || [];
+          renderQaTable();
+          loadHealth();
+          toast("Đã lưu Q&A.");
+        } catch (e) { toast("Lỗi: " + e.message); }
+      });
     }
 
     async function deleteQa(qid) {
-      if (!confirm(`Xóa ${qid}?`)) return;
+      if (!(await confirmDialog({ title: "Xóa Q&A", message: `Xóa ${qid}?`, confirmText: "Xóa", danger: true }))) return;
       try {
         await api(`/api/qa/${encodeURIComponent(qid)}`, { method: "DELETE" });
         delete state.qaTestResults[qid];
@@ -3367,7 +3615,7 @@
     function renderPager(elId, total, page, pageSize, onPageFn, onSizeFn) {
       const box = document.getElementById(elId);
       if (!box) return;
-      if (!total) { box.innerHTML = ""; return; }
+      if (!total) { box.replaceChildren(); return; }
       const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(total / pageSize)) : 1;
       const start = pageSize > 0 ? (page - 1) * pageSize + 1 : 1;
       const end = pageSize > 0 ? Math.min(total, page * pageSize) : total;
@@ -3461,7 +3709,7 @@
       document.getElementById(p ? "mSkuName" : "mSkuCode").focus();
     }
 
-    async function saveSkuItem() {
+    async function saveSkuItem(btn = null) {
       const existing = state.editingSku ? state.skus.find(x => x.sku === state.editingSku) : null;
       const salesChannel = document.getElementById("mSkuChannelOffline").checked ? "offline_only" : "online";
       const payload = {
@@ -3480,19 +3728,21 @@
         sales_channel: salesChannel,
       };
       if (!payload.sku || !payload.name) return toast("Cần nhập mã SKU và Tên sản phẩm.");
-      try {
-        const url = state.editingSku ? `/api/products/${encodeURIComponent(state.editingSku)}` : "/api/products";
-        const method = state.editingSku ? "PUT" : "POST";
-        await api(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-        closeModal("skuModal");
-        await loadSkus();
-        loadHealth();
-        toast(`Đã lưu ${payload.sku}.`);
-      } catch (e) { toast("Lỗi: " + e.message); }
+      return withButtonBusy(btn, async () => {
+        try {
+          const url = state.editingSku ? `/api/products/${encodeURIComponent(state.editingSku)}` : "/api/products";
+          const method = state.editingSku ? "PUT" : "POST";
+          await api(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+          closeModal("skuModal");
+          await loadSkus();
+          loadHealth();
+          toast(`Đã lưu ${payload.sku}.`);
+        } catch (e) { toast("Lỗi: " + e.message); }
+      });
     }
 
     async function deleteSku(sku) {
-      if (!confirm(`Xóa SKU ${sku}?`)) return;
+      if (!(await confirmDialog({ title: "Xóa SKU", message: `Xóa SKU ${sku}?`, confirmText: "Xóa", danger: true }))) return;
       try {
         await api(`/api/products/${encodeURIComponent(sku)}`, { method: "DELETE" });
         await loadSkus();
@@ -3904,7 +4154,7 @@
       }
     }
 
-    async function savePromotions() {
+    async function savePromotions(btn = null) {
       const bxyEnabled = document.getElementById("promoBxyEnabled").checked;
       const buyQty = Number(document.getElementById("promoBuyQty").value || 0);
       const freeQty = Number(document.getElementById("promoFreeQty").value || 0);
@@ -3928,7 +4178,11 @@
       }
       const analysis = _analyzeSkuPromos(state.skuPromos || []);
       if (analysis.totalUnknown > 0) {
-        if (!confirm(`Đang có ${analysis.totalUnknown} mã SKU không khớp với kho sản phẩm. Bạn vẫn muốn lưu cấu hình này?`)) {
+        if (!(await confirmDialog({
+          title: "Lưu cấu hình khuyến mãi?",
+          message: `Đang có ${analysis.totalUnknown} mã SKU không khớp với kho sản phẩm. Bạn vẫn muốn lưu cấu hình này?`,
+          confirmText: "Vẫn lưu",
+        }))) {
           return;
         }
       }
@@ -3962,16 +4216,18 @@
           gift_unit: (r.gift_unit || "").trim(),
         })),
       };
-      try {
-        await api("/api/promotions", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(updated),
-        });
-        _setPromoDirty(false);
-        await loadPromotions();
-        toast("Đã lưu cấu hình khuyến mãi và áp dụng nóng.");
-      } catch (e) { toast("Lỗi: " + e.message); }
+      return withButtonBusy(btn, async () => {
+        try {
+          await api("/api/promotions", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(updated),
+          });
+          _setPromoDirty(false);
+          await loadPromotions();
+          toast("Đã lưu cấu hình khuyến mãi và áp dụng nóng.");
+        } catch (e) { toast("Lỗi: " + e.message); }
+      });
     }
 
     async function importPromotionsCsv() {
@@ -4156,21 +4412,23 @@
       }
     }
 
-    async function savePolicies() {
-      try {
-        const res = await api("/api/policies", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ policies: state.policies }),
-        });
-        state.policies = res.policies || {};
-        _setPolicyDirty(false);
-        renderPolicyTab();
-        await loadPromotions();
-        toast("Đã lưu toàn văn chính sách và áp dụng nóng.");
-      } catch (e) {
-        toast("Lỗi lưu chính sách: " + e.message);
-      }
+    async function savePolicies(btn = null) {
+      return withButtonBusy(btn, async () => {
+        try {
+          const res = await api("/api/policies", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ policies: state.policies }),
+          });
+          state.policies = res.policies || {};
+          _setPolicyDirty(false);
+          renderPolicyTab();
+          if (!state.promoDirty) await loadPromotions();
+          toast("Đã lưu toàn văn chính sách và áp dụng nóng.");
+        } catch (e) {
+          toast("Lỗi lưu chính sách: " + e.message);
+        }
+      });
     }
 
     /* ==================== PHÂN HỆ 4: API & KẾT NỐI ==================== */
@@ -4450,7 +4708,7 @@
 
     async function saveApiDrawer() {
       _syncDrawerInputsIntoState();
-      const ok = await saveSettings();
+      const ok = await saveSettings(document.getElementById("apiDrawerSaveBtn"));
       if (ok) closeApiDrawer();
     }
 
@@ -4476,7 +4734,7 @@
       }
     }
 
-    async function saveSettings() {
+    async function saveSettings(btn = null) {
       const s = state.settings;
       if (!s) return false;
       const pri = s.LLM_PRIMARY_PROVIDER === "upbase" ? "upbase" : "openai";
@@ -4517,42 +4775,44 @@
         return false;
       }
 
-      try {
-        await api("/api/settings", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            LLM_PRIMARY_PROVIDER: pri,
-            LLM_FALLBACK_ENABLED: fallback,
-            LLM_MODE: llmMode,
-            LLM_MODEL: String(s.LLM_MODEL || "").trim(),
-            VISION_PROVIDER: s.VISION_PROVIDER || "auto",
-            VISION_MODEL: String(s.VISION_MODEL || "").trim(),
-            VISION_BASE_URL: String(s.VISION_BASE_URL || "").trim(),
-            VISION_API_KEY: String(s.VISION_API_KEY || "").trim(),
-            LLM_BASE_URL: llmUrl,
-            LLM_API_KEY: llmKey,
-            UPBASE_BASE_URL: upbaseUrl,
-            UPBASE_API_KEY: upbaseKey,
-            COMPACT_AFTER_MESSAGES: compactAfter,
-            COMPACT_KEEP_RECENT: compactKeep,
-            META_VERIFY_TOKEN: String(s.META_VERIFY_TOKEN || "").trim(),
-            META_PAGE_ACCESS_TOKEN: String(s.META_PAGE_ACCESS_TOKEN || "").trim(),
-            META_APP_SECRET: String(s.META_APP_SECRET || "").trim(),
-            ZALO_BOT_TOKEN: String(s.ZALO_BOT_TOKEN || "").trim(),
-            ZALO_BOT_WEBHOOK_SECRET: String(s.ZALO_BOT_WEBHOOK_SECRET || "").trim(),
-            ZALO_BOT_WEBHOOK_URL: String(s.ZALO_BOT_WEBHOOK_URL || "").trim(),
-            GSHEET_ID: String(s.GSHEET_ID || "").trim(),
-          }),
-        });
-        await loadSettings();
-        await loadHealth();
-        toast("Đã lưu cấu hình.");
-        return true;
-      } catch (e) {
-        toast("Lỗi: " + e.message);
-        return false;
-      }
+      return withButtonBusy(btn, async () => {
+        try {
+          await api("/api/settings", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              LLM_PRIMARY_PROVIDER: pri,
+              LLM_FALLBACK_ENABLED: fallback,
+              LLM_MODE: llmMode,
+              LLM_MODEL: String(s.LLM_MODEL || "").trim(),
+              VISION_PROVIDER: s.VISION_PROVIDER || "auto",
+              VISION_MODEL: String(s.VISION_MODEL || "").trim(),
+              VISION_BASE_URL: String(s.VISION_BASE_URL || "").trim(),
+              VISION_API_KEY: String(s.VISION_API_KEY || "").trim(),
+              LLM_BASE_URL: llmUrl,
+              LLM_API_KEY: llmKey,
+              UPBASE_BASE_URL: upbaseUrl,
+              UPBASE_API_KEY: upbaseKey,
+              COMPACT_AFTER_MESSAGES: compactAfter,
+              COMPACT_KEEP_RECENT: compactKeep,
+              META_VERIFY_TOKEN: String(s.META_VERIFY_TOKEN || "").trim(),
+              META_PAGE_ACCESS_TOKEN: String(s.META_PAGE_ACCESS_TOKEN || "").trim(),
+              META_APP_SECRET: String(s.META_APP_SECRET || "").trim(),
+              ZALO_BOT_TOKEN: String(s.ZALO_BOT_TOKEN || "").trim(),
+              ZALO_BOT_WEBHOOK_SECRET: String(s.ZALO_BOT_WEBHOOK_SECRET || "").trim(),
+              ZALO_BOT_WEBHOOK_URL: String(s.ZALO_BOT_WEBHOOK_URL || "").trim(),
+              GSHEET_ID: String(s.GSHEET_ID || "").trim(),
+            }),
+          });
+          await loadSettings();
+          await loadHealth();
+          toast("Đã lưu cấu hình.");
+          return true;
+        } catch (e) {
+          toast("Lỗi: " + e.message);
+          return false;
+        }
+      });
     }
 
     function _setConnTestResult(key, res) {
@@ -4826,6 +5086,7 @@
 
         if (res.compact_summary) {
           bar.classList.remove("is-expanded");
+          bar.setAttribute("aria-expanded", "false");
           bar.innerHTML = `<span class="compact-summary-text">Tóm tắt ngữ cảnh: ${esc(res.compact_summary)}</span><span class="compact-summary-toggle">Xem đủ ▾</span>`;
           bar.style.display = "flex";
         } else {
@@ -5085,7 +5346,7 @@
 
     async function deleteActiveConversation() {
       if (!state.activeUserId) return;
-      if (!confirm(`Xóa lịch sử của ${state.activeUserId}?`)) return;
+      if (!(await confirmDialog({ title: "Xóa hội thoại", message: `Xóa lịch sử của ${state.activeUserId}?`, confirmText: "Xóa", danger: true }))) return;
       try {
         await api(`/api/conversations/${encodeURIComponent(state.activeUserId)}`, { method: "DELETE" });
         state.activeUserId = "";
@@ -5145,7 +5406,7 @@
     }
 
     async function deleteOrder(id) {
-      if (!confirm(`Xóa đơn #${id}?`)) return;
+      if (!(await confirmDialog({ title: "Xóa đơn hàng", message: `Xóa đơn #${id}?`, confirmText: "Xóa", danger: true }))) return;
       try {
         await api(`/api/orders/${id}`, { method: "DELETE" });
         loadOrdersAndSupport();
@@ -5227,6 +5488,7 @@
         const res = await api("/api/regions");
         state.regionRules = res.rules;
         renderRegionRules(res.rules);
+        state.regionDirty = false;
 
         const st = res.stats || {};
         document.getElementById("regStatBac").textContent = `Miền Bắc: ${st.bac || 0}`;
@@ -5258,7 +5520,7 @@
       }
     }
 
-    async function saveRegionRules() {
+    async function saveRegionRules(btn = null) {
       const payload = {
         enabled: document.getElementById("regEnabled").checked,
         noise_phrases: _splitTerms(document.getElementById("regNoise").value),
@@ -5273,22 +5535,31 @@
           style_peer: document.getElementById(`reg${suffix}Peer`).value.trim(),
         };
       }
-      try {
-        const res = await api("/api/regions", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        renderRegionRules(res.rules);
-        toast("Đã lưu cấu hình bộ từ khóa & sắc thái vùng miền.");
-      } catch (e) { toast("Lỗi lưu cấu hình vùng miền: " + e.message); }
+      return withButtonBusy(btn, async () => {
+        try {
+          const res = await api("/api/regions", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          renderRegionRules(res.rules);
+          state.regionDirty = false;
+          toast("Đã lưu cấu hình bộ từ khóa & sắc thái vùng miền.");
+        } catch (e) { toast("Lỗi lưu cấu hình vùng miền: " + e.message); }
+      });
     }
 
     async function resetRegionRules() {
-      if (!confirm("Khôi phục bộ từ khóa, địa danh và câu chỉ dẫn 3 miền về mặc định?")) return;
+      if (!(await confirmDialog({
+        title: "Khôi phục cấu hình vùng miền",
+        message: "Khôi phục bộ từ khóa, địa danh và câu chỉ dẫn 3 miền về mặc định?",
+        confirmText: "Khôi phục",
+        danger: true,
+      }))) return;
       try {
         const res = await api("/api/regions/reset", { method: "POST" });
         renderRegionRules(res.rules);
+        state.regionDirty = false;
         toast("Đã khôi phục bộ tín hiệu 3 miền mặc định.");
       } catch (e) { toast("Lỗi khôi phục: " + e.message); }
     }
@@ -5372,6 +5643,23 @@
     });
 
     /* ==================== DELEGATED SAFE LISTENERS (ANTI-XSS) ==================== */
+    [
+      [["idBrandName", "idShortName", "idHotline", "idToneStyle", "idPersonaRules", "idGreeting"], "identityDirty"],
+      [["companyJson"], "companyDirty"],
+      [["promptLabel", "promptContent"], "promptDirty"],
+    ].forEach(([ids, flag]) => {
+      ids.forEach(id => {
+        document.getElementById(id)?.addEventListener("input", () => { state[flag] = true; });
+      });
+    });
+    const _regionRuleFieldRx = /^reg(Enabled|Noise|(Bac|Trung|Nam)(Kw|Loc|Elder|Peer))$/;
+    const _markRegionDirty = ev => {
+      const id = ev.target && ev.target.id;
+      if (id && _regionRuleFieldRx.test(id)) state.regionDirty = true;
+    };
+    document.getElementById("tab-region")?.addEventListener("input", _markRegionDirty);
+    document.getElementById("tab-region")?.addEventListener("change", _markRegionDirty);
+
     document.getElementById("promptList")?.addEventListener("click", ev => {
       const btn = ev.target.closest("[data-prompt-activate]");
       if (btn) activatePrompt(btn.dataset.promptActivate);
@@ -5400,13 +5688,18 @@
       if (sel.dataset.profileField === "pronoun") overrideCustomerProfile(uid, sel.value, null);
       else if (sel.dataset.profileField === "region") overrideCustomerProfile(uid, null, sel.value);
     });
-    const _polHost = document.getElementById("policyAccordion");
+    const _polHost = document.getElementById("policyGroupsHost");
     if (_polHost) {
       _polHost.addEventListener("toggle", ev => {
         if (ev.target && ev.target.matches("details[data-policy-key]")) {
           onPolicyAccToggle(ev.target.dataset.policyKey, ev.target.open);
         }
       }, true);
+      _polHost.addEventListener("keydown", ev => {
+        if (ev.key !== " " && ev.key !== "Enter") return;
+        const inp = ev.target.closest("input[data-pol-toggle]");
+        if (inp) ev.stopPropagation();
+      });
       _polHost.addEventListener("change", ev => {
         const inp = ev.target.closest("input[data-pol-toggle]");
         if (inp) togglePolicyItem(inp.dataset.polToggle, inp.checked);
@@ -5491,7 +5784,7 @@
         renderSkuPromosList();
       };
 
-      _skuPromoHost.addEventListener("click", ev => {
+      _skuPromoHost.addEventListener("click", async ev => {
         if (ev.target.closest('[data-sp-stop="1"]')) return;
 
         const addBtn = ev.target.closest('[data-sp-action="quick-add-sku"]');
@@ -5515,7 +5808,12 @@
           if (idx < 0) return;
           const item = state.skuPromos[idx];
           const skuCnt = (item.skus || []).length;
-          if (skuCnt > 0 && !confirm(`Xóa nhóm "${item.title || item.id}" (đang chứa ${skuCnt} mã SKU)?`)) return;
+          if (skuCnt > 0 && !(await confirmDialog({
+            title: "Xóa nhóm khuyến mãi",
+            message: `Xóa nhóm "${item.title || item.id}" (đang chứa ${skuCnt} mã SKU)?`,
+            confirmText: "Xóa",
+            danger: true,
+          }))) return;
           state.skuPromos.splice(idx, 1);
           state.skuPromoOpenIds.delete(gid);
           _setPromoDirty(true);
@@ -5593,11 +5891,43 @@
       });
     }
 
-    document.getElementById("compactSummaryBar")?.addEventListener("click", ev => {
-      const bar = ev.currentTarget;
+    const _summaryBar = document.getElementById("compactSummaryBar");
+    const _toggleCompactSummary = bar => {
+      if (!bar) return;
       const expanded = bar.classList.toggle("is-expanded");
+      bar.setAttribute("aria-expanded", String(expanded));
       const tog = bar.querySelector(".compact-summary-toggle");
       if (tog) tog.textContent = expanded ? "Thu gọn ▴" : "Xem đủ ▾";
+    };
+    _summaryBar?.addEventListener("click", () => _toggleCompactSummary(_summaryBar));
+    _summaryBar?.addEventListener("keydown", ev => {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      ev.preventDefault();
+      _toggleCompactSummary(_summaryBar);
+    });
+
+    document.querySelectorAll('.subtabs[role="tablist"]').forEach(list => {
+      list.addEventListener("keydown", ev => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key)) return;
+        const tabs = Array.from(list.querySelectorAll(".subtab-btn"));
+        const cur = tabs.indexOf(document.activeElement);
+        if (cur < 0) return;
+        ev.preventDefault();
+        let next = cur;
+        if (ev.key === "ArrowLeft") next = (cur - 1 + tabs.length) % tabs.length;
+        else if (ev.key === "ArrowRight") next = (cur + 1) % tabs.length;
+        else if (ev.key === "Home") next = 0;
+        else if (ev.key === "End") next = tabs.length - 1;
+        const nextBtn = tabs[next];
+        nextBtn.focus();
+        nextBtn.click();
+      });
+    });
+
+    window.addEventListener("hashchange", () => {
+      const mHash = location.hash.match(/^#tab=([^:]+)(?::(.+))?$/);
+      if (!mHash) return;
+      switchTab(decodeURIComponent(mHash[1]), mHash[2] ? decodeURIComponent(mHash[2]) : "");
     });
 
     /* ==================== INIT ==================== */

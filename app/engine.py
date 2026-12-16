@@ -43,7 +43,7 @@ from app.guardrails import (
     lookup_company_profile_answer,
 )
 from app.llm_client import generate_llm_reply, strip_markdown
-from app.matcher import match_products_with_scores, route_message
+from app.matcher import has_product_buy_browse_intent, match_products_with_scores, route_message
 from app.order_flow import (
     handle_order_step,
     has_contact_payload,
@@ -1070,7 +1070,12 @@ class ChatEngine:
                     and qa_match
                     and not is_company_or_trap_qa
                     and matched_prods
-                    and (wants_spec or asks_price or self._has_pronoun_ref(norm_query_raw))
+                    and (
+                        wants_spec
+                        or asks_price
+                        or self._has_pronoun_ref(norm_query_raw)
+                        or (matched_level != "exact" and has_product_buy_browse_intent(norm_query))
+                    )
                 ):
                     # When the customer asks about a specific product context, prefer product detail over generic exact QA.
                     qa_match = None

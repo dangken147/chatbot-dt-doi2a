@@ -533,6 +533,13 @@
         .inspector { grid-template-columns: 1fr; }
       }
     }
+    @media (prefers-reduced-motion: reduce) {
+      .pulse-dot { animation: none; }
+      .edge-path, .node, .node-rect, .bubble, .bubble.assistant, .trace-item, .btn,
+      .ctx-meter::-webkit-progress-value, .ctx-meter::-moz-progress-bar {
+        transition: none;
+      }
+    }
   </style>
 </head>
 <body>
@@ -954,6 +961,7 @@
     }
 
     function animatePacketOnEdge(edgeId, edgeCls) {
+      if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const path = document.getElementById(edgeId);
       const dot = document.getElementById("livePacketDot");
       if (!path || !dot) return;
@@ -1161,7 +1169,7 @@
       }).join("");
       chatEl.scrollTop = chatEl.scrollHeight;
 
-      traceEl.innerHTML = state.turns.slice().reverse().map((t, revIdx) => {
+      traceEl.innerHTML = state.turns.toReversed().map((t, revIdx) => {
         const idx = state.turns.length - 1 - revIdx;
         const cls = t.flow.status === "blocked" ? "danger" : (t.flow.status === "warn" ? "warn" : "pass");
         const modeTxt = MODE_LABELS[t.mode_used] || t.mode_used || "—";

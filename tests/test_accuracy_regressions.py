@@ -238,3 +238,111 @@ def test_04_medical_symptom_out_of_catalog_hours_and_real_traps(accuracy_client)
 
     r_emo = _ask(accuracy_client, "acc_emo", "trời nắng nóng quá mệt ghê shop ơi")
     assert "thương" in r_emo["reply"].lower() or "nghỉ ngơi" in r_emo["reply"].lower()
+
+
+def test_05_buy_and_availability_queries_never_hijacked_by_fuzzy_qa(accuracy_client):
+    for p in (
+        {
+            "sku": "DT-RH100",
+            "stt": 28,
+            "name": "Okinawa - Rong nho tách nước 100gr (Hộp 5 gói)",
+            "brand": "Okinawa",
+            "category": "Rong nho",
+            "retail_price": 94000,
+            "target_users": ["gia đình"],
+            "synonyms": ["rong nho tách nước 100gr", "rong nho tách nước"],
+        },
+        {
+            "sku": "DT-RH240",
+            "stt": 29,
+            "name": "Okinawa - Rong nho tách nước 240gr (Hộp 12 gói)",
+            "brand": "Okinawa",
+            "category": "Rong nho",
+            "retail_price": 209000,
+            "target_users": ["gia đình"],
+            "synonyms": ["rong nho tách nước 240gr", "rong nho tách nước"],
+        },
+    ):
+        main_mod.db.upsert_product(p)
+
+    for qa in (
+        {
+            "id": "DT14",
+            "category": "thong_tin_cong_ty",
+            "question": "Vùng nuôi trồng rong nho của DT Group nằm ở đâu?",
+            "exact_keywords": "vùng nuôi rong nho ở đâu|vùng trồng rong nho ninh hòa|địa chỉ vùng nuôi rong nho DT Group|rong nho trồng ở khánh hòa|khu nuôi trồng rong nho",
+            "expanded_keywords": "vùng nuôi rong nho của công ty nằm ở đâu|rong nho bên mình trồng ở khu vực nào|cho mình hỏi vùng trồng rong nho ở đâu|DT Group nuôi rong nho tại địa phương nào",
+            "answer": "Tại Ninh Hòa, tỉnh Khánh Hòa (tổng diện tích khoảng 80 ha, trong đó 9,81 ha đạt chứng nhận Hữu cơ QUACERT).",
+            "is_trap": False,
+        },
+        {
+            "id": "DT29",
+            "category": "cach_dung_bao_quan",
+            "question": "Ăn rong nho có tác dụng gì cho sức khỏe?",
+            "exact_keywords": "ăn rong nho có tác dụng gì|rong nho có tác dụng gì cho sức khỏe|tác dụng của rong nho|lợi ích của rong nho|rong nho tốt cho sức khỏe không",
+            "expanded_keywords": "ăn rong nho tốt cho sức khỏe không|rong nho bổ sung vitamin gì|rong nho có hỗ trợ tiêu hóa không|ăn rong nho mỗi ngày có tốt không",
+            "answer": "Rong nho là thực phẩm bổ sung vitamin và khoáng chất tự nhiên, hỗ trợ tiêu hóa và dinh dưỡng hằng ngày (không phải thuốc và không có tác dụng thay thế thuốc chữa bệnh).",
+            "is_trap": False,
+        },
+        {
+            "id": "DT30",
+            "category": "cach_dung_bao_quan",
+            "question": "Rong nho tách nước Okinawa bảo quản được trong bao lâu?",
+            "exact_keywords": "bảo quản được trong bao lâu|bảo quản rong nho trong bao lâu|rong nho bảo quản được bao lâu|thời gian bảo quản rong nho|để rong nho được bao lâu",
+            "expanded_keywords": "bảo quản trong tủ lạnh được bao lâu|bảo quản rong nho thế nào|hạn dùng rong nho bao lâu|để rong nho ngoài nhiệt độ phòng được bao lâu",
+            "answer": "Bảo quản được 6 tháng ở nhiệt độ phòng và lên đến 12 tháng ở nhiệt độ mát (khoảng 15°C hoặc ngăn mát tủ lạnh) mà không giảm chất lượng.",
+            "is_trap": False,
+        },
+        {
+            "id": "DT31",
+            "category": "cach_dung_bao_quan",
+            "question": "Rong nho tách nước có giữ được độ giòn như rong tươi không?",
+            "exact_keywords": "có giữ được độ giòn như rong tươi không|giữ được độ giòn không|rong nho có giòn như rong tươi không|so sánh độ giòn với rong tươi|ăn có giòn như rong tươi không",
+            "expanded_keywords": "ăn rong nho có giòn không|ngâm nước có nở lại không|rong nho ngâm nở lại không|vì sao rong nho vẫn giòn",
+            "answer": "Có, nhờ công nghệ tách nước hiện đại nên khi ngâm nước sạch, rong nở lại và giữ nguyên độ giòn tươi đặc trưng như mới thu hoạch.",
+            "is_trap": False,
+        },
+        {
+            "id": "DT36",
+            "category": "cach_dung_bao_quan",
+            "question": "Sản phẩm rong nho của DT Group có bán tại siêu thị không?",
+            "exact_keywords": "rong nho có bán tại siêu thị không|sản phẩm rong nho bán ở siêu thị|rong nho DT Group bán tại siêu thị|mua rong nho ở siêu thị|rong nho có trong siêu thị không",
+            "expanded_keywords": "rong nho bán ở siêu thị nào|sản phẩm rong nho ở siêu thị nào|rong nho có bán ở siêu thị không|rong nho có bán ở cửa hàng thực phẩm sạch không",
+            "answer": "Có, sản phẩm hiện diện rộng rãi tại các hệ thống siêu thị lớn và cửa hàng thực phẩm sạch trên toàn quốc.",
+            "is_trap": False,
+        },
+    ):
+        main_mod.db.upsert_qa(qa)
+
+    for i, msg in enumerate(
+        (
+            "tôi muốn mua rong nho",
+            "mua rong nho",
+            "cần mua rong nho",
+            "tìm mua rong nho",
+            "có bán rong nho không",
+            "shop bán rong nho không",
+            "rong nho bán sao",
+            "mua rong nho ở đâu",
+        )
+    ):
+        r = _ask(accuracy_client, f"acc_buy_{i}", msg)
+        assert r["intent"] == "product_price_recommend", f"Sai nhánh cho '{msg}': {r}"
+        assert len(r["cards"]) >= 1, f"Không có card sản phẩm cho '{msg}': {r}"
+        low = r["reply"].lower()
+        assert "vitamin" not in low, f"Bị QA DT29 chiếm cho '{msg}': {r}"
+        assert "siêu thị" not in low, f"Bị QA DT36 chiếm cho '{msg}': {r}"
+
+    qa_cases = (
+        ("ăn rong nho có tác dụng gì", ("vitamin",)),
+        ("rong nho có tốt cho sức khỏe không", ("vitamin",)),
+        ("rong nho có bán ở siêu thị không", ("siêu thị",)),
+        ("rong nho bảo quản sao", ("bảo quản", "lạnh")),
+        ("cách ngâm rong nho ăn có giòn không", ("giòn",)),
+        ("vùng nuôi rong nho ở đâu", ("ninh hòa", "khánh hòa")),
+    )
+    for i, (msg, keywords) in enumerate(qa_cases):
+        r = _ask(accuracy_client, f"acc_qa_{i}", msg)
+        low = r["reply"].lower()
+        assert r["intent"] == "company_qa", f"Không khớp company_qa cho '{msg}': {r}"
+        assert any(k in low for k in keywords), f"Thiếu từ khóa QA {keywords} cho '{msg}': {r}"

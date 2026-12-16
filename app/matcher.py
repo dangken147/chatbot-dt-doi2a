@@ -286,6 +286,46 @@ def _detect_catalog_query(
     }
 
 
+_QA_GENERIC_TOKENS = frozenset({
+    "toi", "minh", "em", "anh", "chi", "co", "chu", "bac", "shop", "ben",
+    "dt", "food", "group", "muon", "can", "tim", "mua", "ban", "hoi", "xem",
+    "cho", "giup", "khong", "duoc", "la", "cua", "va", "voi", "o", "tai",
+    "nha", "nhe", "a", "sao", "the", "nao", "gi", "san", "pham", "hang",
+    "mon", "loai", "rong", "nho", "yen", "chung", "che", "thach", "nuoc",
+    "baby", "joy", "tach",
+})
+
+
+def _has_meaningful_qa_overlap(norm: str, cand: str) -> bool:
+    cand_distinct = [
+        w for w in cand.split() if len(w) >= 2 and w not in _QA_GENERIC_TOKENS
+    ]
+    if not cand_distinct:
+        return True
+    norm_tokens = [
+        w for w in norm.split() if len(w) >= 2 and w not in _QA_GENERIC_TOKENS
+    ]
+    hits = 0
+    for cw in cand_distinct:
+        if cw in norm_tokens or any(fuzz.ratio(cw, nw) >= 85.0 for nw in norm_tokens):
+            hits += 1
+    if hits == 0:
+        return False
+    if len(cand_distinct) >= 2 and (hits / len(cand_distinct)) < 0.5:
+        return False
+    return True
+
+
+def has_product_buy_browse_intent(norm: str) -> bool:
+    buy_rx = r"\b(?:muon mua|can mua|tim mua|mua|co ban|ban sao|ban nhu the nao|xem gia|mua thu)\b"
+    info_rx = (
+        r"\b(?:tac dung|loi ich|tot cho|bao quan|cach dung|cach ngam|gion|"
+        r"sieu thi|vung nuoi|nha may|quy trinh|cong nghe|ky luc|oem|gia cong|"
+        r"bao lau|het han|thanh phan)\b"
+    )
+    return bool(re.search(buy_rx, norm) and not re.search(info_rx, norm))
+
+
 def match_qa_3_levels(
     text: str, qa_list: list[dict[str, Any]]
 ) -> tuple[dict[str, Any] | None, str, float]:
@@ -331,7 +371,11 @@ def match_qa_3_levels(
                 0.45 * fuzz.token_sort_ratio(norm, q_norm)
                 + 0.55 * fuzz.token_set_ratio(norm, q_norm)
             )
-            if q_score >= max(78.0, min_thresh) and (not best_expanded or q_score > best_expanded[1]):
+            if (
+                q_score >= max(78.0, min_thresh)
+                and _has_meaningful_qa_overlap(norm, q_norm)
+                and (not best_expanded or q_score > best_expanded[1])
+            ):
                 best_expanded = (qa, q_score)
 
         kw_candidates = [
@@ -373,7 +417,11 @@ def match_qa_3_levels(
                     else 0.0
                 )
             score = max(s_token, s_partial * 0.94)
-            if score >= min_thresh and (not best_expanded or score > best_expanded[1]):
+            if (
+                score >= min_thresh
+                and _has_meaningful_qa_overlap(norm, cand)
+                and (not best_expanded or score > best_expanded[1])
+            ):
                 best_expanded = (qa, score)
     if best_expanded:
         return best_expanded[0], "expanded", round(best_expanded[1], 1)
@@ -811,14 +859,20 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         }
 
     if qa_match:
-        return {
-            "branch": "company_qa",
-            "sub_intent": qa_match.get("category", "qa"),
-            "matched_level": qa_level,
-            "score": qa_score,
-            "qa_match": qa_match,
-            "products": matched_prods,
-        }
+        is_protected_qa = (
+            qa_level == "exact"
+            or bool(qa_match.get("is_trap"))
+            or qa_match.get("category") in {"thong_tin_cong_ty", "mua_si_ngoai_43_sku", "cau_bay"}
+        )
+        if not (matched_prods and not is_protected_qa and has_product_buy_browse_intent(norm)):
+            return {
+                "branch": "company_qa",
+                "sub_intent": qa_match.get("category", "qa"),
+                "matched_level": qa_level,
+                "score": qa_score,
+                "qa_match": qa_match,
+                "products": matched_prods,
+            }
 
     if matched_prods:
         return {
