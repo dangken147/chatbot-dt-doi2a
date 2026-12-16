@@ -259,7 +259,8 @@ def _format_confirm_message(
         "Sản phẩm đặt mua:\n"
         f"{product_lines}\n"
         f"- Tổng tiền hàng: {format_vnd(total)} (chưa gồm phí ship)\n\n"
-        "Anh/chị nhắn 'Xác nhận' để chốt đơn hoặc 'Hủy' nếu cần chỉnh lại nhé!"
+        "Anh/chị nhắn 'Xác nhận' để chốt đơn, nhắn mục cần sửa "
+        "(vd: 'sửa sđt ...', 'đổi 3 hộp', 'sửa địa chỉ ...') hoặc 'Hủy' nhé!"
     )
 
 
@@ -424,6 +425,296 @@ def _extract_phone(text: str) -> str | None:
     return m.group(1) if m else None
 
 
+# =========================================================================
+# ĐỊA CHỈ: thu thập tiệm tiến (1-shot nếu đủ, chỉ hỏi phần thiếu)
+# =========================================================================
+_VN_CITY_TERMS = tuple(
+    sorted(
+        {
+            "ha noi", "hanoi", "tp hcm", "tphcm", "ho chi minh", "sai gon",
+            "da nang", "hai phong", "can tho", "nha trang", "khanh hoa",
+            "da lat", "lam dong", "quy nhon", "binh dinh", "vung tau",
+            "ba ria", "phu quoc", "kien giang", "buon ma thuot", "dak lak",
+            "thu duc", "bien hoa", "dong nai", "phan thiet", "binh thuan",
+            "hue", "thua thien hue", "hoi an", "quang nam", "cam ranh",
+            "ninh hoa", "dien khanh", "phan rang", "ninh thuan", "tuy hoa",
+            "phu yen", "pleiku", "gia lai", "kon tum", "dak nong",
+            "binh duong", "binh phuoc", "tay ninh", "long an", "tien giang",
+            "my tho", "ben tre", "tra vinh", "vinh long", "dong thap",
+            "an giang", "long xuyen", "hau giang", "soc trang", "bac lieu",
+            "ca mau", "quang ngai", "quang binh", "quang tri", "ha tinh",
+            "nghe an", "vinh", "thanh hoa", "ninh binh", "nam dinh",
+            "thai binh", "ha nam", "hung yen", "hai duong", "quang ninh",
+            "ha long", "bac ninh", "bac giang", "vinh phuc", "phu tho",
+            "thai nguyen", "lang son", "cao bang", "bac kan", "tuyen quang",
+            "ha giang", "lao cai", "yen bai", "son la", "dien bien",
+            "lai chau", "hoa binh", "hcm", "hn", "dn", "sg",
+        },
+        key=lambda t: (-len(t.split()), -len(t)),
+    )
+)
+
+_SKIP_HOUSE_NO_PHRASES = (
+    "khong co so nha",
+    "ko co so nha",
+    "k co so nha",
+    "khong nho so nha",
+    "khong biet so nha",
+    "chua co so nha",
+    "nha khong co so",
+    "bo qua so nha",
+    "bo qua",
+    "khong co",
+    "khong biet",
+)
+_SKIP_HOUSE_NO_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(p) for p in _SKIP_HOUSE_NO_PHRASES) + r")\b",
+    re.IGNORECASE,
+)
+_ADDRESS_ESCAPE_RE = re.compile(
+    r"\b(?:chi co vay|toi do goi|shipper goi|goi chi duong)\b", re.IGNORECASE
+)
+
+_WARD_RE = re.compile(
+    r"(?<![A-Za-zÀ-ỹĐđ])(?:"
+    r"(?:phường|phuong|xã|xa|thị\s+trấn|thi\s+tran|quận|quan|huyện|huyen|"
+    r"thị\s+xã|thi\s+xa)"
+    r"|[pqh]\s*\d"
+    r"|(?:tt|tx)\s*\."
+    r"|[pqh]\s*\."
+    r")\s*[A-Za-zÀ-ỹĐđ0-9][A-Za-zÀ-ỹĐđ0-9\s\-]{0,30}",
+    re.IGNORECASE,
+)
+
+_RAW_WORD_RE = re.compile(r"[A-Za-zÀ-ỹĐđ0-9]+")
+
+
+def _raw_word_spans(raw: str) -> list[tuple[str, int, int]]:
+    return [(m.group(0), m.start(), m.end()) for m in _RAW_WORD_RE.finditer(raw)]
+
+
+def _phrase_span(
+    raw: str, phrase: str, token_spans: list[tuple[str, int, int]] | None = None
+) -> tuple[int, int] | None:
+    """Tìm span ký tự của cụm từ đã chuẩn hóa trên chuỗi gốc (giữ nguyên dấu/hoa thường)."""
+    toks = (phrase or "").split()
+    if not toks:
+        return None
+    spans = token_spans if token_spans is not None else _raw_word_spans(raw)
+    if not spans:
+        return None
+    norms = [normalize_text(s[0]) for s in spans]
+    for i in range(len(spans) - len(toks) + 1):
+        if norms[i : i + len(toks)] == toks:
+            return spans[i][1], spans[i + len(toks) - 1][2]
+    return None
+
+
+def _overlaps(a: tuple[int, int] | None, b: tuple[int, int] | None) -> bool:
+    return bool(a and b and a[0] < b[1] and b[0] < a[1])
+
+
+def _extract_address_parts(raw: str, waiting_for: str = "any") -> dict[str, Any]:
+    """Bóc detail/ward/city từ 1 câu địa chỉ, chấp nhận cả dạng không dấu phẩy."""
+    text = (raw or "").strip()
+    norm_text = normalize_text(text)
+    token_spans = _raw_word_spans(text)
+    result: dict[str, Any] = {
+        "detail": "",
+        "ward": "",
+        "city": "",
+        "detail_skipped": bool(_SKIP_HOUSE_NO_RE.search(norm_text)),
+    }
+
+    # 1. Ward có tiền tố rõ ràng (P./Q1/xã/phường/quận...)
+    ward_span: tuple[int, int] | None = None
+    ward_val = ""
+    if m := _WARD_RE.search(text):
+        ward_span = (m.start(), m.end())
+        ward_val = text[m.start() : m.end()].strip(" ,.-")
+
+    # 2. City: ưu tiên cụm dài nhất trong từ điển (ưu tiên xuất hiện sau cùng
+    #    để "..., Nha Trang, Khánh Hòa" chọn đúng tỉnh/thành cuối câu).
+    city_span: tuple[int, int] | None = None
+    city_val = ""
+    best: tuple[int, int, str] | None = None
+    for term in _VN_CITY_TERMS:
+        span = _phrase_span(text, term, token_spans)
+        if not span:
+            continue
+        cand = (len(term.split()), span[0], term)
+        if best is None or cand[:2] > best[:2]:
+            best = cand
+            city_span = span
+            city_val = text[span[0] : span[1]]
+    if city_span and ward_span:
+        if _overlaps(city_span, ward_span):
+            if city_span[1] == ward_span[1] and city_span[0] > ward_span[0]:
+                # Ward regex tham lam nuốt cả thành phố ở cuối -> cắt đúng ranh giới.
+                ward_span = (ward_span[0], city_span[0])
+                ward_val = text[ward_span[0] : ward_span[1]].strip(" ,.-")
+            else:
+                city_span = None
+                city_val = ""
+
+    # 3. Bỏ cụm bỏ qua số nhà khỏi phần còn lại
+    skip_spans: list[tuple[int, int]] = []
+    for phrase in _SKIP_HOUSE_NO_PHRASES:
+        span = _phrase_span(text, phrase, token_spans)
+        if span:
+            skip_spans.append(span)
+
+    cut_spans = [s for s in (city_span, ward_span, *skip_spans) if s]
+    remainder = text
+    for start, end in sorted(cut_spans, key=lambda s: s[0], reverse=True):
+        remainder = remainder[:start] + " " + remainder[end:]
+    remainder = re.sub(r"[\s,.\-;:/]+", " ", remainder).strip()
+    rem_has_letters = len(re.findall(r"[A-Za-zÀ-ỹĐđ]", remainder))
+    purely_numeric = bool(remainder) and bool(re.fullmatch(r"[\d\s/.\-]+", remainder))
+
+    city_present = bool(city_val)
+    ward_present = bool(ward_val)
+    detail_value = ""
+
+    if not city_present and waiting_for == "city" and not purely_numeric:
+        if len(re.findall(r"[A-Za-zÀ-ỹĐđ]", remainder)) >= 3:
+            city_val = remainder
+            city_present = True
+            remainder = ""
+            rem_has_letters = 0
+    if not ward_present and waiting_for == "ward" and remainder and not purely_numeric:
+        if len(remainder) >= 3 and rem_has_letters >= 2:
+            ward_val = remainder
+            ward_present = True
+            remainder = ""
+            rem_has_letters = 0
+    if remainder and not purely_numeric and rem_has_letters >= 2:
+        if waiting_for == "detail_or_ward" and result["detail_skipped"] and not ward_present:
+            ward_val = remainder
+            ward_present = True
+        else:
+            detail_value = remainder
+
+    result["city"] = city_val.strip(" ,.-")
+    result["ward"] = ward_val.strip(" ,.-")
+    result["detail"] = detail_value.strip(" ,.-")
+    return result
+
+
+def _assemble_address(parts: dict[str, Any]) -> str:
+    pieces = [
+        str(parts.get(key) or "").strip(" ,.-")
+        for key in ("detail", "ward", "city")
+    ]
+    pieces = [p for p in pieces if p]
+    out: list[str] = []
+    for i, piece in enumerate(pieces):
+        npiece = normalize_text(piece)
+        if any(i != j and npiece and npiece in normalize_text(other) for j, other in enumerate(pieces)):
+            continue
+        out.append(piece)
+    return ", ".join(dict.fromkeys(out))
+
+
+def _merge_address_input(
+    state: dict[str, Any], raw: str
+) -> tuple[bool, str | None]:
+    """Gộp địa chỉ mới vào state; trả (đã_đủ, câu_hỏi_bổ_sung)."""
+    norm_raw = normalize_text(raw)
+    parts = dict(
+        state.get("address_parts")
+        or {
+            "detail": "",
+            "ward": "",
+            "city": "",
+            "detail_skipped": False,
+            "asks": 0,
+            "waiting_for": "any",
+        }
+    )
+    had_prior = bool(
+        parts.get("detail")
+        or parts.get("ward")
+        or parts.get("city")
+        or parts.get("detail_skipped")
+    )
+    extracted = _extract_address_parts(raw, parts.get("waiting_for", "any"))
+    for key in ("detail", "ward", "city"):
+        if extracted.get(key):
+            parts[key] = extracted[key]
+    if extracted.get("detail_skipped"):
+        parts["detail_skipped"] = True
+
+    district_complete = bool(
+        parts.get("detail")
+        and parts.get("ward")
+        and re.search(r"\b(?:quan|huyen)\b", norm_raw)
+    )
+    is_complete = (
+        bool(parts.get("city")) and bool(parts.get("detail") or parts.get("ward"))
+    ) or district_complete
+
+    if is_complete:
+        skipped = bool(_SKIP_HOUSE_NO_RE.search(norm_raw))
+        if not had_prior and not skipped:
+            state["address"] = raw.strip()
+        else:
+            state["address"] = _assemble_address(parts)
+        state.pop("address_parts", None)
+        return True, None
+
+    if _ADDRESS_ESCAPE_RE.search(norm_raw) or int(parts.get("asks") or 0) >= 2:
+        candidate = _assemble_address(parts) or re.sub(
+            r"[\s,.\-;:/]+", " ", raw
+        ).strip()
+        if len(candidate) >= 5 and not re.fullmatch(r"[\d\s/.\-]+", candidate):
+            state["address"] = candidate
+            state.pop("address_parts", None)
+            return True, None
+
+    parts["asks"] = int(parts.get("asks") or 0) + 1
+    city = str(parts.get("city") or "").strip()
+    has_street_or_ward = bool(parts.get("detail") or parts.get("ward"))
+
+    if city and not has_street_or_ward:
+        if parts.get("detail_skipped"):
+            parts["waiting_for"] = "ward"
+            prompt = (
+                f"Dạ em ghi nhận khu vực {city} và bỏ qua số nhà ạ. "
+                "Anh/chị cho em xin tên phường/xã (hoặc thôn/đường) nhé?"
+            )
+        else:
+            parts["waiting_for"] = "detail_or_ward"
+            prompt = (
+                f"Dạ em ghi nhận khu vực {city} ạ. Anh/chị bổ sung thêm số nhà/tên đường "
+                "(hoặc mốc gần nhà) và phường/xã giúp shipper dễ giao nhé! "
+                "(Nếu không có số nhà cứ nhắn 'không có số nhà' kèm phường/xã ạ)"
+            )
+    elif has_street_or_ward and not city:
+        parts["waiting_for"] = "city"
+        saved_label = _assemble_address(parts)
+        prompt = (
+            f"Dạ em ghi nhận {saved_label} ạ. Anh/chị cho em xin thêm tỉnh/thành phố nhé?"
+        )
+    elif parts.get("detail_skipped") and not parts.get("ward") and not city:
+        parts["waiting_for"] = "ward"
+        prompt = (
+            "Dạ không sao ạ, em bỏ qua số nhà nhé. "
+            "Anh/chị cho em xin phường/xã và tỉnh/thành phố nhận hàng ạ?"
+        )
+    else:
+        parts["waiting_for"] = "any"
+        prompt = (
+            "Dạ địa chỉ hơi ngắn hoặc chưa đủ thông tin giao hàng. "
+            "Anh/chị ghi giúp em số nhà/tên đường (hoặc thôn), phường/xã và tỉnh/thành phố nhé! "
+            "(Nếu không có số nhà cứ nhắn 'không có số nhà' ạ)"
+        )
+
+    state["address_parts"] = parts
+    return False, prompt
+
+
+
 _CONFIRM_AS_NAME_BLOCK = {
     "ok",
     "yes",
@@ -489,6 +780,133 @@ def _looks_like_name(text: str) -> bool:
 _SIDE_QUESTION_LEADS = ("khoan", "khoan da", "cho hoi", "hoi chut", "ne shop")
 
 
+def _try_edit_at_confirm(
+    text: str,
+    norm: str,
+    state: dict[str, Any],
+    products: list[dict[str, Any]],
+    promotions: dict[str, Any] | None,
+) -> tuple[dict[str, Any], str, None] | None:
+    """Sửa nhanh từng trường ngay tại bước xác nhận, không hủy/khởi tạo lại đơn."""
+    # 1. SĐT
+    phone_new = _extract_phone(text)
+    if re.search(r"\b(?:sdt|so dien thoai|dien thoai|phone)\b", norm) or (
+        re.search(r"\b(?:sua|doi|nham|sai|cap nhat)\b", norm) and phone_new
+    ):
+        if phone_new:
+            ok, cleaned = validate_vn_phone(phone_new)
+            if ok:
+                state["phone"] = cleaned
+                return (
+                    state,
+                    "Dạ em đã cập nhật SĐT mới ạ.\n\n"
+                    + _format_confirm_message(state, promotions=promotions),
+                    None,
+                )
+        state.pop("phone", None)
+        state["step"] = "phone"
+        return (
+            state,
+            "Dạ anh/chị nhập lại số điện thoại mới (đủ 10 số, bắt đầu bằng số 0) giúp em nhé!",
+            None,
+        )
+
+    # 2. Địa chỉ
+    if re.search(
+        r"\b(?:sua|doi|cap nhat|nham|sai)\s+dia\s+chi\b|\bdia\s+chi\s*(?:la|moi|:)\b",
+        norm,
+    ):
+        m = re.search(
+            r"(?:địa\s*chỉ|dia\s*chi)\s*(?:là|la|mới|moi|thành|thanh|:|-)?\s*(.*)$",
+            text,
+            flags=re.IGNORECASE,
+        )
+        sub = (m.group(1) if m else "").strip(" ,.-")
+        state.pop("address", None)
+        state.pop("address_parts", None)
+        if sub:
+            done, prompt = _merge_address_input(state, sub)
+            if done:
+                return (
+                    state,
+                    "Dạ em đã cập nhật địa chỉ mới ạ.\n\n"
+                    + _format_confirm_message(state, promotions=promotions),
+                    None,
+                )
+            state["step"] = "address"
+            return state, prompt, None
+        state["step"] = "address"
+        return (
+            state,
+            "Dạ anh/chị gửi giúp em địa chỉ giao hàng mới "
+            "(số nhà/đường hoặc thôn, phường/xã, tỉnh/thành phố) nhé!",
+            None,
+        )
+
+    # 3. Tên người nhận
+    if re.search(r"\b(?:sua|doi|cap nhat)\s+(?:ho\s+)?ten\b", norm):
+        m = re.search(
+            r"(?:họ\s*tên|ho\s*ten|tên|ten)\s*"
+            r"(?:người\s*nhận|nguoi\s*nhan|là|la|mới|moi|thành|thanh|:|-)?\s*(.*)$",
+            text,
+            flags=re.IGNORECASE,
+        )
+        cand = (m.group(1) if m else "").strip(" ,.-")
+        if cand and _looks_like_name(cand):
+            state["customer_name"] = cand
+            return (
+                state,
+                "Dạ em đã cập nhật tên người nhận mới ạ.\n\n"
+                + _format_confirm_message(state, promotions=promotions),
+                None,
+            )
+        state.pop("customer_name", None)
+        state["step"] = "name"
+        return state, "Dạ anh/chị nhập lại họ tên người nhận mới giúp em nhé!", None
+
+    # 4. Đổi sản phẩm (không kèm tên cụ thể)
+    if re.search(r"\b(?:sua|doi)\s+(?:san\s+pham|mau|mon)\b", norm):
+        state["step"] = "product"
+        hint = _sample_sku_hint(products)
+        return state, f"Dạ anh/chị muốn đổi sang sản phẩm nào ạ{hint}?", None
+
+    # 5. Số lượng
+    if re.search(
+        r"\b(?:so luong|doi|sua|lay|thanh|tang|giam|them|bot)\b", norm
+    ) or _extract_qty_from_text(text):
+        qty = _extract_qty_from_text(text)
+        if qty is None and re.search(r"so luong|thanh|doi|sua", norm):
+            m = re.search(r"\b(\d{1,3})\b", norm)
+            if m:
+                qty = int(m.group(1))
+        if re.search(r"-\s*\d", text or ""):
+            qty = None
+        if qty is not None and 1 <= qty <= 500:
+            state["quantity"] = qty
+            items = state.get("items") or []
+            if items:
+                items[0]["quantity"] = qty
+                state["items"] = items
+            return (
+                state,
+                "Dạ em đã cập nhật số lượng mới ạ.\n\n"
+                + _format_confirm_message(state, promotions=promotions),
+                None,
+            )
+        if re.search(r"\bso\s+luong\b", norm):
+            state["step"] = "quantity"
+            return (
+                state,
+                f"Dạ anh/chị muốn đổi số lượng thành bao nhiêu cho "
+                f"{state.get('product_name', 'sản phẩm này')} ạ?",
+                None,
+            )
+        return None
+
+    return None
+
+
+
 def is_side_question(text: str, norm: str | None = None) -> bool:
     """Nhận diện tin nhắn hỏi ngang/rẽ nhánh khi đang đặt dở (câu hỏi hoặc mở đầu bằng từ dẫn hỏi)."""
     raw = text or ""
@@ -517,6 +935,19 @@ def has_contact_payload(text: str) -> bool:
 def side_question_reminder(state: dict[str, Any]) -> str:
     """Câu nhắc quay lại đúng bước đặt hàng đang dở sau khi trả lời câu hỏi ngang."""
     step = state.get("step", "name")
+    if step == "address":
+        parts = state.get("address_parts") or {}
+        city = str(parts.get("city") or "").strip()
+        has_street_or_ward = bool(parts.get("detail") or parts.get("ward"))
+        if city and not has_street_or_ward:
+            return (
+                f"Mình tiếp tục đơn nhé: anh/chị cho em xin số nhà/tên đường hoặc "
+                f"phường/xã ở {city} ạ?"
+            )
+        if has_street_or_ward and not city:
+            return (
+                "Mình tiếp tục đơn nhé: anh/chị cho em xin tỉnh/thành phố nhận hàng ạ?"
+            )
     prompts = {
         "choose_product": "Mình tiếp tục đơn nhé: anh/chị muốn chốt mẫu nào trong các mẫu vừa xem ạ?",
         "name": "Mình tiếp tục đơn nhé: anh/chị cho em xin họ tên người nhận ạ?",
@@ -586,7 +1017,10 @@ def handle_order_step(
     """Xử lý lần lượt 6 bước đặt đơn: Tên -> SĐT -> Địa chỉ -> SP -> SL -> Xác nhận."""
     norm = normalize_text(text)
 
-    if norm in CANCEL_WORDS or any(w in norm for w in CANCEL_SUBSTRINGS):
+    address_skip = state.get("step") == "address" and norm in {"bo qua", "bo qua so nha"}
+    if (
+        norm in CANCEL_WORDS or any(w in norm for w in CANCEL_SUBSTRINGS)
+    ) and not address_skip:
         return {}, "Dạ em đã hủy thao tác đặt đơn ạ. Anh/chị cần hỗ trợ thêm cứ nhắn em nhé!", None
 
     if state.get("step") == "choose_product":
@@ -597,6 +1031,42 @@ def handle_order_step(
             cart = [{"product": allowed[num_idx], "qty": 1}]
         else:
             cart = pick_cart_by_brand(text, parse_cart_items(text, allowed), allowed)
+            # Chỉ nêu thương hiệu (vd "okinawa") mà nhiều SKU cùng khớp -> phải hỏi lại,
+            # không tự chọn thay khách. Có quy cách (zip/hộp/gói...) thu hẹp còn 1 thì đi tiếp.
+            user_toks = _content_tokens(norm)
+            pack_toks = {
+                t
+                for t in user_toks
+                if t in {"zip", "hop", "tui", "goi", "loc", "khay", "combo", "set", "qua"}
+            }
+            if cart and user_toks and not re.search(r"\d", norm):
+                token_pool = {
+                    p["sku"]: _content_tokens(
+                        normalize_text(f"{p.get('name') or ''} {p.get('brand') or ''}")
+                    )
+                    for p in allowed
+                }
+                matching = [p for p in allowed if user_toks <= token_pool[p["sku"]]]
+                narrowed = matching
+                if pack_toks:
+                    narrowed = [
+                        p
+                        for p in matching
+                        if pack_toks
+                        & _content_tokens(normalize_text(p.get("name") or ""))
+                    ]
+                if len(matching) >= 2 and len(narrowed) != 1:
+                    choices = "\n".join(
+                        f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
+                        for i, p in enumerate(allowed, 1)
+                    )
+                    return (
+                        state,
+                        f"Dạ em thấy có {len(matching)} mẫu cùng khớp, anh/chị chọn giúp em ạ. "
+                        f"Mình nhắn số (1–{len(allowed)}) hoặc kèm quy cách/trọng lượng nhé:\n"
+                        + choices,
+                        None,
+                    )
         if not cart:
             choices = "\n".join(
                 f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
@@ -651,9 +1121,12 @@ def handle_order_step(
             ok, cleaned = validate_vn_phone(phone_guess)
             if ok:
                 state["phone"] = cleaned
-        # fill address
+        # fill address (thu thập tiệm tiến nếu thiếu phường/xã hoặc tỉnh/thành)
+        address_prompt: str | None = None
+        address_pending = False
         if not state.get("address") and addr_guess and len(addr_guess) >= 5:
-            state["address"] = addr_guess
+            address_done, address_prompt = _merge_address_input(state, addr_guess)
+            address_pending = not address_done
         # if user sent only phone while at name step
         if not state.get("customer_name") and not state.get("address") and phone_guess and state.get("step") == "name":
             # ask for name but keep phone
@@ -666,9 +1139,12 @@ def handle_order_step(
         if not state.get("phone"):
             state["step"] = "phone"
             return state, f"Dạ em ghi nhận tên {state['customer_name']} ạ. Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) nhé?", None
+        if address_pending:
+            state["step"] = "address"
+            return state, address_prompt or "", None
         if not state.get("address"):
             state["step"] = "address"
-            return state, "Dạ em đã lưu SĐT ạ. Anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) nhé?", None
+            return state, "Dạ em đã lưu SĐT ạ. Anh/chị gửi giúp em địa chỉ giao hàng (số nhà/đường hoặc thôn, phường/xã, tỉnh/thành phố) nhé! (Nếu không có số nhà cứ nhắn 'không có số nhà' kèm phường/xã và tỉnh/thành ạ)", None
         # all contact fields present
         if state.get("product_sku") and state.get("quantity"):
             state["step"] = "confirm"
@@ -688,6 +1164,18 @@ def handle_order_step(
     if step == "name":
         name = text.strip()
         if not _looks_like_name(name):
+            rescue_cart = cart or parse_product_change(text, products)
+            if rescue_cart and not phone_guess and not addr_guess:
+                rescue_cart = pick_cart_by_brand(text, rescue_cart, products)
+                _apply_cart_to_state(state, rescue_cart)
+                state["step"] = "name"
+                return (
+                    state,
+                    f"Dạ em đã đổi sang {cart_display_name(state)} "
+                    f"({format_vnd(state['unit_price'])}) ạ.\n\n"
+                    "Anh/chị cho em xin họ tên người nhận nhé?",
+                    None,
+                )
             return state, "Dạ anh/chị vui lòng nhập lại họ tên người nhận giúp em nhé (ví dụ: Nguyễn Văn A).", None
         state["customer_name"] = name
         state["step"] = "phone"
@@ -708,15 +1196,14 @@ def handle_order_step(
             )
         state["phone"] = cleaned
         state["step"] = "address"
-        return state, "Dạ em đã lưu SĐT ạ. Anh/chị cho em xin địa chỉ giao hàng chi tiết (số nhà, phường/xã, tỉnh/thành) nhé?", None
+        return state, "Dạ em đã lưu SĐT ạ. Anh/chị gửi giúp em địa chỉ giao hàng (số nhà/đường hoặc thôn, phường/xã, tỉnh/thành phố) nhé! (Nếu không có số nhà cứ nhắn 'không có số nhà' kèm phường/xã và tỉnh/thành ạ)", None
 
     if step == "address":
-        addr = text.strip()
-        if addr_guess and len(addr_guess) >= 5:
-            addr = addr_guess
-        if len(addr) < 5:
-            return state, "Dạ địa chỉ hơi ngắn, anh/chị ghi rõ hơn giúp bên giao hàng dễ tìm nhé!", None
-        state["address"] = addr
+        candidate = addr_guess if (addr_guess and len(addr_guess) >= 5) else text.strip()
+        address_done, address_prompt = _merge_address_input(state, candidate)
+        if not address_done:
+            state["step"] = "address"
+            return state, address_prompt or "", None
         if state.get("product_sku") and state.get("quantity"):
             state["step"] = "confirm"
             return state, _format_confirm_message(state, promotions=promotions), None
@@ -788,6 +1275,9 @@ def handle_order_step(
                 + _format_confirm_message(state, promotions=promotions),
                 None,
             )
+        edit_result = _try_edit_at_confirm(text, norm, state, products, promotions)
+        if edit_result is not None:
+            return edit_result
         has_negative_or_edit = bool(re.search(r"\b(?:khong|ko|chua|sua|doi|nham|sai|them|bot)\b", norm))
         is_confirmed = not has_negative_or_edit and (
             norm in STRICT_CONFIRM_EXACT
@@ -845,7 +1335,7 @@ def handle_order_step(
 
         return (
             state,
-            "Dạ anh/chị nhắn 'Xác nhận' để em lưu đơn, hoặc nhắn 'Hủy' nếu muốn chỉnh lại thông tin nhé!",
+            "Dạ anh/chị nhắn 'Xác nhận' để em lưu đơn, nhắn mục cần sửa (vd: 'sửa sđt ...', 'đổi 3 hộp', 'sửa địa chỉ ...') hoặc 'Hủy' nhé!",
             None,
         )
 
