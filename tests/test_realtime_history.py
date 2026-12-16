@@ -138,6 +138,7 @@ def test_04_frontend_has_poller_and_no_inline_esc_handlers():
         "chatPollInFlight",
     ):
         assert marker in html, f"Thiếu marker: {marker}"
+    assert ".chat-new-msg[hidden]" in html
     assert "setInterval(" not in html
     dangerous = re.findall(
         r"""(?:onclick|onchange|oninput|ontoggle)="[^"]*\$\{esc\(""", html
