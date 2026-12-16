@@ -9,6 +9,8 @@ from app.config import load_bot_identity
 from app.database import Database
 from app.pricing import (
     QTY_UNITS_PATTERN,
+    build_sku_upsell_offer,
+    format_upsell_pitch,
     format_vnd,
     get_sku_promo,
     infer_product_unit,
@@ -245,12 +247,56 @@ def _format_order_item_lines(
     return "\n".join(out)
 
 
+def _attach_hot_upsell_for_state(
+    state: dict[str, Any], promotions: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Gắn ưu đãi upsell 'hot' vào state (pending_upsell) nếu khách chưa từ chối."""
+    if state.get("upsell_declined"):
+        state.pop("pending_upsell", None)
+        return None
+    sku = str(state.get("product_sku") or "")
+    qty = int(state.get("quantity") or 1)
+    name = str(state.get("product_name") or "")
+    price = int(state.get("unit_price") or 0)
+    items = state.get("items") or []
+    if items:
+        first = items[0]
+        sku = sku or str(first.get("sku") or "")
+        qty = int(first.get("quantity") or qty)
+        name = name or str(first.get("name") or "")
+        price = price or int(first.get("unit_price") or 0)
+    if not sku:
+        state.pop("pending_upsell", None)
+        return None
+    offer = build_sku_upsell_offer(
+        {"sku": sku, "name": name, "retail_price": price}, qty, promotions
+    )
+    if offer and offer.get("is_hot"):
+        state["pending_upsell"] = offer
+        return offer
+    state.pop("pending_upsell", None)
+    return None
+
+
 def _format_confirm_message(
     state: dict[str, Any], promotions: dict[str, Any] | None = None
 ) -> str:
     total = _state_total(state)
     state["total_price"] = total
     product_lines = _format_order_item_lines(state, promotions=promotions)
+    offer = _attach_hot_upsell_for_state(state, promotions)
+    upsell_block = ""
+    if offer:
+        upsell_block = "\n\n" + format_upsell_pitch(offer, cta_mode="confirm")
+        footer = (
+            "Anh/chị có thể sửa thông tin (vd: 'sửa sđt ...', 'sửa địa chỉ ...') "
+            "hoặc nhắn 'Hủy' nếu chưa chốt nhé!"
+        )
+    else:
+        footer = (
+            "Anh/chị nhắn 'Xác nhận' để chốt đơn, nhắn mục cần sửa "
+            "(vd: 'sửa sđt ...', 'đổi 3 hộp', 'sửa địa chỉ ...') hoặc 'Hủy' nhé!"
+        )
     return (
         "Dạ em gửi lại thông tin đơn hàng để anh/chị kiểm tra trước khi chốt:\n\n"
         "Thông tin nhận hàng:\n"
@@ -259,9 +305,9 @@ def _format_confirm_message(
         f"- Địa chỉ: {state['address']}\n\n"
         "Sản phẩm đặt mua:\n"
         f"{product_lines}\n"
-        f"- Tổng tiền hàng: {format_vnd(total)} (chưa gồm phí ship)\n\n"
-        "Anh/chị nhắn 'Xác nhận' để chốt đơn, nhắn mục cần sửa "
-        "(vd: 'sửa sđt ...', 'đổi 3 hộp', 'sửa địa chỉ ...') hoặc 'Hủy' nhé!"
+        f"- Tổng tiền hàng: {format_vnd(total)} (chưa gồm phí ship)"
+        f"{upsell_block}\n\n"
+        f"{footer}"
     )
 
 
@@ -359,10 +405,14 @@ def _format_order_start_intro(
             else:
                 gift_unit = f"{unit_lbl} cùng loại"
             gift_part = f" (ưu đãi: tặng {earned} {gift_unit})"
-    return (
+    intro = (
         f"Dạ em lên đơn {qty_str} {state['product_name']} "
         f"{price_part}{gift_part} ạ.\n\n"
     )
+    offer = _attach_hot_upsell_for_state(state, promotions)
+    if offer:
+        intro += format_upsell_pitch(offer, cta_mode="question") + "\n\n"
+    return intro
 
 
 def start_order_flow(
@@ -1096,6 +1146,9 @@ def _try_mid_flow_edit(
 
     # 1. Cập nhật số lượng giữa chừng (không đụng tin nhắn chứa liên hệ đầy đủ).
     qty = _extract_qty_from_text(raw)
+    if qty is not None and re.search(r"\b(?:lay\s+)?them\s+\d{1,3}\b", norm):
+        # "thêm 1 gói" là cộng tương đối vào số lượng hiện tại, không ghi đè thành 1.
+        qty = int(state.get("quantity") or 0) + qty
     if (
         state.get("product_sku")
         and qty is not None
@@ -1174,6 +1227,142 @@ def _try_mid_flow_edit(
     return None
 
 
+_SHORT_UPSELL_AFFIRM = {
+    "ok",
+    "oke",
+    "okie",
+    "ok em",
+    "ok nha",
+    "co",
+    "co em",
+    "co chu",
+    "duoc",
+    "duoc em",
+    "duoc day",
+    "duoc nha",
+    "chot luon",
+    "u",
+    "vang",
+    "da co",
+}
+_UPSELL_HARD_CANCEL = {"huy", "huy don", "khong dat nua", "khong mua nua"}
+
+
+def is_upsell_decline(norm: str, pending_upsell: dict[str, Any] | None = None) -> bool:
+    """True khi khách từ chối ưu đãi (không phải hủy đơn)."""
+    n = (norm or "").strip()
+    if not n or n in _UPSELL_HARD_CANCEL:
+        return False
+    cur = int((pending_upsell or {}).get("current_qty") or 0)
+    patterns = [
+        r"\bthoi\s+giu\b",
+        r"\bthoi\s+khong\s+can\b",
+        r"\bthoi\s+ko\s+can\b",
+        r"\bthoi\s+khoi\b",
+        r"\bkhong\s+can\b",
+        r"\bko\s+can\b",
+        r"\bk\s+can\b",
+        r"\bkhong\s+them\b",
+        r"\bko\s+them\b",
+        r"\bgiu\s+nguyen\b",
+        r"\bkhong\s+len\b",
+        r"\bko\s+len\b",
+        r"\bkhoi\s+len\b",
+        r"\bkhoi\s+them\b",
+        r"\bkhong\s+lay\s+them\b",
+    ]
+    if cur > 0:
+        patterns.extend([rf"\bthoi\s+lay\s+{cur}\b", rf"\bgiu\s+{cur}\b"])
+    return any(re.search(p, n) for p in patterns)
+
+
+def is_upsell_accept(
+    norm: str, step: str, pending_upsell: dict[str, Any] | None = None
+) -> int | None:
+    """Trả số lượng đích khi khách nhận ưu đãi (1 chạm / tương đối / tuyệt đối), ngược lại None."""
+    if not pending_upsell:
+        return None
+    n = (norm or "").strip()
+    cur = int(pending_upsell.get("current_qty") or 0)
+    target = int(pending_upsell.get("target_qty") or 0)
+    m = re.search(r"\bthem\s+(\d{1,3})\b", n)
+    if m:
+        return cur + int(m.group(1))
+    m = re.search(r"\blen(?:\s+luon)?\s+(\d{1,3})\b", n)
+    if m:
+        val = int(m.group(1))
+        return val if val > cur else None
+    if re.search(
+        r"\b(?:len luon|len di|them di|ok len|co len|cho len|ap qua|nhan uu dai|len luon di)\b",
+        n,
+    ):
+        return target
+    if step in {"name", "phone", "address"} and n in _SHORT_UPSELL_AFFIRM:
+        return target
+    return None
+
+
+def _try_handle_pending_upsell(
+    text: str,
+    norm: str,
+    state: dict[str, Any],
+    promotions: dict[str, Any] | None,
+) -> tuple[dict[str, Any], str, None] | None:
+    """Xử lý 1 chạm nhận / từ chối ưu đãi đang chờ; None để đi tiếp luồng thường."""
+    pending = state.get("pending_upsell")
+    if not isinstance(pending, dict):
+        return None
+    step = state.get("step", "name")
+    unit_lbl = str(pending.get("unit_label") or "sản phẩm")
+    if is_upsell_decline(norm, pending):
+        state["upsell_declined"] = True
+        state.pop("pending_upsell", None)
+        qty = int(pending.get("current_qty") or state.get("quantity") or 0)
+        msg = f"Dạ vâng em giữ nguyên {qty} {unit_lbl} cho anh/chị ạ!\n\n"
+        tail = (
+            _format_confirm_message(state, promotions=promotions)
+            if step == "confirm"
+            else side_question_reminder(state)
+        )
+        return state, msg + tail, None
+
+    new_qty = is_upsell_accept(norm, step, pending)
+    if new_qty:
+        state["quantity"] = new_qty
+        items = state.get("items") or []
+        if items:
+            items[0]["quantity"] = new_qty
+            state["items"] = items
+        state["total_price"] = _state_total(state)
+        state.pop("pending_upsell", None)
+        name = str(state.get("product_name") or "")
+        gift_note = "chưa đạt mốc quà tặng"
+        rule = get_sku_promo(str(state.get("product_sku") or ""), promotions)
+        if rule:
+            buy_qty = int(rule.get("buy_qty") or 0)
+            free_qty = int(rule.get("free_qty") or 0)
+            if buy_qty >= 1 and free_qty >= 1 and new_qty >= buy_qty:
+                earned = (new_qty // buy_qty) * free_qty
+                if str(rule.get("gift_type") or "same_sku").strip().lower() == "bonus_item":
+                    gift_unit = str(rule.get("gift_unit") or "quà tặng").strip()
+                else:
+                    gift_unit = f"{unit_lbl} cùng loại"
+                gift_note = f"tặng {earned} {gift_unit}"
+        msg = (
+            f"Dạ tuyệt vời ạ! Em đã lên {new_qty} {unit_lbl} {name} "
+            f"(tổng {format_vnd(_state_total(state))}, {gift_note}) cho anh/chị rồi nhé!\n\n"
+        )
+        tail = (
+            _format_confirm_message(state, promotions=promotions)
+            if step == "confirm"
+            else side_question_reminder(state)
+        )
+        return state, msg + tail, None
+
+    state.pop("pending_upsell", None)
+    return None
+
+
 def handle_order_step(
     user_id: str,
     text: str,
@@ -1190,6 +1379,10 @@ def handle_order_step(
         state["is_proxy_order"] = True
 
     address_skip = state.get("step") == "address" and norm in {"bo qua", "bo qua so nha"}
+    # Ưu đãi upsell phải xử lý trước CANCEL_WORDS: "thôi không cần thêm" không phải hủy đơn.
+    upsell_res = _try_handle_pending_upsell(text, norm, state, promotions)
+    if upsell_res is not None:
+        return upsell_res
     if (
         norm in CANCEL_WORDS or any(w in norm for w in CANCEL_SUBSTRINGS)
     ) and not address_skip:

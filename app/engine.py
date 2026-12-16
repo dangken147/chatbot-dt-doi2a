@@ -58,6 +58,7 @@ from app.order_flow import (
     handle_order_step,
     has_contact_payload,
     is_side_question,
+    is_upsell_decline,
     is_wait_message,
     parse_numeric_choice,
     parse_product_change,
@@ -74,6 +75,7 @@ from app.pricing import (
     extract_explicit_qty_and_unit,
     filter_products_by_unit,
     format_sku_promo_label,
+    format_upsell_pitch,
     format_vnd,
     get_sku_promo,
     infer_product_unit,
@@ -186,6 +188,18 @@ class ChatEngine:
             )
             if ln.get("promo_gift"):
                 out.append(f"  + Ưu đãi: {ln['promo_gift']}")
+                offer = ln.get("upsell_offer")
+                if offer and offer.get("is_hot"):
+                    pitch = format_upsell_pitch(offer, cta_mode="cart")
+                    if pitch:
+                        out.append(f"  + {pitch}")
+            elif ln.get("upsell_offer"):
+                offer = ln["upsell_offer"]
+                pitch = format_upsell_pitch(
+                    offer, cta_mode="cart" if offer.get("is_hot") else "none"
+                )
+                if pitch:
+                    out.append(f"  + {pitch}")
             elif ln.get("promo_hint"):
                 out.append(f"  + Gợi ý: {ln['promo_hint']}")
         out.append("")
@@ -489,12 +503,25 @@ class ChatEngine:
             out = "Dạ đơn hiện tại của mình:\n" + "\n".join(line_parts)
             if calc.get("promo_gifts"):
                 out += "\n- Ưu đãi: " + "; ".join(calc["promo_gifts"])
-            elif calc.get("promo_hints"):
-                out += "\n- Gợi ý ưu đãi: " + "; ".join(calc["promo_hints"])
             out += (
                 f"\n- Tạm tính: {calc['subtotal_formatted']} "
                 "(chưa gồm phí ship)"
             )
+            upsell_offer = None
+            if not order_state.get("upsell_declined"):
+                offers = calc.get("upsell_offers") or []
+                upsell_offer = next(
+                    (o for o in offers if o.get("is_hot")),
+                    offers[0] if offers else None,
+                )
+            if upsell_offer:
+                if upsell_offer.get("is_hot"):
+                    order_state["pending_upsell"] = upsell_offer
+                    out += "\n\n" + format_upsell_pitch(upsell_offer, cta_mode="question")
+                else:
+                    out += "\n- " + format_upsell_pitch(upsell_offer, cta_mode="none")
+            elif not order_state.get("upsell_declined") and calc.get("promo_hints"):
+                out += "\n- Gợi ý ưu đãi: " + "; ".join(calc["promo_hints"])
             return out
 
         ooc = detect_out_of_catalog_query(text, products, identity)
@@ -1076,9 +1103,19 @@ class ChatEngine:
         elif order_state.get("active"):
             norm_order = normalize_text(text)
             cancel_now = norm_order in {"huy", "huy don", "thoi", "cancel"} or any(w in norm_order for w in ("huy don", "khong dat nua", "khong mua nua", "thoi khong dat", "huy nha"))
+            if order_state.get("pending_upsell") and is_upsell_decline(
+                norm_order, order_state["pending_upsell"]
+            ):
+                cancel_now = False
             # Detect explicit product-change intent while keeping collected info
             cart_change = parse_product_change(text, products)
             change_kw = bool(re.search(r"\b(doi y|doi san pham|doi lai|thoi lay|lay|chon|doi qua|doi thanh|thay bang)\b", norm_order))
+            same_sku_rel_add = bool(
+                cart_change
+                and str(cart_change[0]["product"].get("sku") or "")
+                == str(order_state.get("product_sku") or "")
+                and re.search(r"\b(?:lay\s+)?them\s+\d{1,3}\b", norm_order)
+            )
             if cancel_now:
                 new_state, reply, order_saved = handle_order_step(
                     user_id, text, order_state, products, self.db, dry_run=dry_run, defer_sheet_sync=True, promotions=promotions
@@ -1090,7 +1127,7 @@ class ChatEngine:
                     user_id, text, order_state, products, self.db, dry_run=dry_run, defer_sheet_sync=True, promotions=promotions
                 )
                 order_state = new_state
-            elif cart_change and change_kw:
+            elif cart_change and change_kw and not same_sku_rel_add:
                 # Keep collected info and switch product
                 p = cart_change[0]["product"]
                 order_state["product_sku"] = p["sku"]
@@ -1244,7 +1281,54 @@ class ChatEngine:
                 if pending_items:
                     norm_pc = normalize_text(text)
                     show_sku_pc = customer_wants_sku(text, norm_pc, products)
-                    if norm_pc in PENDING_CART_CONFIRM_EXACT:
+                    pending_upsell = order_state.get("pending_upsell")
+                    if (
+                        isinstance(pending_upsell, dict)
+                        and re.search(r"\b(?:len\s+luon|len\s+\d{1,3}|them\s+\d{1,3})\b", norm_pc)
+                    ):
+                        cur_qty = int(pending_items[0]["qty"])
+                        m_rel = re.search(r"\bthem\s+(\d{1,3})\b", norm_pc)
+                        m_abs = re.search(r"\blen(?:\s+luon)?\s+(\d{1,3})\b", norm_pc)
+                        if m_rel:
+                            new_qty = cur_qty + int(m_rel.group(1))
+                        elif m_abs:
+                            new_qty = int(m_abs.group(1))
+                        else:
+                            new_qty = int(pending_upsell.get("target_qty") or 0)
+                        if new_qty > cur_qty:
+                            pending_items[0]["qty"] = new_qty
+                            cart_calc = calculate_cart(
+                                pending_items, raw_text=text, promotions=promotions
+                            )
+                            order_state["pending_cart"] = [
+                                {"sku": it["product"]["sku"], "qty": int(it["qty"])}
+                                for it in pending_items
+                            ]
+                            order_state.pop("pending_upsell", None)
+                            _hot_offer2 = next(
+                                (
+                                    o
+                                    for o in (cart_calc.get("upsell_offers") or [])
+                                    if o.get("is_hot")
+                                ),
+                                None,
+                            )
+                            if _hot_offer2:
+                                order_state["pending_upsell"] = _hot_offer2
+                            reply = self._format_cart_reply(
+                                cart_calc, show_sku=show_sku_pc, pronoun=customer_pronoun
+                            )
+                            intent = "hard_pricing_cart"
+                            matched_level = "exact"
+                            mode_used = "deterministic_pricing"
+                            cards = self._build_product_cards(
+                                [it["product"] for it in pending_items]
+                            )
+                            last_products = [it["product"]["sku"] for it in pending_items[:6]]
+                            pending_handled = True
+                    if pending_handled:
+                        pass
+                    elif norm_pc in PENDING_CART_CONFIRM_EXACT:
                         order_state, reply = start_order_from_cart(
                             pending_items, show_sku=show_sku_pc, promotions=promotions
                         )
@@ -2041,6 +2125,16 @@ class ChatEngine:
                                 for c in cart_items
                             ],
                         }
+                        _hot_offer = next(
+                            (
+                                o
+                                for o in (cart_calc.get("upsell_offers") or [])
+                                if o.get("is_hot")
+                            ),
+                            None,
+                        )
+                        if _hot_offer:
+                            order_state["pending_upsell"] = _hot_offer
                     elif qa_match and (matched_level == "exact" or qa_match.get("is_trap")):
                         draft = self._apply_brand(qa_match["answer"], identity)
                         cards = (

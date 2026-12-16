@@ -378,6 +378,138 @@ def parse_cart_items(
     return found
 
 
+def build_sku_upsell_offer(
+    product: dict[str, Any], qty: int, promotions: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Dựng ưu đãi upsell có cấu trúc cho 1 SKU: mốc kế tiếp, giá trị quà, giá/đơn vị hiệu dụng."""
+    rule = get_sku_promo(str(product.get("sku") or ""), promotions)
+    if not rule:
+        return None
+    buy_qty = int(rule.get("buy_qty") or 0)
+    free_qty = int(rule.get("free_qty") or 0)
+    qty = int(qty or 0)
+    if buy_qty < 1 or free_qty < 1 or qty < 1:
+        return None
+    if qty < buy_qty:
+        need = buy_qty - qty
+        progress = qty / buy_qty
+        is_next_tier = False
+    elif qty % buy_qty != 0:
+        rem = qty % buy_qty
+        need = buy_qty - rem
+        progress = rem / buy_qty
+        is_next_tier = True
+    else:
+        return None
+
+    unit_price = int(product.get("retail_price") or 0)
+    unit_label = infer_product_unit(str(product.get("name") or ""))
+    gift_type = str(rule.get("gift_type") or "same_sku").strip().lower()
+    gift_unit = str(rule.get("gift_unit") or "gói cùng loại").strip()
+    is_hot = (need <= 2) or (progress >= 0.6)
+    target_qty = qty + need
+    extra_cost = need * unit_price
+    target_subtotal = target_qty * unit_price
+    target_earned_gifts = (target_qty // buy_qty) * free_qty
+    gift_value = free_qty * unit_price if gift_type == "same_sku" else 0
+    total_received = target_qty + target_earned_gifts if gift_type == "same_sku" else target_qty
+    effective_unit_price = (
+        round(target_subtotal / total_received)
+        if (gift_type == "same_sku" and total_received > 0)
+        else unit_price
+    )
+    return {
+        "sku": str(product.get("sku") or ""),
+        "product_name": str(product.get("name") or ""),
+        "current_qty": qty,
+        "buy_qty": buy_qty,
+        "free_qty": free_qty,
+        "need": need,
+        "progress": progress,
+        "is_hot": is_hot,
+        "is_next_tier": is_next_tier,
+        "gift_type": gift_type,
+        "gift_unit": gift_unit,
+        "unit_label": unit_label,
+        "unit_price": unit_price,
+        "target_qty": target_qty,
+        "extra_cost": extra_cost,
+        "target_subtotal": target_subtotal,
+        "target_earned_gifts": target_earned_gifts,
+        "gift_value": gift_value,
+        "total_received": total_received,
+        "effective_unit_price": effective_unit_price,
+    }
+
+
+def format_upsell_pitch(
+    offer: dict[str, Any], *, cta_mode: str = "question"
+) -> str:
+    """Diễn đạt ưu đãi upsell theo hướng tư vấn bán hàng + CTA theo ngữ cảnh."""
+    unit_lbl = str(offer.get("unit_label") or "sản phẩm")
+    gift_type = str(offer.get("gift_type") or "same_sku")
+    if not offer.get("is_hot"):
+        gift_desc = (
+            str(offer.get("gift_unit") or "quà tặng")
+            if gift_type == "bonus_item"
+            else f"{unit_lbl} cùng loại"
+        )
+        return (
+            f"CTKM hiện có: mua {offer.get('buy_qty')} tặng {offer.get('free_qty')} {gift_desc} "
+            f"(nếu lấy thêm {offer.get('need')} {unit_lbl} sẽ đủ mốc quà tặng ạ)."
+        )
+
+    if gift_type == "bonus_item":
+        body = (
+            f"Tiếc quá anh/chị đang lấy {offer.get('current_qty')} {unit_lbl}, "
+            f"chỉ cần lấy thêm {offer.get('need')} {unit_lbl} "
+            f"(+{format_vnd(int(offer.get('extra_cost') or 0))}, "
+            f"tổng {format_vnd(int(offer.get('target_subtotal') or 0))}) "
+            f"là đủ mốc mua {offer.get('buy_qty')} tặng {offer.get('free_qty')} "
+            f"{offer.get('gift_unit')} (nhận ngay {offer.get('target_earned_gifts')} "
+            f"{offer.get('gift_unit')}) ạ!"
+        )
+    elif offer.get("is_next_tier"):
+        body = (
+            f"Đơn {offer.get('current_qty')} {unit_lbl} của anh/chị sát mốc ưu đãi tiếp theo rồi ạ, "
+            f"chỉ cần lấy thêm {offer.get('need')} {unit_lbl} "
+            f"(+{format_vnd(int(offer.get('extra_cost') or 0))}, "
+            f"tổng {format_vnd(int(offer.get('target_subtotal') or 0))}) "
+            f"là được tặng tổng cộng {offer.get('target_earned_gifts')} {unit_lbl} miễn phí — "
+            f"nhận đủ {offer.get('total_received')} {unit_lbl} tính ra chỉ còn "
+            f"{format_vnd(int(offer.get('effective_unit_price') or 0))}/{unit_lbl} ạ!"
+        )
+    else:
+        body = (
+            f"Tiếc quá anh/chị đang lấy {offer.get('current_qty')} {unit_lbl}, "
+            f"chỉ cần lấy thêm {offer.get('need')} {unit_lbl} "
+            f"(+{format_vnd(int(offer.get('extra_cost') or 0))}, "
+            f"tổng {format_vnd(int(offer.get('target_subtotal') or 0))}) "
+            f"là được tặng ngay {offer.get('free_qty')} {unit_lbl} trị giá "
+            f"{format_vnd(int(offer.get('gift_value') or 0))} — nhận đủ "
+            f"{offer.get('total_received')} {unit_lbl} tính ra chỉ còn "
+            f"{format_vnd(int(offer.get('effective_unit_price') or 0))}/{unit_lbl} ạ!"
+        )
+
+    target = offer.get("target_qty")
+    if cta_mode == "question":
+        return body + f" Anh/chị có muốn em lên luôn {target} {unit_lbl} nhận ưu đãi không?"
+    if cta_mode == "confirm":
+        return (
+            body
+            + f" Anh/chị nhắn 'lên {target} {unit_lbl}' để nhận thêm quà, hoặc nhắn 'Xác nhận' "
+            f"để chốt đơn {offer.get('current_qty')} {unit_lbl} hiện tại nhé!"
+        )
+    if cta_mode == "cart":
+        return (
+            body
+            + f" Anh/chị có muốn lên luôn {target} {unit_lbl} không "
+            f"(nhắn 'lên {target} {unit_lbl}' để áp quà, hoặc nhắn 'ok' / địa chỉ "
+            "để chốt đơn hiện tại nhé)?"
+        )
+    return body
+
+
 def calculate_cart(
     cart_items: list[dict[str, Any]],
     raw_text: str = "",
@@ -400,6 +532,7 @@ def calculate_cart(
         line_gift = ""
         line_hint = ""
         rule = get_sku_promo(p["sku"], promotions)
+        offer = build_sku_upsell_offer(p, qty, promotions)
         if rule:
             buy_qty = int(rule.get("buy_qty") or 0)
             free_qty = int(rule.get("free_qty") or 0)
@@ -420,6 +553,12 @@ def calculate_cart(
                     else:
                         line_hint = f"lấy thêm {need} {unit_lbl} nữa để đủ mốc mua {buy_qty} tặng {free_qty} cùng loại"
                     promo_hints.append(f"{p['name']} ({line_hint})")
+        if offer and offer.get("is_next_tier"):
+            line_hint = (
+                f"lấy thêm {offer['need']} {unit_lbl} nữa là đạt mốc ưu đãi tiếp theo "
+                f"(nhận đủ {offer['total_received']} {unit_lbl})"
+            )
+            promo_hints.append(f"{p['name']} ({line_hint})")
         lines.append(
             {
                 "sku": p["sku"],
@@ -430,6 +569,7 @@ def calculate_cart(
                 "line_total": line_total,
                 "promo_gift": line_gift,
                 "promo_hint": line_hint,
+                "upsell_offer": offer,
             }
         )
 
@@ -439,6 +579,7 @@ def calculate_cart(
         "subtotal_formatted": format_vnd(subtotal),
         "promo_gifts": promo_gifts,
         "promo_hints": promo_hints,
+        "upsell_offers": [ln["upsell_offer"] for ln in lines if ln.get("upsell_offer")],
         "upsell_notes": promo_hints,
     }
 
