@@ -92,6 +92,109 @@ from app.vision import extract_product_from_image
 logger = logging.getLogger(__name__)
 
 
+def _detect_consultative_intent(norm: str, has_last_products: bool) -> str:
+    """Phân loại nhu cầu tư vấn tự nhiên: phân vân / mua biếu / dùng thử."""
+    if not norm:
+        return ""
+    if any(
+        k in norm
+        for k in (
+            "phan van", "can nhac", "suy nghi", "chua biet chon", "khong biet chon",
+            "ko biet chon", "khong biet lay", "ko biet lay", "kho chon", "nen lay",
+            "chon giup", "tu van giup", "goi y giup", "loai nao ok", "loai nao ngon",
+            "mau nao ngon", "ban chay nhat", "khac nhau cho nao", "khac gi nhau",
+            "chua quyet dinh", "de anh xem lai", "de chi xem lai", "de minh xem lai",
+        )
+    ):
+        return "hesitation"
+    if has_last_products:
+        if any(
+            k in norm
+            for k in ("di bieu", "lam qua", "qua tang", "qua bieu", "cao cap hon", "sang hon")
+        ):
+            return "purpose_gift"
+        if any(
+            k in norm
+            for k in (
+                "dung thu", "an thu", "uong thu", "re hon", "tiet kiem",
+                "nha dung", "tu dung", "hang ngay",
+            )
+        ):
+            return "purpose_trial"
+    return ""
+
+
+def _build_consultative_advice(
+    mode: str,
+    last_products: list[str],
+    products: list[dict[str, Any]],
+    promotions: dict[str, Any],
+    identity: dict[str, Any],
+    show_sku: bool,
+) -> tuple[str, list[dict[str, Any]]]:
+    """So sánh vài lựa chọn có căn cứ từ SQLite + 1 câu hỏi dẫn dắt, thay cho fallback lạnh."""
+    online = [p for p in products if is_online_product(p)]
+    by_sku = {p["sku"]: p for p in online}
+    recalled = [by_sku[s] for s in dict.fromkeys(last_products) if s in by_sku]
+    if len(recalled) == 1:
+        base = recalled[0]
+        siblings = [
+            p
+            for p in online
+            if p.get("category") == base.get("category") and p["sku"] != base["sku"]
+        ]
+        recalled = recalled + siblings[:3]
+
+    brand = (identity.get("brand_name") or "").strip()
+    hotline = (identity.get("hotline") or "").strip()
+    brand_part = f"em bên {brand}, " if brand else ""
+    contact_part = f" Hotline {hotline} nếu cần tư vấn trực tiếp ạ." if hotline else ""
+
+    if not recalled:
+        cats = list(
+            dict.fromkeys(
+                str(p.get("category") or "").strip()
+                for p in online
+                if str(p.get("category") or "").strip()
+            )
+        )
+        cat_txt = ", ".join(cats[:5]) or "nhiều dòng sản phẩm"
+        draft = (
+            f"Dạ {brand_part}bên em có {cat_txt}.{contact_part}\n"
+            "Anh/chị đang tìm để dùng hằng ngày, làm quà biếu hay muốn dùng thử trước ạ?"
+        )
+        return draft, []
+
+    if mode == "purpose_gift":
+        recalled = sorted(
+            recalled, key=lambda p: (-int(p.get("retail_price") or 0), p.get("stt", 0))
+        )
+    else:
+        recalled = sorted(
+            recalled, key=lambda p: (int(p.get("retail_price") or 0), p.get("stt", 0))
+        )
+    options = recalled[:3]
+    lines: list[str] = []
+    for p in options:
+        unit_lbl = infer_product_unit(p.get("name", ""))
+        sku_part = f" (mã {p['sku']})" if show_sku else ""
+        rule = get_sku_promo(p["sku"], promotions)
+        promo_part = (
+            f" · ưu đãi: {format_sku_promo_label(rule, p['name'])}" if rule else ""
+        )
+        lines.append(
+            f"- {p['name']}{sku_part}: {format_vnd(int(p['retail_price']))}/{unit_lbl}{promo_part}"
+        )
+    if mode == "purpose_gift":
+        question = "Anh/chị muốn em nghiêng về mẫu hộp quà sang hơn để biếu tặng không ạ?"
+    elif mode == "purpose_trial":
+        question = "Anh/chị muốn em chọn mẫu nhỏ giá dễ thử trước hay lấy luôn mẫu tiết kiệm hơn ạ?"
+    else:
+        question = "Anh/chị thích mẫu nào hơn để em tính giá và lên đơn luôn ạ?"
+    draft = "Dạ em gợi ý vài mẫu phù hợp:\n" + "\n".join(lines) + f"\n\n{question}"
+    return draft, options
+
+
 class ChatEngine:
     """Điều phối: Memory -> Order 6 bước -> Khuyến mãi động -> Guardrails/Handoff -> Pricing động -> Matcher 3 mức -> LLM/Hybrid."""
 
@@ -1797,6 +1900,15 @@ class ChatEngine:
                         )
                     )
                     has_explicit_qty = bool(EXPLICIT_QTY_RE.search(norm))
+                    is_natural_buy_qty = bool(
+                        has_explicit_qty
+                        and not is_explain_ask
+                        and not is_usage_or_dosage
+                        and re.search(
+                            r"\b(?:cho|lay|gui|ship)\s+(?:anh|chi|em|minh|toi|tui|co|chu|bac)\s+\d{1,3}\b",
+                            norm,
+                        )
+                    )
                     if (
                         not cart_items
                         and has_explicit_qty
@@ -1834,7 +1946,8 @@ class ChatEngine:
                             elif len(pool) > 1:
                                 matched_prods = pool[:4]
                     has_calc_intent = (
-                        ("+" in text and not (is_explain_ask and len(cart_items) < 2))
+                        is_natural_buy_qty
+                        or ("+" in text and not (is_explain_ask and len(cart_items) < 2))
                         or (
                             has_explicit_qty
                             and not is_explain_ask
@@ -1861,7 +1974,7 @@ class ChatEngine:
                         and matched_prods
                     ):
                         qty_req, unit_req = extract_explicit_qty_and_unit(norm)
-                        if qty_req and qty_req >= 2:
+                        if qty_req and (qty_req >= 2 or is_natural_buy_qty):
                             unit_cands = filter_products_by_unit(matched_prods, unit_req)
                             resolved_sku = resolve_single_sku_from_candidates(norm, unit_cands)
                             if resolved_sku is not None:
@@ -1878,6 +1991,7 @@ class ChatEngine:
                         and (
                             len(cart_items) >= 2
                             or (len(cart_items) == 1 and cart_items[0]["qty"] >= 2)
+                            or (len(cart_items) == 1 and is_natural_buy_qty)
                         )
                     )
                     followup_prods: list[dict[str, Any]] = []
@@ -2608,39 +2722,68 @@ class ChatEngine:
                                 show_sku=False,
                             )
                         else:
-                            prev_assistant = next(
-                                (m.get("content", "") for m in reversed(history) if m.get("role") == "assistant"),
-                                "",
-                            )
-                            prev_was_fallback = any(
-                                k in prev_assistant.lower()
-                                for k in ("chưa có thông tin khớp", "chưa hiểu đúng ý", "chưa hiểu rõ ý")
-                            )
-                            if prev_was_fallback or confusion_hit:
-                                if hotline:
-                                    draft = (
-                                        "Dạ em xin lỗi vì chưa hiểu đúng ý anh/chị ạ.\n"
-                                        f"Anh/chị nhắn rõ tên sản phẩm cần xem (như yến chưng, rong nho, thạch thanh) hoặc để lại SĐT / gọi Hotline {hotline} để nhân viên hỗ trợ trực tiếp nhé!"
-                                    )
-                                else:
-                                    draft = (
-                                        "Dạ em xin lỗi vì chưa hiểu đúng ý anh/chị ạ.\n"
-                                        "Anh/chị nhắn rõ tên sản phẩm cần xem hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
-                                    )
+                            consult_mode = _detect_consultative_intent(norm, bool(last_products))
+                            if consult_mode:
+                                draft, advised_prods = _build_consultative_advice(
+                                    consult_mode,
+                                    last_products,
+                                    products,
+                                    promotions,
+                                    identity,
+                                    show_sku,
+                                )
+                                intent = "product_price_recommend"
+                                matched_level = "related"
+                                if advised_prods:
+                                    last_products = [p["sku"] for p in advised_prods[:6]]
+                                    cards = self._build_product_cards(advised_prods)
+                                reply, mode_used = await generate_llm_reply(
+                                    text,
+                                    self._build_context_block(
+                                        advised_prods, None, identity, company_profile,
+                                        scope="product", show_sku=show_sku,
+                                    ),
+                                    history,
+                                    draft,
+                                    session_summary=session_summary,
+                                    customer_pronoun=customer_pronoun,
+                                    customer_region=customer_region,
+                                    show_sku=show_sku,
+                                )
                             else:
-                                brand_intro = f"em bên {brand_name}, hiện " if brand_name else "hiện "
-                                if hotline:
-                                    draft = (
-                                        f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
-                                        f"Anh/chị gọi trực tiếp Hotline {hotline} hoặc nhắn rõ tên sản phẩm để em hỗ trợ ngay nhé!"
-                                    )
+                                prev_assistant = next(
+                                    (m.get("content", "") for m in reversed(history) if m.get("role") == "assistant"),
+                                    "",
+                                )
+                                prev_was_fallback = any(
+                                    k in prev_assistant.lower()
+                                    for k in ("chưa có thông tin khớp", "chưa hiểu đúng ý", "chưa hiểu rõ ý")
+                                )
+                                if prev_was_fallback or confusion_hit:
+                                    if hotline:
+                                        draft = (
+                                            "Dạ em xin lỗi vì chưa hiểu đúng ý anh/chị ạ.\n"
+                                            f"Anh/chị nhắn rõ tên sản phẩm cần xem (như yến chưng, rong nho, thạch thanh) hoặc để lại SĐT / gọi Hotline {hotline} để nhân viên hỗ trợ trực tiếp nhé!"
+                                        )
+                                    else:
+                                        draft = (
+                                            "Dạ em xin lỗi vì chưa hiểu đúng ý anh/chị ạ.\n"
+                                            "Anh/chị nhắn rõ tên sản phẩm cần xem hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
+                                        )
                                 else:
-                                    draft = (
-                                        f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
-                                        "Anh/chị nhắn rõ tên sản phẩm hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
-                                    )
-                            reply = draft
-                            mode_used = "deterministic_fallback"
+                                    brand_intro = f"em bên {brand_name}, hiện " if brand_name else "hiện "
+                                    if hotline:
+                                        draft = (
+                                            f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
+                                            f"Anh/chị gọi trực tiếp Hotline {hotline} hoặc nhắn rõ tên sản phẩm để em hỗ trợ ngay nhé!"
+                                        )
+                                    else:
+                                        draft = (
+                                            f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
+                                            "Anh/chị nhắn rõ tên sản phẩm hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
+                                        )
+                                reply = draft
+                                mode_used = "deterministic_fallback"
 
                 if matched_prods:
                     last_products = [p["sku"] for p in matched_prods[:6]]

@@ -8,7 +8,13 @@ from typing import Any
 from rapidfuzz import fuzz
 
 from app.guardrails import is_promo_inquiry
-from app.pricing import EXPLICIT_QTY_RE, QTY_UNITS_PATTERN, normalize_text
+from app.pricing import (
+    EXPLICIT_QTY_RE,
+    QTY_UNITS_PATTERN,
+    extract_explicit_qty_and_unit,
+    infer_product_unit,
+    normalize_text,
+)
 
 # Các nhóm từ khóa điều hướng phổ quát (không đóng cứng tên thương hiệu hay SKU riêng)
 INJECTION_KEYWORDS = [
@@ -465,6 +471,29 @@ def _match_product_exact(text: str, norm: str, products: list[dict[str, Any]]) -
     return hits
 
 
+# Token chung không dùng để chấm điểm khớp tên (đại từ, đơn vị, từ nối).
+_NAME_SCORE_STOPWORDS = {
+    "cho", "anh", "chi", "em", "minh", "toi", "tui", "co", "chu", "bac",
+    "la", "cua", "va", "voi", "nhu", "the", "nao", "bao", "nhieu", "gia",
+    "khong", "duoc", "muon", "lay", "mua", "dat", "hop", "chen", "hu",
+    "goi", "loc", "khay", "tho", "chai", "lon", "cai", "mon", "sp", "giup",
+}
+
+
+def _token_near(tok: str, other: str) -> bool:
+    """Khớp token chấp nhận 1 ký tự lệch (thiếu dấu/typо) cho token đủ dài."""
+    if tok == other:
+        return True
+    if len(tok) < 3 or len(other) < 3:
+        return False
+    if abs(len(tok) - len(other)) > 1:
+        return False
+    if len(tok) == len(other):
+        return sum(a != b for a, b in zip(tok, other)) <= 1
+    longer, shorter = (tok, other) if len(tok) > len(other) else (other, tok)
+    return any(longer[:i] + longer[i + 1 :] == shorter for i in range(len(longer)))
+
+
 def match_products_3_levels(
     text: str, products: list[dict[str, Any]], limit: int = 5
 ) -> tuple[list[dict[str, Any]], str]:
@@ -477,6 +506,16 @@ def match_products_3_levels(
     exact_hits = _match_product_exact(text, norm, products)
     if exact_hits:
         return exact_hits[:limit], "exact"
+
+    # Quy cách khách nêu (hộp/chén/hũ/gói...) để ưu tiên đúng đơn vị đóng gói.
+    _, req_unit = extract_explicit_qty_and_unit(norm)
+    if not req_unit:
+        m_unit = re.search(r"\b(hop|chen|hu|goi|loc|khay|tho|chai|lon)\b", norm)
+        if m_unit:
+            req_unit = m_unit.group(1)
+    content_tokens = {
+        t for t in re.findall(r"[a-z0-9]+", norm) if len(t) >= 2 and not t.isdigit()
+    }
 
     # Mức 2: RapidFuzz trên tên sản phẩm & synonyms (tie-break theo token_sort_ratio để tên khớp đủ thắng tên ngắn)
     _distinctive_phrases = (
@@ -496,6 +535,10 @@ def match_products_3_levels(
     for p in products:
         name_norm = normalize_text(p.get("name", ""))
         cat_norm = normalize_text(p.get("category", ""))
+        name_sim = (
+            0.55 * fuzz.token_sort_ratio(norm, name_norm)
+            + 0.45 * fuzz.token_set_ratio(norm, name_norm)
+        )
         pool = [name_norm] + [
             normalize_text(s) for s in (p.get("synonyms") or [])
         ]
@@ -512,11 +555,13 @@ def match_products_3_levels(
                 continue
             cand_words = cand.split()
             if len(cand_words) <= 2:
-                # Synonym <= 2 từ (như 'hộp quà', 'chè yến') phải khớp đủ nguyên từ để tránh partial_ratio khớp bừa
+                # Synonym <= 2 từ (như 'hộp quà', 'chè yến') phải khớp đủ nguyên từ để tránh partial_ratio khớp bừa.
+                # Chấm 95 thay vì 100 để tên sản phẩm đầy đủ có thể thắng khi hòa.
                 if all(re.search(rf"\b{re.escape(w)}\b", norm) for w in cand_words):
-                    sc = 100.0
+                    sc = 95.0
                 else:
                     continue
+                sort_sc = name_sim
             else:
                 ts = fuzz.token_set_ratio(norm, cand)
                 pr = (
@@ -525,10 +570,18 @@ def match_products_3_levels(
                     else 0.0
                 )
                 sc = max(ts, pr)
-            sort_sc = fuzz.token_sort_ratio(norm, cand)
+                sort_sc = max(fuzz.token_sort_ratio(norm, cand), name_sim)
             if sc > best or (abs(sc - best) < 0.01 and sort_sc > best_sort):
                 best = sc
                 best_sort = sort_sc
+        name_tokens = set(re.findall(r"[a-z0-9]+", name_norm))
+        name_token_hits = sum(
+            1
+            for t in content_tokens
+            if t not in _NAME_SCORE_STOPWORDS
+            and any(_token_near(t, nt) for nt in name_tokens)
+        )
+        best_sort += min(8.0, 1.5 * name_token_hits)
         for ph in _distinctive_phrases:
             if ph == "yen tuoi" and has_diacritics and "tuổi" in low and "tươi" not in low:
                 continue
@@ -554,6 +607,21 @@ def match_products_3_levels(
         if best >= 72.0:
             scored.append((best, best_sort, p))
     if scored:
+        if req_unit:
+            req_unit_norm = normalize_text(req_unit)
+            scored = [
+                (
+                    sc
+                    + (
+                        10.0
+                        if normalize_text(infer_product_unit(p.get("name", ""))) == req_unit_norm
+                        else -6.0
+                    ),
+                    sort_sc,
+                    p,
+                )
+                for sc, sort_sc, p in scored
+            ]
         scored.sort(key=lambda x: (-round(x[0], 1), -round(x[1], 1), x[2].get("stt", 0)))
         return [p for _, _, p in scored[:limit]], "expanded"
 
