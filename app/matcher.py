@@ -92,7 +92,39 @@ HANDOFF_KEYWORDS = [
     "cong tac vien",
     "khieu nai",
     "hoan tien",
+    "phan nan",
+    "phan anh",
+    "giao cham",
+    "giao lau",
+    "chua nhan duoc hang",
+    "cho mai chua",
+    "giao sai",
+    "giao thieu",
+    "thieu hang",
+    "lam an ky",
+    "qua te",
+    "chat luong te",
+    "hang bi mop",
+    "mop meo",
+    "hang het han",
 ]
+
+
+def _is_active_complaint_handoff(norm: str) -> str:
+    """Bắt phản ánh / khiếu nại hàng giao lỗi sau mua mà không cướp câu hỏi lo ngại trước mua."""
+    if any(
+        k in norm
+        for k in ("chinh sach", "co so", "so bi", "co de", "neu ", "the nao", "ra sao")
+    ):
+        return ""
+    if re.search(
+        r"\b(?:hang\s+giao|giao\s+(?:den|toi|hang)|nhan\s+(?:hang|duoc)|mo\s+(?:ra|hop))\b"
+        r".*\b(?:bi\s+(?:vo|be|hong|hu|mop)|nut)\b"
+        r"|\b(?:bi\s+(?:vo|be|hong|hu)\s+roi)\b",
+        norm,
+    ):
+        return "phan anh don hang"
+    return ""
 
 OFF_TOPIC_KEYWORDS = [
     "di uong ca phe",
@@ -824,14 +856,15 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "products": [],
         }
 
-    # 3. Chuyển nhân viên / Mua sỉ / Khiếu nại
-    if kw := _has_any(norm, HANDOFF_KEYWORDS):
+    # 3. Chuyển nhân viên / Mua sỉ / Khiếu nại / Phản ánh sau giao
+    handoff_kw = _has_any(norm, HANDOFF_KEYWORDS) or _is_active_complaint_handoff(norm)
+    if handoff_kw:
         qa_match, _, _ = match_qa_3_levels(text, qa_list)
         return {
             "branch": "handoff",
             "sub_intent": "human_handoff",
             "matched_level": "exact",
-            "trigger": kw,
+            "trigger": handoff_kw,
             "qa_match": qa_match,
             "products": [],
         }

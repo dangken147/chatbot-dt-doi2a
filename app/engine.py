@@ -1789,7 +1789,7 @@ class ChatEngine:
                             self._apply_brand(qa_match["answer"], identity)
                             if qa_match
                             else (
-                                f"Dạ em đã ghi nhận yêu cầu chuyển nhân viên hỗ trợ{brand_part} cho anh/chị ạ. "
+                                f"Dạ em đã chuyển cho nhân viên hỗ trợ{brand_part} rồi ạ. "
                                 f"Anh/chị có thể để lại SĐT{contact_part} để nhân viên liên hệ trực tiếp nhé!"
                             )
                         )
@@ -2759,7 +2759,36 @@ class ChatEngine:
                                     k in prev_assistant.lower()
                                     for k in ("chưa có thông tin khớp", "chưa hiểu đúng ý", "chưa hiểu rõ ý")
                                 )
-                                if prev_was_fallback or confusion_hit:
+                                is_meaningful_uncertain_followup = bool(
+                                    prev_was_fallback
+                                    and not confusion_hit
+                                    and len(re.findall(r"[a-z]{2,}", norm)) >= 2
+                                )
+                                if is_meaningful_uncertain_followup:
+                                    brand_part = f" {brand_name}" if brand_name else ""
+                                    hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
+                                    draft = (
+                                        f"Dạ em xin lỗi vì chưa chắc chắn về nội dung này, em đã chuyển cho nhân viên hỗ trợ{brand_part} rồi ạ.\n"
+                                        f"Anh/chị nhắn rõ tên sản phẩm cần xem hoặc để lại SĐT{hot_part} để nhân viên phản hồi trực tiếp nhé!"
+                                    )
+                                    intent = "handoff"
+                                    mode_used = "deterministic_handoff"
+                                    if not dry_run:
+                                        phone_m = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", text))
+                                        ticket = self.db.create_support_ticket(
+                                            {
+                                                "user_id": user_id,
+                                                "reason": "Bot chưa chắc chắn câu hỏi của khách",
+                                                "original_message": text,
+                                                "phone": phone_m.group(0) if phone_m else "",
+                                                "status": "Chờ xử lý",
+                                            }
+                                        )
+                                        await self._schedule_sheet_sync(
+                                            background_tasks, self._run_support_sheet_sync, ticket
+                                        )
+                                        support_saved = ticket
+                                elif prev_was_fallback or confusion_hit:
                                     if hotline:
                                         draft = (
                                             "Dạ em xin lỗi vì chưa hiểu đúng ý anh/chị ạ.\n"
@@ -2770,6 +2799,7 @@ class ChatEngine:
                                             "Dạ em xin lỗi vì chưa hiểu đúng ý anh/chị ạ.\n"
                                             "Anh/chị nhắn rõ tên sản phẩm cần xem hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
                                         )
+                                    mode_used = "deterministic_fallback"
                                 else:
                                     brand_intro = f"em bên {brand_name}, hiện " if brand_name else "hiện "
                                     if hotline:
@@ -2782,8 +2812,8 @@ class ChatEngine:
                                             f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
                                             "Anh/chị nhắn rõ tên sản phẩm hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
                                         )
+                                    mode_used = "deterministic_fallback"
                                 reply = draft
-                                mode_used = "deterministic_fallback"
 
                 if matched_prods:
                     last_products = [p["sku"] for p in matched_prods[:6]]

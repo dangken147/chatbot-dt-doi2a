@@ -405,13 +405,21 @@ def detect_non_price_concern_query(
             f"Nếu thấy dấu hiệu ẩm mốc, phồng nắp, vẩn đục hoặc mùi vị lạ thì không nên sử dụng và anh/chị {hot_cta} để nhân viên kiểm tra hỗ trợ ngay nhé!",
         )
 
+    is_active_breakage_complaint = bool(
+        re.search(
+            r"\b(?:hang\s+giao|giao\s+(?:den|toi|hang)|nhan\s+(?:hang|duoc)|mo\s+(?:ra|hop))\b"
+            r".*\b(?:bi\s+(?:vo|be|hong|hu|mop)|nut)\b"
+            r"|\b(?:bi\s+(?:vo|be|hong|hu)\s+roi)\b",
+            norm,
+        )
+    )
     breakage_cues = (
         ("bị bể", "sợ bể", "sợ bị bể", "bể vỡ", "bị vỡ", "sợ vỡ", "vỡ hũ", "bể hũ", "chống sốc", "vận chuyển đi xa")
         if has_diacritics
         else ("bi be", "so be", "so bi be", "be vo", "bi vo", "so vo", "vo hu", "be hu", "chong soc", "van chuyen di xa")
     )
     hay_break = low if has_diacritics else norm
-    if any(k in hay_break for k in breakage_cues):
+    if not is_active_breakage_complaint and any(k in hay_break for k in breakage_cues):
         hot_note = f"báo ngay Hotline {hot}" if hot else "nhắn ngay tại đây"
         if kiem_hang_enabled:
             tail = (
@@ -450,6 +458,13 @@ def lookup_company_profile_answer(text: str, profile: dict[str, Any]) -> str | N
 
     norm = normalize_text(text)
     norm_alias = re.sub(r"\b(?:gmail|mail)\b|thu dien tu", "email", norm)
+    # Các câu hỏi thủ tục hợp đồng / ký quỹ / bảo lãnh / hải quan không có trong hồ sơ doanh nghiệp
+    # -> trả None để rơi vào nhánh fallback/chuyển nhân viên thay vì mớm địa chỉ/giờ làm cho LLM bịa quy trình.
+    if re.search(
+        r"\b(?:ky\s+quy|bao\s+lanh|hop\s+dong|thu\s+tuc|hai\s+quan|l/c)\b",
+        norm_alias,
+    ) and not re.search(r"\b(?:ma\s+so\s+thue|mst|dia\s+chi|hotline|email)\b", norm_alias):
+        return None
     if not any(h in norm_alias for h in _COMPANY_TOPIC_HINTS):
         return None
 
@@ -488,6 +503,11 @@ def lookup_company_profile_answer(text: str, profile: dict[str, Any]) -> str | N
         body = "\n".join(f"- {m}" for m in matched[:4])
         return f"Dạ em gửi thông tin bên em ạ:\n{body}"
 
+    is_broad_intro = any(
+        k in norm_alias for k in ("gioi thieu cong ty", "ve cong ty", "thong tin cong ty")
+    )
+    if not is_broad_intro:
+        return None
     body = "\n".join(f"- {_fmt_entry(k, v)}" for k, v in entries[:5])
     return f"Dạ em gửi thông tin bên em ạ:\n{body}"
 
