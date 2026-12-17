@@ -244,6 +244,18 @@
       padding: 14px 16px;
       overflow-x: auto;
     }
+    .system-diagram {
+      margin: 14px 16px 18px;
+      padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+    .system-diagram-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+    .system-diagram-head h2 { margin:0; font-size:16px; }
+    .system-diagram-controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .system-diagram-controls select { max-width:min(360px, 70vw); }
+    #systemDiagram { display:block; width:100%; height:min(68vh, 760px); min-height:360px; background:#fff; border:1px solid var(--border); border-radius:8px; }
     svg#flowSvg {
       width: 100%;
       max-width: 1040px;
@@ -554,7 +566,7 @@
         <svg class="ic"><use href="#i-back"/></svg>
       </a>
       <span class="pulse-dot" id="liveDot"></span>
-      <h1 class="standalone-only">Live Execution Graph — Tổng Quan 6 Luồng</h1>
+      <h1 class="standalone-only">Sơ đồ hệ thống bản 2 &amp; Theo dõi Live</h1>
       <span class="mode-pill" id="livePill">LIVE · Đang kết nối</span>
     </div>
 
@@ -572,6 +584,20 @@
       </button>
     </div>
   </header>
+
+  <section class="system-diagram" aria-labelledby="systemDiagramTitle">
+    <div class="system-diagram-head">
+      <h2 id="systemDiagramTitle">Sơ đồ hệ thống bản 2</h2>
+      <div class="system-diagram-controls">
+        <select id="diagramPage" class="ctrl-sel" aria-label="Chọn trang sơ đồ"></select>
+        <button class="btn btn-icon" id="diagramZoomOut" title="Thu nhỏ" aria-label="Thu nhỏ">−</button>
+        <span id="diagramZoomLabel" aria-live="polite">100%</span>
+        <button class="btn btn-icon" id="diagramZoomIn" title="Phóng to" aria-label="Phóng to">+</button>
+        <button class="btn" id="diagramFit">Vừa khung</button>
+      </div>
+    </div>
+    <svg id="systemDiagram" role="img" aria-label="Sơ đồ hệ thống chatbot"></svg>
+  </section>
 
   <div class="workspace-shell">
     <div class="workspace">
@@ -748,6 +774,37 @@
       lastSeenMsgId: 0,
       animTimer: null,
     };
+
+
+    const SYSTEM_FLOW_PAGES = [
+      { name: "Sơ đồ hệ thống (bản 2)", nodes: ["Khách nhắn tin Fanpage", "Nhận diện nhu cầu", "Tư vấn sản phẩm", "Ưu đãi / ngân sách", "Đặt hàng & xác nhận", "Nhân viên tiếp nhận"], links: [[0,1],[1,2],[2,3],[2,4],[3,4],[4,5],[1,5]] },
+      { name: "Luồng 1A · Khách chưa có sản phẩm", nodes: ["Khách vào Fanpage", "Bot chào & hỏi nhu cầu", "Khách chọn nhu cầu", "Tư vấn sản phẩm · L2", "Ưu đãi · L3", "Đặt hàng · L4", "Gặp nhân viên · L5", "Ngoài phạm vi · L6"], links:[[0,1],[1,2],[2,3],[2,4],[2,5],[2,6],[2,7]] },
+      { name: "Luồng 1B · Khách có sản phẩm cụ thể", nodes: ["Khách hỏi sản phẩm", "Nhận diện sản phẩm", "Có trong dữ liệu?", "Gửi đặc điểm · giá · ưu đãi", "Khách cần gì tiếp?", "Đặt hàng · L4", "Nhân viên · L5", "Ngoài phạm vi · L6"], links:[[0,1],[1,2],[2,3],[3,4],[4,5],[4,6],[4,7]] },
+      { name: "Luồng 2 · Tư vấn sản phẩm", nodes: ["Nhận diện sản phẩm", "Gửi thông tin & giá", "Phân nhóm nhu cầu", "Hỏi cơ bản · trả lời theo dữ liệu", "Hỏi sâu giá · chuyển L3", "Sẵn sàng mua · chuyển L4", "Câu hỏi khó · chuyển L5"], links:[[0,1],[1,2],[2,3],[2,4],[2,5],[2,6]] },
+      { name: "Luồng 3 · Chiết khấu & ngân sách", nodes: ["Thu thập sản phẩm · SL · ngân sách", "Đủ thông tin?", "Tra khuyến mãi", "Báo giá & điều kiện", "Gợi ý sản phẩm phù hợp", "Muốn mua · L4", "Cần nhân viên · L5"], links:[[0,1],[1,2],[1,4],[2,3],[3,5],[3,6]] },
+      { name: "Luồng 4 · Đặt hàng", nodes: ["Xác định sản phẩm & số lượng", "Thu thập tên · SĐT · địa chỉ", "Kiểm tra tồn kho & thông tin", "Đọc lại đơn · giá · phí ship", "Khách xác nhận?", "Ghi nhận đơn & báo nhân viên"], links:[[0,1],[1,2],[2,3],[3,4],[4,5]] },
+      { name: "Luồng 5 · Gặp nhân viên", nodes: ["Yêu cầu hỗ trợ / trường hợp cần người", "Ghi nhận nội dung & thông tin khách", "Trong giờ làm việc?", "Báo thời gian chờ", "Chuyển ticket cho nhân viên", "Nhân viên tiếp nhận · bot tạm dừng"], links:[[0,1],[1,2],[2,3],[3,4],[4,5]] },
+      { name: "Luồng 6 · Ngoài phạm vi", nodes: ["Phân loại câu hỏi ngoài luồng", "Câu trả lời có sẵn?", "Trả lời phù hợp / từ chối nội dung xấu", "Mời khách chọn tư vấn · ưu đãi · đặt hàng · nhân viên", "Khách phản hồi?", "Quay về luồng phù hợp hoặc kết thúc"], links:[[0,1],[1,2],[2,3],[3,4],[4,5]] },
+    ];
+    function renderSystemDiagram() {
+      const select=document.getElementById("diagramPage"), svg=document.getElementById("systemDiagram");
+      if (!select || !svg) return;
+      select.replaceChildren(...SYSTEM_FLOW_PAGES.map((p,i)=>{const o=document.createElement("option");o.value=String(i);o.textContent=p.name;return o;}));
+      let zoom=1;
+      function draw() {
+        const page=SYSTEM_FLOW_PAGES[Number(select.value)||0], cols=3, w=270, h=92, gapX=38, gapY=46, pad=38;
+        const rows=Math.ceil(page.nodes.length/cols), width=pad*2+cols*w+(cols-1)*gapX, height=pad*2+rows*h+(rows-1)*gapY;
+        svg.setAttribute("viewBox",`0 0 ${width} ${height}`); svg.replaceChildren();
+        const ns="http://www.w3.org/2000/svg";
+        const el=(tag,attrs={})=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n;};
+        for(const [a,b] of page.links){const x1=pad+(a%cols)*(w+gapX)+w/2,y1=pad+Math.floor(a/cols)*(h+gapY)+h,x2=pad+(b%cols)*(w+gapX)+w/2,y2=pad+Math.floor(b/cols)*(h+gapY);svg.append(el("path",{d:`M${x1} ${y1} C${x1} ${y1+24},${x2} ${y2-24},${x2} ${y2}`,fill:"none",stroke:"#9aa8ba","stroke-width":"2","marker-end":"url(#flowArrow)"}));}
+        const defs=el("defs"), marker=el("marker",{id:"flowArrow",viewBox:"0 0 10 10",refX:"8",refY:"5",markerWidth:"7",markerHeight:"7",orient:"auto-start-reverse"});marker.append(el("path",{d:"M 0 0 L 10 5 L 0 10 z",fill:"#718096"}));defs.append(marker);svg.prepend(defs);
+        page.nodes.forEach((label,i)=>{const x=pad+(i%cols)*(w+gapX),y=pad+Math.floor(i/cols)*(h+gapY),g=el("g"),r=el("rect",{x,y,width:w,height:h,rx:13,fill:i===0?"#eaf2ff":"#fff",stroke:i===page.nodes.length-1?"#9b7bb5":"#b8c7dc","stroke-width":"2"}),t=el("text",{x:x+w/2,y:y+h/2,"text-anchor":"middle","dominant-baseline":"middle",fill:"#243247","font-size":"15","font-family":"Segoe UI,Arial,sans-serif"});t.textContent=label;g.append(r,t);svg.append(g);});
+        svg.style.width=`${zoom*100}%`;document.getElementById("diagramZoomLabel").textContent=`${Math.round(zoom*100)}%`;
+      }
+      select.addEventListener("change",draw);document.getElementById("diagramZoomIn").onclick=()=>{zoom=Math.min(1.8,zoom+0.1);draw();};document.getElementById("diagramZoomOut").onclick=()=>{zoom=Math.max(0.6,zoom-0.1);draw();};document.getElementById("diagramFit").onclick=()=>{zoom=1;draw();};draw();
+    }
+    renderSystemDiagram();
 
     function esc(s) {
       return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

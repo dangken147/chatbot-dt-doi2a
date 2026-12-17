@@ -1791,8 +1791,10 @@
       background: var(--surface);
       height: clamp(460px, calc(100dvh - 170px), 920px);
     }
+    #tab-graph .embed-frame { height: 1650px; }
     @media (max-width: 960px) {
       .embed-frame { height: clamp(460px, 75dvh, 760px); }
+      #tab-graph .embed-frame { height: 1800px; }
     }
     @media (prefers-reduced-motion: reduce) {
       .sidebar, .toast-item, .btn, .btn-sm, .btn-icon, .subtab-btn, .nav-btn, .seg-btn, .toggle-chip {
@@ -2755,34 +2757,21 @@
     </section>
 
     <!-- ================================================================= -->
-    <!-- PHÂN HỆ 7: LIVE EXECUTION GRAPH & SƠ ĐỒ AI CẤU HÌNH               -->
+    <!-- PHÂN HỆ 7: SƠ ĐỒ HỆ THỐNG & LIVE EXECUTION GRAPH                  -->
     <!-- ================================================================= -->
     <section id="tab-graph" class="section">
       <div class="page-header" style="margin-bottom:12px;">
         <div>
-          <h1>Live Execution Graph &amp; Sơ đồ AI</h1>
-          <p>Theo dõi luồng chạy khách hàng thật và trực quan hóa cấu hình AI đang nạp (.env · SQLite · Prompt).</p>
+          <h1>Sơ đồ hệ thống &amp; Theo dõi Live</h1>
+          <p>Sơ đồ vận hành chatbot và hoạt động xử lý hội thoại thực tế.</p>
         </div>
         <a id="graphExtLink" class="btn btn-icon" href="/graph" target="_blank" title="Mở toàn màn hình" aria-label="Mở toàn màn hình">
           <svg class="ic"><use href="#i-ext"/></svg>
         </a>
       </div>
 
-      <div class="subtabs" role="tablist" aria-label="Phân mục Graph">
-        <button type="button" role="tab" aria-selected="true" tabindex="0" class="subtab-btn active" data-sub="flow" onclick="switchGraphSubtab('flow', this)">Sơ đồ 6 Luồng (Live)</button>
-        <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="aimap" onclick="switchGraphSubtab('aimap', this)">Sơ đồ AI &amp; Cấu hình</button>
-      </div>
-
-      <div id="sub-graph-flow" class="subpanel active" role="tabpanel">
-        <div class="card" style="padding:0; overflow:hidden; margin-bottom:0;">
-          <iframe id="graphFrame" class="embed-frame" src="/graph?embed=1" title="Live Execution Graph"></iframe>
-        </div>
-      </div>
-
-      <div id="sub-graph-aimap" class="subpanel" role="tabpanel">
-        <div class="card" style="padding:0; overflow:hidden; margin-bottom:0;">
-          <iframe id="aiMapFrame" class="embed-frame" src="/ai-map?embed=1" title="Sơ đồ AI &amp; Cấu hình Live"></iframe>
-        </div>
+      <div class="card" style="padding:0; overflow:hidden; margin-bottom:12px;">
+        <iframe id="graphFrame" class="embed-frame" src="/graph?embed=1" title="Sơ đồ hệ thống bản 2 và theo dõi Live"></iframe>
       </div>
     </section>
   </main>
@@ -3320,10 +3309,6 @@
       if (tab === "api" && !state.settingsDirty) loadSettings();
       if (tab === "promo" && !state.promoDirty) loadPromotions();
       if (tab === "policy" && !state.policyDirty) loadPolicies();
-      if (tab === "graph") {
-        const f = document.getElementById("aiMapFrame");
-        if (f && f.contentWindow) f.contentWindow.postMessage({ type: "refresh_topology" }, location.origin);
-      }
       syncHistoryViewportMode();
     }
 
@@ -3339,16 +3324,7 @@
     }
 
     function switchGraphSubtab(name, btn) {
-      switchSubtab("graph", name, btn);
-      const ext = document.getElementById("graphExtLink");
-      if (ext) {
-        ext.href = name === "aimap" ? "/ai-map" : "/graph";
-        ext.title = name === "aimap" ? "Mở toàn màn hình (/ai-map)" : "Mở toàn màn hình (/graph)";
-      }
-      if (name === "aimap") {
-        const f = document.getElementById("aiMapFrame");
-        if (f && f.contentWindow) f.contentWindow.postMessage({ type: "refresh_topology" }, location.origin);
-      }
+      return;
     }
 
     function switchSubtab(parent, name, btn) {

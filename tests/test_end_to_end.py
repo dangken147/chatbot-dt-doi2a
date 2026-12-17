@@ -1561,13 +1561,14 @@ def test_25_ai_topology_map_and_masking(isolated_env, monkeypatch):
     assert off_data["ai_core"]["vision_llm"]["status"] == "off"
     assert any("LLM_MODE=offline" in w["message"] for w in off_data["health_warnings"])
 
-    # Giao diện độc lập /ai-map và subtab trong Admin /
+    # Giao diện độc lập /ai-map, /graph (Sơ đồ hệ thống bản 2) và iframe trong Admin /
     map_html = client.get("/ai-map").text
     assert 'id="topoSvg"' in map_html
     assert "/api/ai-topology" in map_html
+    graph_html = client.get("/graph").text
+    assert 'id="systemDiagram"' in graph_html
     admin_html = client.get("/").text
-    assert 'id="aiMapFrame"' in admin_html
-    assert 'id="sub-graph-aimap"' in admin_html
+    assert 'id="graphFrame"' in admin_html
 
 
 def test_26_systemic_conversation_ux_coverage(isolated_env):
