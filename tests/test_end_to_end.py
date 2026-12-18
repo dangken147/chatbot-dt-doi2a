@@ -2262,7 +2262,10 @@ def test_31_hide_sku_by_default_and_price_override_guards(isolated_env, monkeypa
     for s in skus:
         assert s not in r_list["reply"]
     assert "\n1. " in r_list["reply"] and "\n2. " in r_list["reply"]
-    assert len(db.get_session("sku_u1")["last_products"]) == 6
+    # Numeric follow-ups map only to rows actually shown to the customer.
+    assert len(db.get_session("sku_u1")["last_products"]) == len(
+        [line for line in r_list["reply"].splitlines() if line[:1].isdigit() and ". " in line]
+    )
     ctx_hidden = eng._build_context_block(gift_products, None, {"hotline": "0833 83 11 83"}, {}, scope="product", show_sku=False)
     assert "240.000đ đến 380.000đ" in ctx_hidden
     assert "SKU " not in ctx_hidden

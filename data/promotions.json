@@ -2,26 +2,143 @@
   "currency": "VNĐ",
   "allow_stacking": false,
   "shipping_policy": {
-    "status": "",
-    "note": ""
+    "status": "active",
+    "note": "Xử lý đơn trong 24h, giao hàng 3-5 ngày; phí giao hàng tính theo khu vực và đơn vị vận chuyển thực tế (chưa áp dụng freeship toàn quốc mặc định)."
   },
   "promo_rules_demo": {
     "buy_x_get_y": {
       "enabled": false,
-      "buy_qty": 0,
-      "free_qty": 0,
+      "buy_qty": 1,
+      "free_qty": 1,
       "applies_to_same_unit_price": true,
-      "description": ""
+      "description": "Không có chương trình mua X tặng Y đang áp dụng"
     },
     "order_threshold_discount": {
       "enabled": false,
-      "min_subtotal": 0,
-      "discount_amount": 0,
-      "description": ""
+      "min_subtotal": 500000,
+      "discount_amount": 50000,
+      "description": "Không có chương trình giảm theo ngưỡng đơn đang áp dụng"
     },
     "default_live_retail_promo": {
       "enabled": false,
       "note": ""
     }
-  }
+  },
+  "sku_promos": [
+    {
+      "id": "ctkm_mua7_tang1",
+      "title": "Yến hũ lẻ 70ml, Khay màng co, Lốc 6 hũ & Chè yến chén — Mua 7 tặng 1 cùng mã",
+      "enabled": true,
+      "skus": [
+        "KN-YDP70",
+        "KN-YKT70",
+        "KN-YKC70",
+        "DT-YDP70",
+        "DT-YK70",
+        "DT-YKD70",
+        "DT-YDT70",
+        "DT-STK70",
+        "DT-YTV70",
+        "DT-YDP70C",
+        "DT-YK70C",
+        "DT-STK70C4",
+        "KN-YDP70L6",
+        "KN-YKT70L6",
+        "KN-YKC70L6",
+        "DT-YDP70L6",
+        "DT-YK70L6",
+        "DT-YTV70L6",
+        "DT-YDT70L6",
+        "CYRN",
+        "CYNV"
+      ],
+      "buy_qty": 7,
+      "free_qty": 1,
+      "gift_type": "same_sku",
+      "gift_unit": "",
+      "gift_label": "1 sản phẩm cùng mã hàng"
+    },
+    {
+      "id": "ctkm_mua6_tang1_rong_nho",
+      "title": "Rong nho tách nước Okinawa — Mua 6 tặng 1 cùng mã",
+      "enabled": true,
+      "skus": [
+        "DT-RT100",
+        "DT-RH100",
+        "DT-RH240"
+      ],
+      "buy_qty": 6,
+      "free_qty": 1,
+      "gift_type": "same_sku",
+      "gift_unit": "",
+      "gift_label": "1 sản phẩm cùng mã hàng"
+    },
+    {
+      "id": "ctkm_mua5_tang1_hop_qua",
+      "title": "Hộp quà yến 6 hũ & Hộp chè yến cao cấp — Mua 5 tặng 1 cùng mã",
+      "enabled": true,
+      "skus": [
+        "KN-YDP70HQ",
+        "DT-YDP70HQ",
+        "DT-YK70HQ",
+        "DT-YKD70HQ",
+        "DT-YTV70HQ",
+        "DT-YDT70HQ",
+        "HCYTT",
+        "CYH4",
+        "CYH2"
+      ],
+      "buy_qty": 5,
+      "free_qty": 1,
+      "gift_type": "same_sku",
+      "gift_unit": "",
+      "gift_label": "1 sản phẩm cùng mã hàng"
+    },
+    {
+      "id": "ctkm_mua4_tang1_thach_thanh",
+      "title": "Thạch thanh rong nho — Mua 4 tặng 1 cùng mã",
+      "enabled": true,
+      "skus": [
+        "TTRN",
+        "TTRN500",
+        "TTRN1000"
+      ],
+      "buy_qty": 4,
+      "free_qty": 1,
+      "gift_type": "same_sku",
+      "gift_unit": "",
+      "gift_label": "1 sản phẩm cùng mã hàng"
+    },
+    {
+      "id": "ctkm_mua3_tang1_yen_tuoi",
+      "title": "Yến tươi thố 800g — Mua 3 tặng 1 cùng mã",
+      "enabled": true,
+      "skus": [
+        "DT-YT800"
+      ],
+      "buy_qty": 3,
+      "free_qty": 1,
+      "gift_type": "same_sku",
+      "gift_unit": "",
+      "gift_label": "1 sản phẩm cùng mã hàng"
+    },
+    {
+      "id": "ctkm_mua1_tang2_goi",
+      "title": "Thạch mềm rong nho 4 vị & Baby Joy (5 vị) — Mua 1 hộp tặng 2 gói cùng loại",
+      "enabled": true,
+      "skus": [
+        "TM4V",
+        "BJVD",
+        "BJVDL",
+        "BJVX",
+        "BJVV",
+        "BJVVQ"
+      ],
+      "buy_qty": 1,
+      "free_qty": 2,
+      "gift_type": "bonus_item",
+      "gift_unit": "gói cùng loại",
+      "gift_label": "2 gói cùng loại"
+    }
+  ]
 }

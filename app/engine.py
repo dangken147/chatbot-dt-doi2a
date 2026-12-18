@@ -1045,6 +1045,9 @@ class ChatEngine:
         history: list[dict[str, str]] = session["history"]
         order_state: dict[str, Any] = session["order_state"]
         last_products: list[str] = session["last_products"]
+        # Preserve the exact SKU order shown in a numbered list for the next turn.
+        # Other matched products may be reordered/expanded later while composing a reply.
+        numbered_list_skus: list[str] | None = None
         compact_state: dict[str, Any] = session.get("compact_state") or {}
         was_order_active = bool(order_state.get("active"))
         recent_proxy = (
@@ -2524,6 +2527,8 @@ class ChatEngine:
                             cand_str = format_compact_list(
                                 matched_prods[:4], spec_flags, all_variants=True, show_sku=show_sku
                             )
+                            shown_count = len(re.findall(r"(?m)^\d+\. ", cand_str))
+                            numbered_list_skus = [p["sku"] for p in matched_prods[:shown_count]]
                             draft = (
                                 f"Dạ em gửi các mẫu khớp yêu cầu:\n{cand_str}\n\n"
                                 "Anh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ hơn / đặt hàng ạ?"
@@ -2535,6 +2540,8 @@ class ChatEngine:
                             cand_str = format_compact_list(
                                 matched_prods, spec_flags, all_variants=enum_variants, show_sku=show_sku
                             )
+                            shown_count = len(re.findall(r"(?m)^\d+\. ", cand_str))
+                            numbered_list_skus = [p["sku"] for p in matched_prods[:shown_count]]
                             if cand_str.startswith("dòng "):
                                 draft = f"Dạ em gửi {cand_str}\n\nAnh/chị nhắn số (1, 2...) hoặc tên mẫu muốn chốt để em hỗ trợ nhé?"
                             else:
@@ -2816,7 +2823,7 @@ class ChatEngine:
                                 reply = draft
 
                 if matched_prods:
-                    last_products = [p["sku"] for p in matched_prods[:6]]
+                    last_products = numbered_list_skus or [p["sku"] for p in matched_prods[:6]]
 
         # 8. Xóa giỏ chờ nếu khách rẽ sang handoff/bẫy/hủy để "ok" sau đó không hồi sinh giỏ cũ.
         end_norm = normalize_text(text)

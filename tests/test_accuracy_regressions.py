@@ -13,6 +13,7 @@ import app.engine as engine_mod
 import app.main as main_mod
 from app.database import Database
 from app.engine import ChatEngine
+from app.matcher import match_products_3_levels
 
 
 @pytest.fixture()
@@ -201,6 +202,93 @@ def test_02_generic_catalog_and_vietnamese_shorthand_discovery(accuracy_client):
         r = _ask(accuracy_client, f"acc_d_{i}", msg)
         assert r["mode_used"] != "deterministic_fallback", f"Bị rơi fallback cho '{msg}': {r}"
         assert len(r["cards"]) >= 1, f"Không trả sản phẩm cho '{msg}': {r}"
+
+
+def test_child_audience_matches_product_name_without_target_users():
+    products = [
+        {
+            "sku": "KN-YKT70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Taurine + Lysine",
+            "brand": "KhaNest",
+            "category": "Yến sào",
+            "retail_price": 42000,
+            "target_users": [],
+            "synonyms": [],
+        }
+    ]
+
+    matched, level = match_products_3_levels(
+        "Bé nhà chị còn nhỏ, có loại yến nào phù hợp không?", products
+    )
+
+    assert level == "related"
+    assert [p["sku"] for p in matched] == ["KN-YKT70"]
+
+
+def test_child_audience_does_not_match_rong_nho_on_fuzzy_be_similarity():
+    products = [
+        {
+            "sku": "TTRN",
+            "name": "Thạch thanh rong nho (15 cây/Hộp)",
+            "brand": "Okinawa",
+            "category": "Thạch rong nho",
+            "retail_price": 77000,
+            "target_users": ["gia đình"],
+            "synonyms": ["thạch thanh rong nho"],
+        },
+        {
+            "sku": "KN-YKT70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Taurine + Lysine",
+            "brand": "KhaNest",
+            "category": "Yến sào",
+            "retail_price": 42000,
+            "target_users": ["trẻ em", "gia đình"],
+            "synonyms": ["yến chưng dành cho trẻ em"],
+        },
+        {
+            "sku": "DT-YK70",
+            "name": "DTNest - Yến chưng dành cho trẻ em 70ml",
+            "brand": "DTNest",
+            "category": "Yến sào",
+            "retail_price": 51000,
+            "target_users": ["trẻ em", "gia đình"],
+            "synonyms": ["yến chưng dành cho trẻ em 70ml"],
+        },
+    ]
+
+    matched, _ = match_products_3_levels(
+        "Bé nhà chị còn nhỏ, có loại yến nào phù hợp không?", products
+    )
+
+    assert matched
+    assert all("tre em" in p["name"].lower() or "trẻ em" in p["name"].lower() for p in matched)
+
+
+def test_compare_child_and_adult_yen_excludes_other_categories(accuracy_client):
+    r = _ask(
+        accuracy_client,
+        "acc_compare_yen_audience",
+        "Yến cho bé với yến người lớn giá có khác nhau nhiều không?",
+    )
+
+    assert r["intent"] == "product_price_recommend"
+    assert r["cards"]
+    assert all("yến" in card["name"].lower() for card in r["cards"])
+    assert all("rong nho" not in card["name"].lower() for card in r["cards"])
+
+
+def test_child_audience_followup_switches_from_adult_yen_recommendation(accuracy_client):
+    adult = accuracy_client.post(
+        "/api/chat",
+        json={"user_id": "case6_audience_switch", "message": "Nhà mình có người lớn tuổi, nên chọn loại yến nào dễ dùng?"},
+    ).json()
+    child = accuracy_client.post(
+        "/api/chat",
+        json={"user_id": "case6_audience_switch", "message": "Bé nhà chị còn nhỏ, có loại yến nào phù hợp không?"},
+    ).json()
+
+    assert any(card["sku"] == "KN-YKT70" for card in adult["cards"]) is False
+    assert any(card["sku"] == "KN-YKT70" for card in child["cards"])
 
 
 def test_03_stray_address_and_off_topic_never_get_sympathy_chitchat(accuracy_client):

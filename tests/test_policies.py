@@ -98,6 +98,27 @@ def test_extract_policy_excerpt_targets_matching_clauses():
     assert "info@dtvietnam.com" in ex_priv or "0833 83 11 83" in ex_priv
 
 
+def test_general_payment_question_answers_all_payment_methods():
+    content = (
+        "Shop nhận 3 hình thức thanh toán: tiền mặt trực tiếp tại trụ sở, "
+        "thanh toán khi nhận hàng (COD), hoặc chuyển khoản trước khi giao hàng.\n"
+        "Cách 1: Thanh toán tiền mặt trực tiếp tại trụ sở Công ty Cổ phần DT Food.\n\n"
+        "Cách 2: Thanh toán khi nhận hàng (COD).\n\n"
+        "Cách 3: Chuyển khoản trước, sau đó công ty tiến hành giao hàng."
+    )
+    excerpt, draft = extract_policy_excerpt(
+        content,
+        normalize_text("Shop nhận thanh toán bằng những cách nào vậy em"),
+    )
+
+    assert "tiền mặt trực tiếp" in excerpt
+    assert "COD" in excerpt
+    assert "chuyển khoản trước" in excerpt
+    assert "tiền mặt trực tiếp" in draft
+    assert "COD" in draft
+    assert "chuyển khoản trước" in draft
+
+
 def test_index_html_policy_listeners_are_wired_to_policy_groups_host():
     html = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text(encoding="utf-8")
     assert 'id="policyGroupsHost"' in html

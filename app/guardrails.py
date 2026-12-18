@@ -1187,6 +1187,24 @@ def extract_policy_excerpt(
     if not sections:
         return "", ""
 
+    # Với câu hỏi tổng quát về các cách thanh toán, ưu tiên câu tóm tắt liệt kê
+    # tất cả phương thức; chấm điểm từng đoạn riêng lẻ dễ chọn mỗi đoạn COD.
+    asks_payment_methods = "thanh toan" in query_norm and any(
+        cue in query_norm
+        for cue in ("hinh thuc", "cach nao", "nhung cach", "bang cach")
+    )
+    if asks_payment_methods:
+        for section in sections:
+            for line in section.splitlines():
+                summary = line.strip()
+                summary_norm = normalize_text(summary)
+                if (
+                    "thanh toan" in summary_norm
+                    and "chuyen khoan" in summary_norm
+                    and re.search(r"\b3\s+hinh thuc\b", summary_norm)
+                ):
+                    return summary, f"Dạ {summary}"
+
     q_words = [tok for tok in query_norm.split() if len(tok) >= 2 and tok not in _POLICY_STOPWORDS]
     q_tokens: set[str] = set(q_words)
     q_bigrams = [f"{q_words[i]} {q_words[i + 1]}" for i in range(len(q_words) - 1)]

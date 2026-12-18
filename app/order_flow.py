@@ -1544,6 +1544,33 @@ def handle_order_step(
             rescue_cart = cart or parse_product_change(text, products)
             if rescue_cart and not phone_guess and not addr_guess:
                 rescue_cart = pick_cart_by_brand(text, rescue_cart, products)
+                # A quantity/promotion follow-up can contain enough generic product
+                # words to fuzzy-match a different SKU. Keep the selected SKU when
+                # its name is a better lexical fit for the customer's message.
+                current_sku = str(state.get("product_sku") or "")
+                current_product = next(
+                    (p for p in products if str(p.get("sku") or "") == current_sku),
+                    None,
+                )
+                if current_product and len(rescue_cart) == 1:
+                    stop = {"dtnest", "khanest", "yen", "chung", "duong", "phen", "loai", "san", "pham"}
+                    msg_tokens = set(re.findall(r"\b[a-z0-9]{2,}\b", normalize_text(text))) - stop
+
+                    def lexical_fit(product: dict[str, Any]) -> int:
+                        product_tokens = set(
+                            re.findall(r"\b[a-z0-9]{2,}\b", normalize_text(product.get("name", "")))
+                        ) - stop
+                        return len(msg_tokens & product_tokens)
+
+                    if (
+                        str(rescue_cart[0]["product"].get("sku") or "") != current_sku
+                        and lexical_fit(current_product) > lexical_fit(rescue_cart[0]["product"])
+                    ):
+                        return (
+                            state,
+                            "Dạ em giữ đúng sản phẩm mình đang chọn ạ. Anh/chị cho em xin họ tên người nhận nhé?",
+                            None,
+                        )
                 _apply_cart_to_state(state, rescue_cart)
                 state["step"] = "name"
                 return (

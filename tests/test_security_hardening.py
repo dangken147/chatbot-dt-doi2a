@@ -243,6 +243,27 @@ def test_05_order_flow_reconfirms_on_product_change_and_accepts_sku(sec_client):
     assert "476.000đ" in rep3
 
 
+def test_order_name_step_keeps_current_sku_when_followup_fuzzily_matches_other_product(sec_client):
+    _, db, _ = sec_client
+    prods = [
+        {"sku": "KN-YDP70L6", "name": "KhaNest - Lốc yến chưng đường phèn (6 hũ)", "retail_price": 238000, "brand": "KhaNest"},
+        {"sku": "DT-YT800", "name": "DTNest - Yến tươi thố 800g", "retail_price": 1320000, "brand": "DTNest"},
+    ]
+    db.upsert_products(prods)
+    state = {
+        "active": True, "step": "name", "product_sku": "KN-YDP70L6",
+        "product_name": prods[0]["name"], "unit_price": 238000, "quantity": 1,
+    }
+    st, reply, saved = handle_order_step(
+        "u_name_promo", "Yến chưng đường phèn lấy 14 hũ thì được tặng mấy hũ vậy em",
+        dict(state), prods, db, dry_run=True,
+    )
+    assert saved is None
+    assert st["product_sku"] == "KN-YDP70L6"
+    assert st["step"] == "name"
+    assert "họ tên" in reply.lower()
+
+
 def test_06_policy_routing_tickets_excerpt_breakage_and_gratitude(sec_client):
     client, db, eng = sec_client
     # Bật thanh_toan, khieu_nai, van_chuyen, bao_mat; TẮT doi_tra, bao_hanh, kiem_hang

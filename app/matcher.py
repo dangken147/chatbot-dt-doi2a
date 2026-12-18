@@ -177,6 +177,8 @@ GREETING_KEYWORDS = [
 AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
     "tre em": (
         "tre em",
+        "yen cho be",
+        "yen tre em",
         "cho be",
         "em be",
         "be nho",
@@ -201,6 +203,12 @@ AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
         "60 tuoi",
         "70 tuoi",
         "80 tuoi",
+    ),
+    "nguoi lon": (
+        "nguoi lon",
+        "yen nguoi lon",
+        "nguoi truong thanh",
+        "danh cho nguoi lon",
     ),
     "qua tang": (
         "qua tang",
@@ -534,6 +542,34 @@ def match_products_3_levels(
     if not norm or not products:
         return [], "none"
 
+    inferred_audiences = {
+        canon
+        for canon, phrases in AUDIENCE_SYNONYMS.items()
+        if any(re.search(rf"\b{re.escape(ph)}\b", norm) for ph in phrases)
+    }
+
+    def matches_inferred_audience(product: dict[str, Any]) -> bool:
+        if not inferred_audiences:
+            return True
+        user_tags = {
+            normalize_text(str(tag).replace("_", " "))
+            for tag in (product.get("target_users") or [])
+        }
+        named_text = normalize_text(
+            " ".join(
+                [str(product.get("name", ""))]
+                + [str(s) for s in (product.get("synonyms") or [])]
+            )
+        )
+        return any(
+            audience in user_tags
+            or any(
+                re.search(rf"\b{re.escape(phrase)}\b", named_text)
+                for phrase in AUDIENCE_SYNONYMS[audience]
+            )
+            for audience in inferred_audiences
+        )
+
     # Mức 1: Khớp chính xác mã SKU hoặc barcode
     exact_hits = _match_product_exact(text, norm, products)
     if exact_hits:
@@ -638,6 +674,8 @@ def match_products_3_levels(
             best -= 40.0
         if best >= 72.0:
             scored.append((best, best_sort, p))
+    if inferred_audiences:
+        scored = [row for row in scored if matches_inferred_audience(row[2])]
     if scored:
         if req_unit:
             req_unit_norm = normalize_text(req_unit)
@@ -658,11 +696,6 @@ def match_products_3_levels(
         return [p for _, _, p in scored[:limit]], "expanded"
 
     # Mức 3: Khớp động theo nhóm hàng, thương hiệu & target_users (gồm đồng nghĩa đối tượng, kiểm tra nguyên từ)
-    inferred_audiences = {
-        canon
-        for canon, phrases in AUDIENCE_SYNONYMS.items()
-        if any(re.search(rf"\b{re.escape(ph)}\b", norm) for ph in phrases)
-    }
     related_hits = []
     for p in products:
         cat_brand = [
@@ -685,7 +718,7 @@ def match_products_3_levels(
             )
             for t in user_tags
         )
-        if cat_match or tag_match:
+        if (cat_match or tag_match) and matches_inferred_audience(p):
             related_hits.append(p)
     if related_hits:
         if len(related_hits) > limit and inferred_audiences:
