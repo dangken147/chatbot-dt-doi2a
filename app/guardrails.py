@@ -1201,7 +1201,7 @@ def extract_policy_excerpt(
                 if (
                     "thanh toan" in summary_norm
                     and "chuyen khoan" in summary_norm
-                    and re.search(r"\b3\s+hinh thuc\b", summary_norm)
+                    and re.search(r"\b\d+\s+hinh thuc\b", summary_norm)
                 ):
                     return summary, f"Dạ {summary}"
 

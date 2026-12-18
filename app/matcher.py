@@ -675,7 +675,11 @@ def match_products_3_levels(
         if best >= 72.0:
             scored.append((best, best_sort, p))
     if inferred_audiences:
-        scored = [row for row in scored if matches_inferred_audience(row[2])]
+        audience_scored = [row for row in scored if matches_inferred_audience(row[2])]
+        # Keep clear name matches when the catalog has no product tagged for the
+        # requested audience (for example, rong nho for children).
+        if audience_scored:
+            scored = audience_scored
     if scored:
         if req_unit:
             req_unit_norm = normalize_text(req_unit)

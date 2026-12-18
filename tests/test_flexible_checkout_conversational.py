@@ -263,4 +263,5 @@ def test_homonym_vietnamese_names_still_accepted_cleanly(flex_client):
     assert is_side_question("bỏ qua") is False
     assert is_side_question("sửa sđt 0988777666") is False
     assert is_side_question("à lấy 10 gói nha em") is False
+    assert is_side_question("Yến chưng đường phèn lấy 14 hũ thì được tặng mấy hũ vậy em") is True
     assert is_side_question("Họ tên: Nguyễn Văn A, sđt 0987654321") is False

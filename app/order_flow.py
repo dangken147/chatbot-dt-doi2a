@@ -1017,7 +1017,15 @@ def is_side_question(text: str, norm: str | None = None) -> bool:
         n,
     ):
         return False
-    if re.search(r"\b(?:doi|lay|sua|chot|tang|giam|them|bot)\s+(?:thanh\s+|lai\s+)?\d{1,3}\b", n):
+    asks_about_promo_or_amount = (
+        "?" in raw
+        or re.search(r"\b(?:tang may|bao nhieu|khuyen mai|uu dai)\b", n)
+        or re.search(r"\bvay em\s*$", n)
+    )
+    if (
+        not asks_about_promo_or_amount
+        and re.search(r"\b(?:doi|lay|sua|chot|tang|giam|them|bot)\s+(?:thanh\s+|lai\s+)?\d{1,3}\b", n)
+    ):
         return False
     if n in {"khong xac nhan", "sai roi", "toi muon sua"}:
         return False
@@ -1553,7 +1561,7 @@ def handle_order_step(
                     None,
                 )
                 if current_product and len(rescue_cart) == 1:
-                    stop = {"dtnest", "khanest", "yen", "chung", "duong", "phen", "loai", "san", "pham"}
+                    stop = {"yen", "chung", "duong", "phen", "loai", "san", "pham"}
                     msg_tokens = set(re.findall(r"\b[a-z0-9]{2,}\b", normalize_text(text))) - stop
 
                     def lexical_fit(product: dict[str, Any]) -> int:

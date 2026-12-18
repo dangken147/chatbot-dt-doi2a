@@ -2519,6 +2519,7 @@ class ChatEngine:
                                 f"{i}. {format_sku_detail(p, spec_flags, show_sku=show_sku)}"
                                 for i, p in enumerate(matched_prods[:3], 1)
                             )
+                            numbered_list_skus = [p["sku"] for p in matched_prods[:3]]
                             draft = (
                                 f"Dạ mã này hiện khớp {len(matched_prods[:3])} sản phẩm:\n{cand_str}\n\n"
                                 "Anh/chị nhắn số (1, 2...) hoặc tên mẫu đang quan tâm ạ?"
@@ -2568,6 +2569,7 @@ class ChatEngine:
                                     f"{i}. {format_sku_detail(p, spec_flags, show_sku=show_sku)}"
                                     for i, p in enumerate(pair_prods, 1)
                                 )
+                                numbered_list_skus = [p["sku"] for p in pair_prods]
                                 draft = (
                                     f"Dạ hiện có 2 dòng tương ứng:\n{pair_str}\n"
                                     "Anh/chị nhắn số (1, 2) hoặc tên mẫu đang quan tâm ạ?"

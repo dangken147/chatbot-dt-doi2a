@@ -100,7 +100,7 @@ def test_extract_policy_excerpt_targets_matching_clauses():
 
 def test_general_payment_question_answers_all_payment_methods():
     content = (
-        "Shop nhận 3 hình thức thanh toán: tiền mặt trực tiếp tại trụ sở, "
+        "Shop nhận 2 hình thức thanh toán: tiền mặt trực tiếp tại trụ sở, "
         "thanh toán khi nhận hàng (COD), hoặc chuyển khoản trước khi giao hàng.\n"
         "Cách 1: Thanh toán tiền mặt trực tiếp tại trụ sở Công ty Cổ phần DT Food.\n\n"
         "Cách 2: Thanh toán khi nhận hàng (COD).\n\n"

@@ -264,6 +264,34 @@ def test_child_audience_does_not_match_rong_nho_on_fuzzy_be_similarity():
     assert all("tre em" in p["name"].lower() or "trẻ em" in p["name"].lower() for p in matched)
 
 
+def test_explicit_rong_nho_name_match_survives_unmatched_child_audience():
+    products = [
+        {
+            "sku": "DT-RH100",
+            "name": "Rong nho Okinawa tách nước 100g",
+            "brand": "Okinawa",
+            "category": "Rong nho",
+            "retail_price": 99000,
+            "target_users": ["gia đình"],
+            "synonyms": ["rong nho tách nước"],
+        },
+        {
+            "sku": "KN-YKT70",
+            "name": "KhaNest - Yến chưng dành cho trẻ em Taurine + Lysine",
+            "brand": "KhaNest",
+            "category": "Yến sào",
+            "retail_price": 42000,
+            "target_users": ["trẻ em"],
+            "synonyms": [],
+        },
+    ]
+
+    matched, _ = match_products_3_levels("rong nho cho bé ăn được không", products)
+
+    assert matched
+    assert matched[0]["sku"] == "DT-RH100"
+
+
 def test_compare_child_and_adult_yen_excludes_other_categories(accuracy_client):
     r = _ask(
         accuracy_client,
