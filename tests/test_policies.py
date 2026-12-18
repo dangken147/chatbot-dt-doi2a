@@ -119,6 +119,29 @@ def test_general_payment_question_answers_all_payment_methods():
     assert "chuyển khoản trước" in draft
 
 
+def test_general_payment_question_collects_all_numbered_sections():
+    content = (
+        "Có 3 hình thức thanh toán để khách hàng lựa chọn thuận tiện và phù hợp nhất:\n\n"
+        "Cách 1: Thanh toán tiền mặt trực tiếp tại trụ sở Công ty Cổ phần DT Food "
+        "(KCN Đắc Lộc, P. Bắc Nha Trang, Khánh Hòa). Khách hàng mua trực tiếp tại địa điểm kinh doanh.\n\n"
+        "Cách 2: Thanh toán khi nhận hàng (COD). Khách hàng nhận và kiểm tra hàng tại nhà.\n\n"
+        "Cách 3: Chuyển khoản trước, sau đó công ty tiến hành giao hàng theo thỏa thuận hoặc hợp đồng:\n"
+        "- Số tài khoản: 114808088888 — Ngân hàng Vietinbank — CN Khánh Hòa\n\n"
+        "Đối với khách hàng mua số lượng lớn, vui lòng liên hệ PKD."
+    )
+    excerpt, draft = extract_policy_excerpt(
+        content,
+        normalize_text("Shop nhận thanh toán bằng những cách nào vậy em"),
+    )
+
+    assert "Cách 1:" in excerpt and "Cách 2:" in excerpt and "Cách 3:" in excerpt
+    assert "114808088888" in excerpt
+    assert "tiền mặt trực tiếp" in draft
+    assert "P. Bắc Nha Trang" in draft
+    assert "COD" in draft
+    assert "Chuyển khoản trước" in draft
+
+
 def test_index_html_policy_listeners_are_wired_to_policy_groups_host():
     html = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text(encoding="utf-8")
     assert 'id="policyGroupsHost"' in html

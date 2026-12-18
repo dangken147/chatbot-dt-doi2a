@@ -1187,11 +1187,28 @@ def extract_policy_excerpt(
     if not sections:
         return "", ""
 
-    # Với câu hỏi tổng quát về các cách thanh toán, ưu tiên câu tóm tắt liệt kê
-    # tất cả phương thức; chấm điểm từng đoạn riêng lẻ dễ chọn mỗi đoạn COD.
-    asks_payment_methods = "thanh toan" in query_norm and any(
-        cue in query_norm
-        for cue in ("hinh thuc", "cach nao", "nhung cach", "bang cach")
+    # Với câu hỏi tổng quát về các cách thanh toán, ưu tiên tóm tắt đầy đủ
+    # tất cả phương thức; chấm điểm từng đoạn riêng lẻ dễ bỏ sót Cách 3 (chuyển khoản).
+    asks_specific_payment = any(
+        re.search(rf"\b{re.escape(k)}\b", query_norm)
+        for k in ("chuyen khoan", "stk", "so tai khoan", "vietinbank", "cod", "tien mat")
+    )
+    asks_payment_methods = (
+        "thanh toan" in query_norm
+        and not asks_specific_payment
+        and any(
+            cue in query_norm
+            for cue in (
+                "hinh thuc",
+                "cach nao",
+                "nhung cach",
+                "bang cach",
+                "nhu the nao",
+                "the nao",
+                "ra sao",
+                "thanh toan sao",
+            )
+        )
     )
     if asks_payment_methods:
         for section in sections:
@@ -1204,6 +1221,31 @@ def extract_policy_excerpt(
                     and re.search(r"\b\d+\s+hinh thuc\b", summary_norm)
                 ):
                     return summary, f"Dạ {summary}"
+        method_sections = [
+            sec
+            for sec in sections
+            if re.match(
+                r"^(?:cach|phuong thuc|hinh thuc)\s+\d+\b",
+                normalize_text(sec.splitlines()[0]),
+            )
+            or re.match(r"^[1-9]\d*\s*[.)]\s+", sec.splitlines()[0].strip())
+        ]
+        if len(method_sections) >= 2:
+            method_summaries: list[str] = []
+            for sec in method_sections:
+                first_ln = sec.splitlines()[0].strip().rstrip(":")
+                first_sent = re.split(r"(?<=[a-zà-ỹ0-9\)][.!?])\s+", first_ln, maxsplit=1)[0].strip()
+                method_summaries.append(first_sent)
+            excerpt_budget = max(max_chars, 1000)
+            excerpt = "\n\n".join(method_sections)
+            if len(excerpt) > excerpt_budget:
+                excerpt = "\n".join(f"- {m}" for m in method_summaries)[:excerpt_budget]
+            draft_lines = [f"Dạ hiện có {len(method_sections)} hình thức thanh toán ạ:"]
+            draft_lines.extend(f"- {m}" for m in method_summaries)
+            draft = "\n".join(draft_lines)
+            if len(draft) > reply_max_chars:
+                draft = draft[: reply_max_chars - 3].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
+            return excerpt, draft
 
     q_words = [tok for tok in query_norm.split() if len(tok) >= 2 and tok not in _POLICY_STOPWORDS]
     q_tokens: set[str] = set(q_words)
