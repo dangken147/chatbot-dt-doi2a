@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from app.pricing import (
@@ -16,11 +17,11 @@ from app.pricing import (
 )
 
 _AUDIENCE_HINTS: list[tuple[str, tuple[str, ...]]] = [
-    ("trẻ em", ("tre em", "cho be", "con nho", "chau", "be 4", "be 5")),
+    ("trẻ em", ("tre em", "cho be", "con nho", "cho chau", "cua chau", "chau nha", "be 4", "be 5")),
     ("kiêng đường", ("kieng duong", "khong duong", "tieu duong", "it ngot")),
     ("người lớn tuổi", ("ong ba", "nguoi gia", "lon tuoi", "bo me")),
-    ("biếu tặng", ("qua tang", "bieu", "tang sep", "lam qua", "di tham")),
-    ("ăn vặt", ("an vat", "thach")),
+    ("biếu tặng", ("qua tang", "bieu tang", "di bieu", "mua bieu", "qua bieu", "tang sep", "lam qua", "di tham")),
+    ("ăn vặt", ("an vat", "thach rong nho", "thach mem", "thach thanh", "an thach")),
 ]
 
 _PROFILE_KEY_LABELS = {
@@ -106,10 +107,17 @@ def compact_session_history(
 
     keep_n = max(2, min(keep_recent, threshold))
     if len(history) <= keep_n:
-        return history, state, False
+        if total_chars > threshold * 200 and len(history) > 2:
+            # Char-limit vẫn phải nén được kể cả khi keep_recent >= len(history).
+            keep_n = max(2, len(history) - 2)
+        else:
+            return history, state, False
 
-    evicted = history[:-keep_n]
-    kept = history[-keep_n:]
+    evicted = list(history[:-keep_n])
+    kept = list(history[-keep_n:])
+    if len(kept) > 1 and kept[0].get("role") == "assistant":
+        # Không để hội thoại giữ lại mở đầu bằng lượt assistant mồ côi.
+        evicted.append(kept.pop(0))
     skus: list[str] = list(state.get("skus") or [])
     known_skus = [p["sku"].upper() for p in products]
 
@@ -123,20 +131,39 @@ def compact_session_history(
                 skus.append(sku_u)
 
         if msg.get("role") == "user":
-            m_k = re.search(r"(?:duoi|tam|khoang|ngan sach)\s*(\d{2,4})\s*k\b", norm)
+            # Giữ dấu chấm/phẩy khi bỏ dấu để đọc đúng 300.000 / 1,5tr.
+            budget_norm = unicodedata.normalize("NFD", raw.lower())
+            budget_norm = "".join(
+                ch for ch in budget_norm if unicodedata.category(ch) != "Mn"
+            ).replace("đ", "d")
+            m_k = re.search(r"(?:duoi|tam|khoang|ngan sach)\s*(\d{2,4})\s*(?:k|nghin|ngan)\b", budget_norm)
             if m_k:
                 state["budget"] = format_vnd(int(m_k.group(1)) * 1000)
             else:
-                m_vnd = re.search(r"(?:duoi|tam|khoang|ngan sach)\s*(\d{2,3}\.\d{3})", raw.lower())
-                if m_vnd:
-                    state["budget"] = m_vnd.group(1) + "đ"
+                m_tr = re.search(
+                    r"(?:duoi|tam|khoang|ngan sach)\s*(\d+(?:[.,]\d{1,2})?)\s*(?:tr|trieu)\b",
+                    budget_norm,
+                )
+                if m_tr:
+                    state["budget"] = format_vnd(
+                        int(round(float(m_tr.group(1).replace(",", ".")) * 1_000_000))
+                    )
+                else:
+                    m_vnd = re.search(
+                        r"(?:duoi|tam|khoang|ngan sach)\s*(\d{1,3}(?:[.,]\d{3})+)\s*(?:d|dong|vnd)?\b",
+                        budget_norm,
+                    )
+                    if m_vnd:
+                        state["budget"] = format_vnd(int(re.sub(r"[.,]", "", m_vnd.group(1))))
             for label, hints in _AUDIENCE_HINTS:
-                if any(h in norm for h in hints):
+                if any(re.search(rf"(?<!\w){re.escape(h)}(?!\w)", norm) for h in hints):
                     state["audience"] = label
                     break
-            m_phone = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", raw))
+            m_phone = re.search(r"(?<!\d)(0(?:[\s.\-]?\d){9})(?!\d)", raw)
             if m_phone:
-                state["phone"] = m_phone.group(0)
+                digits = re.sub(r"[\s.\-]", "", m_phone.group(1))
+                if len(digits) == 10:
+                    state["phone"] = digits
 
     if skus:
         state["skus"] = skus[-3:]
@@ -144,8 +171,14 @@ def compact_session_history(
     return kept, state, True
 
 
-def format_compact_summary(compact_state: dict[str, Any] | None) -> str:
-    """Định dạng thẻ nén thành 1 dòng gọn (~40 token) cho Model 4B và giao diện Tab 5."""
+def format_compact_summary(
+    compact_state: dict[str, Any] | None, *, include_phone: bool = True
+) -> str:
+    """Định dạng thẻ nén thành 1 dòng gọn (~40 token) cho Model 4B và giao diện Tab 5.
+
+    `include_phone=False` dùng khi nhúng vào prompt LLM: SĐT chỉ hiển thị ở UI quản trị,
+    tránh verifier coi số điện thoại trong summary là số bịa.
+    """
     if not compact_state or not compact_state.get("compacted_count"):
         return ""
     parts = [f"Đã nén {compact_state['compacted_count']} tin cũ"]
@@ -155,7 +188,7 @@ def format_compact_summary(compact_state: dict[str, Any] | None) -> str:
         parts.append(f"Ngân sách: {compact_state['budget']}")
     if compact_state.get("audience"):
         parts.append(f"Đối tượng: {compact_state['audience']}")
-    if compact_state.get("phone"):
+    if include_phone and compact_state.get("phone"):
         parts.append(f"SĐT: {compact_state['phone']}")
     return " | ".join(parts)
 

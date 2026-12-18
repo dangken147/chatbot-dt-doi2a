@@ -649,8 +649,9 @@ class Database:
         customer_pronoun: str = "",
         customer_region: str = "",
     ) -> None:
-        # Khi người dùng tắt Auto-Compact (threshold=0) vẫn chặn trần cứng 20 tin tránh phình vô hạn
-        trimmed = history[-20:]
+        # COMPACT_AFTER_MESSAGES tối đa là 100, nên trần 120 tin tránh mất tin trước khi
+        # kịp nén, đồng thời vẫn chặn phình vô hạn khi người dùng tắt Auto-Compact (threshold=0).
+        trimmed = history[-120:]
         with self._connect() as conn:
             conn.execute(
                 """

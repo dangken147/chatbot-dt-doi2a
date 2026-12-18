@@ -474,8 +474,11 @@
       container-type: inline-size;
     }
     .table-wrap.table-scroll {
-      max-block-size: min(560px, 65vh);
+      max-block-size: max(360px, calc(100dvh - 255px));
       overflow: auto;
+    }
+    #tab-region .table-wrap.table-scroll {
+      max-block-size: max(280px, calc(100dvh - 520px));
     }
     .table-wrap:focus-visible {
       outline: 2px solid var(--accent);
@@ -543,6 +546,7 @@
     }
     @container (width < 640px) {
       .table-wrap.table-scroll { max-block-size: none; }
+      #tab-region .table-wrap.table-scroll { max-block-size: none; }
       .table-wrap table, .table-wrap thead, .table-wrap tbody, .table-wrap tr, .table-wrap td {
         display: block;
         width: 100%;
@@ -763,7 +767,7 @@
       overflow-y: auto;
       scrollbar-gutter: stable;
       overscroll-behavior: contain;
-      max-block-size: clamp(340px, calc(100dvh - 260px), 560px);
+      max-block-size: max(360px, calc(100dvh - 240px));
     }
     .conv-item {
       display: block;
@@ -917,7 +921,7 @@
       overflow-y: auto;
       scrollbar-gutter: stable;
       overscroll-behavior: contain;
-      max-block-size: clamp(340px, calc(100dvh - 260px), 560px);
+      max-block-size: max(360px, calc(100dvh - 240px));
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -5887,8 +5891,6 @@
         hideNewMsgButton();
         const convMeta = state.conversations.find(c => c.user_id === userId);
         const log = document.getElementById("chatLog");
-        const bar = document.getElementById("compactSummaryBar");
-        const pillBar = document.getElementById("contextPillBar");
         const orderBadge = document.getElementById("activeOrderBadge");
         const warnEl = document.getElementById("sandboxWarning");
 
@@ -5904,27 +5906,7 @@
         const isRealChannel = (state.activeChannel === "zalo" || state.activeChannel === "messenger") && !String(userId).includes("test");
         warnEl.hidden = !isRealChannel;
 
-        const meter = res.context_meter || {};
-        const usagePct = Number(meter.usage_pct || 0);
-        const meterHtml = meter.enabled
-          ? `<span class="meter-inline" title="Độ đầy bộ nhớ hội thoại trước khi tự động nén">` +
-              `<span>Ngữ cảnh ${meter.active_messages}/${meter.threshold_messages} (${usagePct}%)</span>` +
-              `<span class="meter-track"><span class="meter-fill" style="inline-size:${usagePct}%;"></span></span>` +
-            `</span>`
-          : "";
-        pillBar.innerHTML =
-          `<span class="badge badge-muted">${esc(res.customer_pronoun || "anh/chị")} · ${esc(fmtRegionLabel(res.customer_region))}</span>` +
-          meterHtml;
-        pillBar.hidden = false;
-
-        if (res.compact_summary) {
-          bar.classList.remove("is-expanded");
-          bar.setAttribute("aria-expanded", "false");
-          bar.innerHTML = `<span class="compact-summary-text">Tóm tắt ngữ cảnh: ${esc(res.compact_summary)}</span><span class="compact-summary-toggle">Xem đủ ▾</span>`;
-          bar.style.display = "flex";
-        } else {
-          bar.style.display = "none";
-        }
+        renderConversationContextHeader(res);
 
         if (!res.messages.length) {
           log.innerHTML = '<div class="empty-cell">Luồng mới chưa có tin nhắn.</div>';
@@ -5934,6 +5916,36 @@
         log.scrollTop = log.scrollHeight;
       } catch (e) {
         renderLoadError("chatLog", e.message, () => loadConversationDetail(userId));
+      }
+    }
+
+    function renderConversationContextHeader(res, preserveExpanded = false) {
+      const pillBar = document.getElementById("contextPillBar");
+      const bar = document.getElementById("compactSummaryBar");
+      const meter = res.context_meter || {};
+      const usagePct = Number(meter.usage_pct || 0);
+      const meterHtml = meter.enabled
+        ? `<span class="meter-inline" title="Độ đầy bộ nhớ hội thoại trước khi tự động nén">` +
+            `<span>Ngữ cảnh ${meter.active_messages}/${meter.threshold_messages} (${usagePct}%)</span>` +
+            `<span class="meter-track"><span class="meter-fill" style="inline-size:${usagePct}%;"></span></span>` +
+          `</span>`
+        : "";
+      if (pillBar) {
+        pillBar.innerHTML =
+          `<span class="badge badge-muted">${esc(res.customer_pronoun || "anh/chị")} · ${esc(fmtRegionLabel(res.customer_region))}</span>` +
+          meterHtml;
+        pillBar.hidden = false;
+      }
+      if (!bar) return;
+      if (res.compact_summary) {
+        if (!preserveExpanded) {
+          bar.classList.remove("is-expanded");
+          bar.setAttribute("aria-expanded", "false");
+        }
+        bar.innerHTML = `<span class="compact-summary-text">Tóm tắt ngữ cảnh: ${esc(res.compact_summary)}</span><span class="compact-summary-toggle">Xem đủ ▾</span>`;
+        bar.style.display = "flex";
+      } else {
+        bar.style.display = "none";
       }
     }
 
@@ -6011,12 +6023,7 @@
           badge.hidden = !res.order_active;
           if (res.order_active) badge.textContent = "Đang đặt đơn";
         }
-        const pronBadge = document
-          .getElementById("contextPillBar")
-          ?.querySelector(".badge-muted");
-        if (pronBadge) {
-          pronBadge.textContent = `${res.customer_pronoun || "anh/chị"} · ${fmtRegionLabel(res.customer_region)}`;
-        }
+        renderConversationContextHeader(res, true);
 
         const fresh = (res.messages || []).filter(
           m => Number(m.id) > Number(state.lastMsgId || 0)

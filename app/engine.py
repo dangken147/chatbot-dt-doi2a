@@ -1072,7 +1072,7 @@ class ChatEngine:
             session.get("customer_region") or "",
             "" if proxy_withhold_text else text,
         )
-        session_summary = format_compact_summary(compact_state)
+        session_summary = format_compact_summary(compact_state, include_phone=False)
         if raw_text and not clean_images and not is_sticker and not order_state.get("active"):
             retry_prev = self._resolve_retry_previous_query(raw_text, history)
             if retry_prev:

@@ -1367,10 +1367,8 @@ async def api_conversations(channel: str = "all") -> dict[str, Any]:
     return {"total": len(items), "items": items}
 
 
-@app.get("/api/conversations/{user_id}")
-async def api_conversation_detail(user_id: str) -> dict[str, Any]:
-    messages = db.get_conversation_messages(user_id)
-    session = db.get_session(user_id)
+def _build_context_meter(session: dict[str, Any]) -> dict[str, Any]:
+    """Tính độ đầy ngữ cảnh hội thoại từ session (dùng chung cho detail & updates)."""
     history = session.get("history") or []
     compact_state = session.get("compact_state") or {}
     threshold = settings.compact_after_messages
@@ -1383,6 +1381,23 @@ async def api_conversation_detail(user_id: str) -> dict[str, Any]:
         else 0
     )
     return {
+        "active_messages": active_messages,
+        "threshold_messages": threshold,
+        "keep_recent": settings.compact_keep_recent,
+        "active_chars": active_chars,
+        "char_limit": char_limit,
+        "compacted_count": int(compact_state.get("compacted_count") or 0),
+        "usage_pct": usage_pct,
+        "enabled": threshold > 0,
+    }
+
+
+@app.get("/api/conversations/{user_id}")
+async def api_conversation_detail(user_id: str) -> dict[str, Any]:
+    messages = db.get_conversation_messages(user_id)
+    session = db.get_session(user_id)
+    compact_state = session.get("compact_state") or {}
+    return {
         "user_id": user_id,
         "total": len(messages),
         "order_active": bool(session.get("order_state", {}).get("active")),
@@ -1390,16 +1405,7 @@ async def api_conversation_detail(user_id: str) -> dict[str, Any]:
         "customer_region": session.get("customer_region") or "neutral",
         "compact_state": compact_state,
         "compact_summary": format_compact_summary(compact_state),
-        "context_meter": {
-            "active_messages": active_messages,
-            "threshold_messages": threshold,
-            "keep_recent": settings.compact_keep_recent,
-            "active_chars": active_chars,
-            "char_limit": char_limit,
-            "compacted_count": int(compact_state.get("compacted_count") or 0),
-            "usage_pct": usage_pct,
-            "enabled": threshold > 0,
-        },
+        "context_meter": _build_context_meter(session),
         "messages": messages,
         "last_id": db.get_last_message_id(user_id),
         "reported_messages": {
@@ -1423,6 +1429,8 @@ async def api_conversation_updates(user_id: str, after_id: int = 0) -> dict[str,
         "order_active": bool(session.get("order_state", {}).get("active")),
         "customer_pronoun": session.get("customer_pronoun") or "anh/chị",
         "customer_region": session.get("customer_region") or "neutral",
+        "compact_summary": format_compact_summary(session.get("compact_state") or {}),
+        "context_meter": _build_context_meter(session),
         "reported_messages": {
             str(k): v for k, v in db.get_reported_message_map(user_id).items()
         },

@@ -412,6 +412,21 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
 
         filtered[k] = val_str
 
+    eff_after = (
+        int(filtered["COMPACT_AFTER_MESSAGES"])
+        if filtered.get("COMPACT_AFTER_MESSAGES")
+        else settings.compact_after_messages
+    )
+    eff_keep = (
+        int(filtered["COMPACT_KEEP_RECENT"])
+        if filtered.get("COMPACT_KEEP_RECENT")
+        else settings.compact_keep_recent
+    )
+    if eff_after > 0 and eff_keep >= eff_after:
+        raise ValueError(
+            "COMPACT_KEEP_RECENT phải nhỏ hơn COMPACT_AFTER_MESSAGES khi bật nén tự động."
+        )
+
     seen: set[str] = set()
     new_lines: list[str] = []
     for line in existing_lines:

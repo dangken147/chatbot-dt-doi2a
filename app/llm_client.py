@@ -259,7 +259,7 @@ def verify_llm_output(
                     continue
             return False, f"unverified_number:{num}"
 
-    sku_src = f"{allowed_source}\n{extra_sku_source}".replace("\u2011", "-").upper()
+    sku_src = f"{allowed_source}\n{extra_sku_source}\n{budget_source}".replace("\u2011", "-").upper()
     for tok in SKU_CODE_RE.findall(text.replace("\u2011", "-")):
         if tok.upper() not in sku_src:
             return False, f"unverified_sku:{tok}"
