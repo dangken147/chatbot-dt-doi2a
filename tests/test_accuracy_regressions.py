@@ -292,6 +292,36 @@ def test_explicit_rong_nho_name_match_survives_unmatched_child_audience():
     assert matched[0]["sku"] == "DT-RH100"
 
 
+def test_child_small_diacritic_nho_never_matches_rong_nho_without_kid_synonyms():
+    products = [
+        {
+            "sku": "TTRN",
+            "name": "Thạch thanh rong nho (15 cây/Hộp)",
+            "brand": "Okinawa",
+            "category": "Thạch rong nho",
+            "retail_price": 77000,
+            "target_users": ["gia đình"],
+            "synonyms": ["thạch thanh rong nho"],
+        },
+        {
+            "sku": "KN-YKT70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Taurine + Lysine",
+            "brand": "KhaNest",
+            "category": "Yến sào",
+            "retail_price": 42000,
+            "target_users": ["trẻ em", "gia đình"],
+            "synonyms": [],
+        },
+    ]
+
+    matched, level = match_products_3_levels(
+        "Bé nhà chị còn nhỏ, có loại yến nào phù hợp không?", products
+    )
+
+    assert level == "related"
+    assert [p["sku"] for p in matched] == ["KN-YKT70"]
+
+
 def test_compare_child_and_adult_yen_excludes_other_categories(accuracy_client):
     r = _ask(
         accuracy_client,

@@ -669,6 +669,12 @@ def match_products_3_levels(
                 best -= 35.0
             if "yen tuoi" in name_norm and "tuổi" in low and "tươi" not in low:
                 best -= 35.0
+            if (
+                ("rong nho" in name_norm or "rong nho" in cat_norm)
+                and "nhỏ" in low
+                and "nho" not in re.findall(r"[a-zà-ỹ]+", low)
+            ):
+                best -= 35.0
         # Vòng 1 fix: "hộp quà yến đường phèn DTNest" must prefer DT-YDP70HQ over "tứ vị" variant.
         if ("duong phen" in norm) and ("tu vi" not in norm) and ("tu vi" in name_norm):
             best -= 40.0
