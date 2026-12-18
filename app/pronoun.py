@@ -76,7 +76,7 @@ _FORMAL_TOI_SUBJ_RE = re.compile(
     re.IGNORECASE,
 )
 _FORMAL_TOI_OBJ_RE = re.compile(
-    r"\b(?:cho|giúp|tư\s+vấn|báo\s+giá|lên\s+đơn|chốt|ship|giao|nhắn|gọi|"
+    r"\b(?:cho|giúp|lấy|đặt|bán|tính|tư\s+vấn|báo\s+giá|lên\s+đơn|chốt|ship|giao|nhắn|gọi|"
     r"gửi|của)\s+(?:giúp\s+|cho\s+)?tôi(?=$|[\s,;.!?])",
     re.IGNORECASE,
 )
@@ -96,7 +96,7 @@ _SUBJ_ACCENTED_RE = re.compile(
     re.IGNORECASE,
 )
 _OBJ_ACCENTED_RE = re.compile(
-    r"\b(?:cho|giúp|tư\s+vấn|báo\s+giá|lên\s+đơn|chốt|ship|giao|nhắn|gọi|của)\s+"
+    r"\b(?:cho|giúp|lấy|đặt|bán|tính|tư\s+vấn|báo\s+giá|lên\s+đơn|chốt|ship|giao|nhắn|gọi|của)\s+"
     r"(?:giúp\s+|cho\s+)?(anh|chị|cô|chú|bác)(?=$|[\s,;.!?])",
     re.IGNORECASE,
 )
@@ -107,11 +107,11 @@ _SEND_ACCENTED_RE = re.compile(
 
 # Fallback không dấu cực kỳ chặt (chỉ bắt các cụm không thể nhầm với địa chỉ / ảnh)
 _UNACCENTED_CHI_RE = re.compile(
-    r"(?:^|[\s,;.!?])(?:chi\s+(?:muon|can|dat|lay|hoi|mua|xem|tim|thich|chot|quan\s+tam|gui|cam\s+on)|(?:cho|giup|tu\s+van\s+giup|bao\s+gia\s+cho|cua)\s+chi)(?=$|[\s,;.!?])",
+    r"(?:^|[\s,;.!?])(?:chi\s+(?:muon|can|dat|lay|hoi|mua|xem|tim|thich|chot|quan\s+tam|gui|cam\s+on)|(?:cho|giup|lay|dat|ban|tinh|tu\s+van\s+giup|bao\s+gia\s+cho|cua)\s+chi)(?=$|[\s,;.!?])",
     re.IGNORECASE,
 )
 _UNACCENTED_ANH_RE = re.compile(
-    r"(?:^|[\s,;.!?])(?:anh\s+(?:muon|can|dat|lay|hoi|mua|xem|tim|thich|chot|quan\s+tam|gui|cam\s+on)|(?:cho|giup|tu\s+van\s+giup|bao\s+gia\s+cho|cua)\s+anh)(?=$|[\s,;.!?])",
+    r"(?:^|[\s,;.!?])(?:anh\s+(?:muon|can|dat|lay|hoi|mua|xem|tim|thich|chot|quan\s+tam|gui|cam\s+on)|(?:cho|giup|lay|dat|ban|tinh|tu\s+van\s+giup|bao\s+gia\s+cho|cua)\s+anh)(?=$|[\s,;.!?])",
     re.IGNORECASE,
 )
 

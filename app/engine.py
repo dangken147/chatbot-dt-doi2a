@@ -55,6 +55,7 @@ from app.order_flow import (
     CANCEL_WORDS,
     PENDING_CART_CONFIRM_EXACT,
     _extract_qty_from_text,
+    _looks_like_name,
     handle_order_step,
     has_contact_payload,
     is_side_question,
@@ -1432,6 +1433,31 @@ class ChatEngine:
                             )
                             last_products = [it["product"]["sku"] for it in pending_items[:6]]
                             pending_handled = True
+                    is_standalone_name_for_pending = False
+                    if (
+                        not pending_handled
+                        and _looks_like_name(text)
+                        and len(text.strip().split()) >= 2
+                        and not is_side_question(text, norm_pc)
+                        and not detect_policy_query(text, norm_pc, policies_cfg, identity)
+                    ):
+                        _pc_route = route_message(text, qa_list, products)
+                        _pc_branch = str(_pc_route.get("branch") or "")
+                        if (
+                            _pc_branch
+                            not in {
+                                "handoff",
+                                "trap_medical_competitor",
+                                "trap_off_topic",
+                                "product_price_recommend",
+                                "order_flow",
+                                "product_catalog",
+                            }
+                            and _pc_route.get("sub_intent") != "greeting"
+                            and not _pc_route.get("qa_match")
+                            and not _pc_route.get("products")
+                        ):
+                            is_standalone_name_for_pending = True
                     if pending_handled:
                         pass
                     elif norm_pc in PENDING_CART_CONFIRM_EXACT:
@@ -1448,7 +1474,7 @@ class ChatEngine:
                         )
                         last_products = [c["product"]["sku"] for c in pending_items[:6]]
                         pending_handled = True
-                    elif has_contact_payload(text) or (
+                    elif is_standalone_name_for_pending or has_contact_payload(text) or (
                         re.search(r"\d", norm_pc)
                         and re.search(
                             r"\b(?:phuong|quan|huyen|tinh|thanh pho|duong|ngo|hem|thon|xa|ap|kcn|so nha)\b",
@@ -1464,6 +1490,15 @@ class ChatEngine:
                             user_id, text, order_state, products, self.db,
                             dry_run=dry_run, defer_sheet_sync=True, promotions=promotions,
                         )
+                        if (
+                            not order_state.get("is_proxy_order")
+                            and order_state.get("customer_name")
+                        ):
+                            customer_pronoun = resolve_pronoun(
+                                customer_pronoun,
+                                text,
+                                order_state.get("customer_name", ""),
+                            )
                         if order_saved and not dry_run and settings.has_gsheet_config:
                             await self._schedule_sheet_sync(
                                 background_tasks, self._run_order_sheet_sync, order_saved

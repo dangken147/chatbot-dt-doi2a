@@ -246,6 +246,45 @@ def test_mid_flow_quantity_phone_and_name_updates_before_confirm(flex_client):
     assert saved["customer_name"] == "Lê Thị Hoa"
 
 
+def test_pending_cart_promotes_standalone_name_and_keeps_pronoun(flex_client):
+    client, db = flex_client
+    uid = "flex_pending_name"
+
+    r1 = _chat(client, uid, "lấy chị 6 gói Okinawa rong nho tách nước 100g")
+    assert r1["intent"] == "hard_pricing_cart", r1
+    assert "chị" in r1["reply"].lower(), r1["reply"]
+    assert "anh/chị" not in r1["reply"].lower(), r1["reply"]
+    assert _state(db, uid).get("pending_cart")
+
+    r2 = _chat(client, uid, "Lê Thị Mai")
+    state = _state(db, uid)
+    assert r2["intent"] == "order_flow", r2
+    assert r2["mode_used"] == "deterministic_state_machine", r2
+    assert state.get("customer_name") == "Lê Thị Mai", r2["reply"]
+    assert state.get("step") == "phone", r2["reply"]
+    assert "điện thoại" in r2["reply"].lower() or "sđt" in r2["reply"].lower(), r2["reply"]
+
+    # Tên có giới tính rõ ràng nâng xưng hô rỗng lên "chị" khi chốt giỏ chờ.
+    uid2 = "flex_pending_name_pron"
+    _chat(client, uid2, "tính giúp 6 gói Okinawa rong nho tách nước 100g")
+    assert _state(db, uid2).get("pending_cart")
+    assert db.get_session(uid2)["customer_pronoun"] == ""
+    _chat(client, uid2, "Lê Thị Mai")
+    assert db.get_session(uid2)["customer_pronoun"] == "chị"
+
+    # Không được nuốt câu handoff hoặc tên sản phẩm thành customer_name.
+    uid3 = "flex_pending_negative"
+    _chat(client, uid3, "tính giúp 5 gói Okinawa rong nho tách nước 100g")
+    assert _state(db, uid3).get("pending_cart")
+    _chat(client, uid3, "gặp nhân viên")
+    assert not _state(db, uid3).get("customer_name")
+
+    uid4 = "flex_pending_product"
+    _chat(client, uid4, "tính giúp 5 gói Okinawa rong nho tách nước 100g")
+    _chat(client, uid4, "Okinawa rong nho tách nước 100g")
+    assert not _state(db, uid4).get("customer_name")
+
+
 def test_homonym_vietnamese_names_still_accepted_cleanly(flex_client):
     client, db = flex_client
 

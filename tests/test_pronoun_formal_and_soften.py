@@ -95,6 +95,13 @@ def test_detect_formal_toi_and_homonym_guards():
         assert detect_pronoun_from_text(msg) == "", f"Nhầm đại từ cho '{msg}'"
 
 
+def test_detect_verb_object_pronoun_and_proxy_guard():
+    assert detect_pronoun_from_text("lấy chị 6 gói Okinawa rong nho tách nước 100g") == "chị"
+    assert detect_pronoun_from_text("đặt anh 2 hộp chè yến") == "anh"
+    assert detect_pronoun_from_text("lấy tôi 2 gói rong nho") == FORMAL_NEUTRAL_PRONOUN
+    assert detect_pronoun_from_text("lấy cho chị mình 2 gói") == ""
+
+
 def test_resolve_pronoun_specificity_hierarchy():
     assert resolve_pronoun(FORMAL_NEUTRAL_PRONOUN, "", "Trần Văn Nam") == "anh"
     assert resolve_pronoun("chị", "Tôi ở Nha Trang") == "chị"
