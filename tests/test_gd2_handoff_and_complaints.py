@@ -134,3 +134,14 @@ def test_04_unbacked_contract_escrow_procedure_never_hallucinates_and_escalates(
     assert r2["support_saved"] is not None, r2
     assert "chuyển cho nhân viên" in r2["reply"].lower(), r2
     assert len(db.list_support_tickets()) == 1
+
+    assert "hoặc" not in r2["reply"].lower() or r2["reply"].lower().count("hoặc") == 1
+    assert "tên sản phẩm" not in r2["reply"].lower()
+
+    r3 = _chat(client, uid, "em kiểm tra giúp anh điều khoản bảo lãnh ngân hàng đó nha")
+    assert r3["intent"] == "handoff", r3
+    assert r3["mode_used"] == "deterministic_handoff", r3
+    assert "chưa có thông tin khớp" not in r3["reply"].lower(), r3
+    assert "đã được chuyển cho nhân viên hỗ trợ" in r3["reply"].lower(), r3
+    assert r3["support_saved"] is None
+    assert len(db.list_support_tickets()) == 1

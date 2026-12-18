@@ -2768,6 +2768,10 @@ class ChatEngine:
                                     k in prev_assistant.lower()
                                     for k in ("chưa có thông tin khớp", "chưa hiểu đúng ý", "chưa hiểu rõ ý")
                                 )
+                                prev_was_handoff = any(
+                                    k in prev_assistant.lower()
+                                    for k in ("đã chuyển cho nhân viên hỗ trợ", "đã chuyển nhân viên hỗ trợ")
+                                )
                                 is_meaningful_uncertain_followup = bool(
                                     prev_was_fallback
                                     and not confusion_hit
@@ -2775,10 +2779,14 @@ class ChatEngine:
                                 )
                                 if is_meaningful_uncertain_followup:
                                     brand_part = f" {brand_name}" if brand_name else ""
-                                    hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
+                                    contact_part = (
+                                        f" để lại SĐT hoặc gọi Hotline {hotline}"
+                                        if hotline
+                                        else " để lại SĐT hoặc lời nhắn chi tiết"
+                                    )
                                     draft = (
                                         f"Dạ em xin lỗi vì chưa chắc chắn về nội dung này, em đã chuyển cho nhân viên hỗ trợ{brand_part} rồi ạ.\n"
-                                        f"Anh/chị nhắn rõ tên sản phẩm cần xem hoặc để lại SĐT{hot_part} để nhân viên phản hồi trực tiếp nhé!"
+                                        f"Anh/chị{contact_part} để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
                                     )
                                     intent = "handoff"
                                     mode_used = "deterministic_handoff"
@@ -2797,6 +2805,21 @@ class ChatEngine:
                                             background_tasks, self._run_support_sheet_sync, ticket
                                         )
                                         support_saved = ticket
+                                elif prev_was_handoff:
+                                    phone_m = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", text))
+                                    hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
+                                    if phone_m:
+                                        draft = (
+                                            f"Dạ em đã ghi nhận SĐT {phone_m.group(0)} và chuyển kèm yêu cầu trước đó cho nhân viên hỗ trợ rồi ạ.\n"
+                                            f"Nhân viên sẽ liên hệ anh/chị trong thời gian sớm nhất{hot_part} nhé!"
+                                        )
+                                    else:
+                                        draft = (
+                                            f"Dạ yêu cầu của anh/chị đã được chuyển cho nhân viên hỗ trợ rồi ạ.\n"
+                                            f"Anh/chị vui lòng để lại SĐT{hot_part} để nhân viên liên hệ phản hồi trực tiếp nhé!"
+                                        )
+                                    intent = "handoff"
+                                    mode_used = "deterministic_handoff"
                                 elif prev_was_fallback or confusion_hit:
                                     if hotline:
                                         draft = (
