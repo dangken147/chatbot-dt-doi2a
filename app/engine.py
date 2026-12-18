@@ -92,6 +92,141 @@ from app.vision import extract_product_from_image
 
 logger = logging.getLogger(__name__)
 
+_NON_PRICE_GIA_COMPOUNDS_RE = re.compile(
+    r"\b(?:nguoi gia|gia dinh|tham gia|gia cong|gia vi|hang gia|do gia|gia su|gia bo|tac gia|chuyen gia)\b"
+)
+_ACCENTED_PRICE_WORD_RE = re.compile(r"(?<![a-zà-ỹ])giá(?![a-zà-ỹ])")
+_UNAMBIGUOUS_PRICE_RE = re.compile(
+    r"\b(?:bao nhieu|bn|gia le|gia ban|gia sao|gia ca|gia niem yet|bao nhieu tien|nhieu tien)\b"
+)
+
+_FACTUAL_OR_BUSINESS_FALLBACK_RE = re.compile(
+    r"\b(?:la gi|o dau|bao nhieu|khi nao|nhu the nao|tai sao|vi sao|co ban|co ship|"
+    r"co giao|loai nao|mau nao|san pham nao|giay to|thu tuc|dieu khoan|hop dong|"
+    r"chung chi|chung nhan|xuat khau|nhap khau|bao hanh|doi tra|hoa don|vat|"
+    r"thanh toan|chuyen khoan|cong ty|ben minh|shop co|cua hang|chi nhanh|dai ly|"
+    r"khong khop|blabla|asdf|qwerty)\b"
+)
+_CONVERSATIONAL_MARKER_RE = re.compile(
+    r"\b(?:oi|nha|nhe|ne|ghe|the|qua|vay|haha|hihi|keke|ok|oke|okay|vang|da|"
+    r"xiu|chut|cam on|xin loi|chuc|em|anh|chi|co|chu|bac|minh|bot)\b"
+)
+
+
+def _is_casual_smalltalk_turn(text: str, norm: str) -> bool:
+    """Phân loại câu xã giao/phản hồi tự nhiên ngắn (không phải câu hỏi sự thật hay nghiệp vụ)."""
+    raw = (text or "").strip()
+    n = (norm or "").strip()
+    if not raw or not n or "?" in raw or re.search(r"\d", n):
+        return False
+    words = re.findall(r"[a-z]+", n)
+    if not (2 <= len(words) <= 12):
+        return False
+    if has_commerce_or_domain_intent(raw, n):
+        return False
+    if _FACTUAL_OR_BUSINESS_FALLBACK_RE.search(n):
+        return False
+    return bool(_CONVERSATIONAL_MARKER_RE.search(n))
+
+_BENEFIT_RE = re.compile(
+    r"\bco loi gi\b|\bloi ich\b|\bcong dung\b|\btac dung\b|\btot cho\b"
+    r"|\bbo gi\b|\bgiup gi\b|\bco tot khong\b"
+)
+_SUITABILITY_RE = re.compile(
+    r"(?:tai sao|vi sao|sao).*(?:phu hop|nen dung|tot|hop)"
+    r"|phu hop.*(?:nhu the nao|o diem nao|cho ai|khong)"
+)
+
+
+def _has_price_inquiry(text: str, norm: str) -> bool:
+    """Phân biệt hỏi giá thật với "người già"/"gia đình"... (đồng âm sau khi bỏ dấu)."""
+    if _UNAMBIGUOUS_PRICE_RE.search(norm or ""):
+        return True
+    if re.search(r"[à-ỹÀ-Ỹ]", text or ""):
+        return bool(_ACCENTED_PRICE_WORD_RE.search((text or "").lower()))
+    cleaned = _NON_PRICE_GIA_COMPOUNDS_RE.sub(" ", norm or "")
+    return bool(re.search(r"\bgia\b", cleaned))
+
+
+def _is_benefit_or_suitability_question(norm: str) -> bool:
+    """True khi khách hỏi công dụng / lý do sản phẩm phù hợp (thay vì hỏi giá)."""
+    n = norm or ""
+    return bool(_BENEFIT_RE.search(n) or _SUITABILITY_RE.search(n))
+
+
+def _describe_product_suitability_fact(p: dict[str, Any]) -> str:
+    """Mô tả ngắn, trung thực về dạng sản phẩm & đối tượng, chỉ từ name/category/target_users."""
+    name_norm = normalize_text(p.get("name") or "")
+    parts: list[str] = []
+    if "khong duong" in name_norm:
+        parts.append("không đường, phù hợp người ăn kiêng / hạn chế đường")
+    if "yen chung" in name_norm:
+        parts.append("dạng hũ yến chưng sẵn tiện dùng ngay")
+    if "che yen" in name_norm:
+        desc = "dạng chén chè yến ăn liền"
+        if "rong nho" in name_norm:
+            desc += " kết hợp tổ yến và rong nho"
+        if "ngu vi" in name_norm:
+            desc += " kết hợp tổ yến và ngũ vị"
+        parts.append(desc)
+    elif "rong nho" in name_norm:
+        parts.append("rong nho tách nước tự nhiên")
+    if "thach" in name_norm:
+        parts.append("dạng thạch ăn liền tiện lợi")
+    if "baby joy" in name_norm:
+        parts.append("nước trái cây yến sào rong nho")
+    targets = [
+        str(t).replace("_", " ").strip()
+        for t in (p.get("target_users") or [])
+        if str(t).strip()
+    ]
+    if targets:
+        parts.append("hướng tới nhóm " + ", ".join(targets))
+    if not parts:
+        parts.append(f"thuộc nhóm {p.get('category') or 'sản phẩm hiện có'}")
+    return ", ".join(parts)
+
+
+def _build_grounded_suitability_draft(
+    matched_prods: list[dict[str, Any]],
+    text: str,
+    norm: str,
+    identity: dict[str, Any],
+    show_sku: bool,
+) -> str:
+    """Soạn câu tư vấn công dụng/độ phù hợp 100% dựa trên dữ liệu SKU thật."""
+    hotline = (identity.get("hotline") or "").strip()
+    hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
+    if not matched_prods:
+        return (
+            "Dạ em chưa rõ anh/chị đang hỏi mẫu nào ạ. "
+            f"Anh/chị nhắn tên sản phẩm{hot_part} để em giải thích đúng công dụng và đối tượng phù hợp nhé!"
+        )
+    if len(matched_prods) == 1:
+        p = matched_prods[0]
+        fact = _describe_product_suitability_fact(p)
+        sku_part = f" (mã {p['sku']})" if show_sku else ""
+        unit_lbl = infer_product_unit(p.get("name") or "")
+        return (
+            f"Dạ {p['name']}{sku_part} là {fact}, dễ dùng hằng ngày ạ.\n"
+            f"Giá hiện tại {format_vnd(int(p.get('retail_price') or 0))}/{unit_lbl}.\n"
+            "Sản phẩm là thực phẩm bồi bổ (không phải thuốc chữa bệnh); nếu người dùng có bệnh nền hoặc kiêng đặc biệt, "
+            f"anh/chị xem kỹ thành phần trên nhãn bao bì{hot_part} nhé!\n\n"
+            "Anh/chị muốn xem thêm lựa chọn khác hay đặt mẫu này luôn ạ?"
+        )
+    lines: list[str] = []
+    for i, p in enumerate(matched_prods[:3], 1):
+        sku_part = f" (mã {p['sku']})" if show_sku else ""
+        lines.append(
+            f"{i}. {p['name']}{sku_part}: {_describe_product_suitability_fact(p)} "
+            f"— {format_vnd(int(p.get('retail_price') or 0))}"
+        )
+    return (
+        "Dạ em giải thích theo đúng dữ liệu sản phẩm hiện có:\n"
+        + "\n".join(lines)
+        + "\n\nAnh/chị muốn xem kỹ hơn mẫu nào hoặc đặt thử để em hỗ trợ nhé!"
+    )
+
 
 def _detect_consultative_intent(norm: str, has_last_products: bool) -> str:
     """Phân loại nhu cầu tư vấn tự nhiên: phân vân / mua biếu / dùng thử."""
@@ -569,7 +704,7 @@ class ChatEngine:
                 {"product": p, "qty": int(order_state.get("quantity") or 1)}
             ]
         active_skus = {i["product"]["sku"] for i in active_items}
-        asks_price = bool(re.search(r"\b(gia|bao nhieu|nhieu|bn)\b", norm))
+        asks_price = _has_price_inquiry(text, norm) or bool(re.search(r"\bnhieu\b", norm))
         if mentioned_cart and asks_price:
             other = next(
                 (
@@ -1709,17 +1844,15 @@ class ChatEngine:
                 # avoid exact QA blocking when user also asked price/spec or used pronoun needing product context
                 spec_flags = detect_spec_flags(norm_query, text)
                 wants_spec = any(spec_flags.values())
-                asks_price = bool(re.search(r"\b(gia|bao nhieu tien)\b", norm_query)) or (
-                    bool(re.search(r"\b(bao nhieu|bn)\b", norm_query))
-                    and not any(
-                        m in norm_query
-                        for m in (
-                            "dien tich", "vung nuoi", "san luong", "nha may",
-                            "nhan su", "nhan vien", "nam nao", "bao nhieu ha",
-                            "bao nhieu tan", "bao nhieu m2", "rong bao nhieu",
-                        )
+                _metric_ctx = any(
+                    m in norm_query
+                    for m in (
+                        "dien tich", "vung nuoi", "san luong", "nha may",
+                        "nhan su", "nhan vien", "nam nao", "bao nhieu ha",
+                        "bao nhieu tan", "bao nhieu m2", "rong bao nhieu",
                     )
                 )
+                asks_price = _has_price_inquiry(text, norm_query) and not _metric_ctx
                 is_company_or_trap_qa = bool(
                     qa_match
                     and (
@@ -2115,7 +2248,8 @@ class ChatEngine:
                         and not is_multi_or_calc
                         and not any(spec_flags.values())
                         and price_target is not None
-                        and bool(re.search(r"\b(gia|bao nhieu|bn)\b", norm_query))
+                        and _has_price_inquiry(text, norm_query)
+                        and not _is_benefit_or_suitability_question(norm_query)
                     )
                     # Fast-path deterministic: so sánh 2 mẫu / chênh lệch giá theo last_products.
                     compare_res = None
@@ -2432,12 +2566,15 @@ class ChatEngine:
                         and (
                             wants_spec
                             or bool(unknown_attr)
+                            or _has_price_inquiry(text, norm)
                             or any(
                                 cue in norm
                                 for cue in (
-                                    "gia", "bao nhieu", "bn", "re hon", "thap hon",
-                                    "it tien hon", "gia mem", "chi tiet", "loai nay",
-                                    "cai nay", "nhung loai tren", "mau nao",
+                                    "re hon", "thap hon", "it tien hon", "gia mem",
+                                    "chi tiet", "loai nay", "cai nay", "nhung loai tren",
+                                    "mau nao", "san pham tren", "cac mau tren",
+                                    "may loai tren", "phu hop", "co loi",
+                                    "cong dung", "tac dung",
                                 )
                             )
                         )
@@ -2540,6 +2677,7 @@ class ChatEngine:
                                 )
                             )
                         )
+                        benefit_ctx_note = ""
                         if unknown_attr and not wants_spec:
                             top = matched_prods[0]
                             hot = (identity.get("hotline") or "").strip()
@@ -2569,6 +2707,22 @@ class ChatEngine:
                                 f"Dạ em gửi các mẫu khớp yêu cầu:\n{cand_str}\n\n"
                                 "Anh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ hơn / đặt hàng ạ?"
                             )
+                        elif (
+                            _is_benefit_or_suitability_question(norm)
+                            and not unknown_attr
+                            and not wants_spec
+                            and not _has_price_inquiry(text, norm)
+                        ):
+                            draft = _build_grounded_suitability_draft(
+                                matched_prods, text, norm, identity, show_sku
+                            )
+                            benefit_ctx_note = (
+                                "\nLưu ý QUAN TRỌNG: Khách đang hỏi công dụng / lý do phù hợp. "
+                                "CHỈ giải thích dựa đúng trên tên, dạng sản phẩm và nhóm đối tượng trong dữ liệu; "
+                                "TUYỆT ĐỐI KHÔNG bịa dạng chế biến khác (như yến sấy khô) và KHÔNG bịa công dụng chữa bệnh."
+                            )
+                            intent = "product_price_recommend"
+                            matched_level = matched_level or "related"
                         elif wants_list:
                             enum_variants = any(
                                 w in norm for w in ("nhung vi", "co may loai", "cac loai", "may vi")
@@ -2647,15 +2801,18 @@ class ChatEngine:
                                     "Anh/chị muốn lên đơn hay xem thêm thông tin gì ạ?"
                                 )
                         cards = self._build_product_cards(matched_prods)
-                        ctx_blk = self._build_context_block(
-                            matched_prods,
-                            None,
-                            identity,
-                            company_profile,
-                            scope="product",
-                            spec_flags=spec_flags,
-                            show_sku=show_sku,
-                            promotions=promotions,
+                        ctx_blk = (
+                            self._build_context_block(
+                                matched_prods,
+                                None,
+                                identity,
+                                company_profile,
+                                scope="product",
+                                spec_flags=spec_flags,
+                                show_sku=show_sku,
+                                promotions=promotions,
+                            )
+                            + benefit_ctx_note
                         )
                         if unknown_attr and not wants_spec:
                             # Guardrail thuộc tính không có dữ liệu: trả draft deterministic ngay,
@@ -2715,9 +2872,6 @@ class ChatEngine:
                                 norm,
                             )
                         )
-                        is_positive_gratitude = any(
-                            k in norm for k in ("cam on", "chuc shop", "vui qua", "de thuong")
-                        )
                         is_emotional_chitchat = any(
                             k in norm
                             for k in (
@@ -2735,13 +2889,6 @@ class ChatEngine:
                                 "Hiện anh/chị chưa mở phiên đặt đơn mới, anh/chị nhắn tên sản phẩm và số lượng muốn đặt để em lên đơn ngay nhé!"
                             )
                             mode_used = "deterministic_fallback"
-                        elif is_positive_gratitude and not has_commerce_or_domain_intent(text, norm):
-                            brand_lbl = brand_name or "cửa hàng"
-                            reply = (
-                                f"Dạ em cảm ơn anh/chị nhiều ạ! "
-                                f"Khi nào cần xem sản phẩm hay đặt hàng của {brand_lbl}, anh/chị cứ nhắn em hỗ trợ ngay nhé!"
-                            )
-                            mode_used = "deterministic_guardrail"
                         elif is_emotional_chitchat and not has_commerce_or_domain_intent(text, norm):
                             brand_lbl = brand_name or "cửa hàng"
                             contact_lbl = f" | Hotline: {hotline}" if hotline else ""
@@ -2812,7 +2959,35 @@ class ChatEngine:
                                     and not confusion_hit
                                     and len(re.findall(r"[a-z]{2,}", norm)) >= 2
                                 )
-                                if is_meaningful_uncertain_followup:
+                                if (
+                                    not confusion_hit
+                                    and not prev_was_fallback
+                                    and not prev_was_handoff
+                                    and _is_casual_smalltalk_turn(text, norm)
+                                ):
+                                    brand_lbl = brand_name or "cửa hàng"
+                                    intent = "greeting_smalltalk"
+                                    smalltalk_ctx = (
+                                        f"Thương hiệu: {brand_lbl}\n"
+                                        "Ngữ cảnh: Khách đang giao tiếp xã giao hoặc phản hồi tự nhiên (khen ngợi, cảm ơn, đùa vui, hẹn lát quay lại...). "
+                                        "Đáp 1-2 câu tự nhiên, thân thiện, đúng ngữ cảnh câu khách vừa nói và gợi nhẹ hỗ trợ khi cần; "
+                                        "TUYỆT ĐỐI KHÔNG nhắc tên sản phẩm cụ thể, KHÔNG nêu giá tiền, KHÔNG nêu mã SKU, KHÔNG bịa khuyến mãi hay chính sách."
+                                    )
+                                    draft = (
+                                        f"Dạ em cảm ơn anh/chị ạ! "
+                                        f"Khi nào cần xem sản phẩm hay đặt hàng của {brand_lbl}, anh/chị cứ nhắn em hỗ trợ ngay nhé!"
+                                    )
+                                    reply, mode_used = await generate_llm_reply(
+                                        text,
+                                        smalltalk_ctx,
+                                        history,
+                                        draft,
+                                        session_summary="",
+                                        customer_pronoun=customer_pronoun,
+                                        customer_region=customer_region,
+                                        show_sku=False,
+                                    )
+                                elif is_meaningful_uncertain_followup:
                                     brand_part = f" {brand_name}" if brand_name else ""
                                     contact_part = (
                                         f" để lại SĐT hoặc gọi Hotline {hotline}"
