@@ -956,15 +956,39 @@
       color: var(--warn);
       background: var(--warn-soft);
     }
-    .bug-toolbar {
+    .bug-head-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .bug-filter-bar {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
       align-items: center;
-      margin-bottom: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 12px;
     }
-    .bug-toolbar select,
-    .bug-toolbar input[type="search"] { min-inline-size: 140px; }
+    .bug-filter-bar input[type="search"] {
+      flex: 1 1 220px;
+      width: auto;
+      min-inline-size: 180px;
+      height: 34px;
+      padding: 5px 10px;
+      font-size: 13px;
+    }
+    .bug-filter-bar select {
+      width: auto;
+      min-inline-size: 145px;
+      height: 34px;
+      padding: 5px 28px 5px 10px;
+      font-size: 13px;
+    }
+    .bug-filter-select-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-inline-start: auto;
+    }
     .bug-chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
     .bug-chip {
       border: 1px solid var(--border);
@@ -981,30 +1005,72 @@
       color: var(--accent);
       font-weight: 600;
     }
-    .bug-list { display: grid; gap: 10px; }
+    .bug-list { display: grid; gap: 12px; }
     .bug-card {
       border: 1px solid var(--border);
+      border-inline-start: 3px solid var(--border);
       border-radius: 10px;
-      padding: 10px 12px;
+      padding: 12px 14px;
       background: var(--surface);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      transition: border-color 0.15s ease, opacity 0.15s ease;
     }
+    .bug-card[data-bug-status-state="open"] { border-inline-start-color: var(--danger); }
+    .bug-card[data-bug-status-state="in_progress"] { border-inline-start-color: var(--warn); }
+    .bug-card[data-bug-status-state="resolved"] {
+      border-inline-start-color: var(--ok);
+      background: color-mix(in srgb, var(--surface) 94%, var(--ok-soft));
+    }
+    .bug-card[data-bug-status-state="dismissed"] {
+      border-inline-start-color: var(--muted);
+      opacity: 0.78;
+    }
+    .bug-status-select {
+      width: auto;
+      min-inline-size: 104px;
+      height: 28px;
+      font-weight: 600;
+      font-size: 12px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .bug-status-select[data-state="open"] { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+    .bug-status-select[data-state="in_progress"] { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+    .bug-status-select[data-state="resolved"] { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+    .bug-status-select[data-state="dismissed"] { background: var(--surface-2); color: var(--muted); }
     .bug-card.is-highlight { outline: 2px solid var(--accent); outline-offset: 2px; }
     .bug-card-head {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      justify-content: space-between;
       align-items: center;
-      margin-bottom: 6px;
+      gap: 8px 12px;
+      margin-bottom: 8px;
     }
-    .bug-card-actions {
-      display: flex;
-      flex-wrap: wrap;
+    .bug-head-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .bug-check {
+      display: inline-flex;
+      align-items: center;
       gap: 6px;
-      align-items: center;
-      margin-top: 8px;
+      font-size: 13.5px;
+      cursor: pointer;
     }
-    .bug-card-actions input[type="text"] { flex: 1; min-inline-size: 160px; }
     .bug-meta-strip { font-size: 12px; color: var(--muted); }
+    .bug-tech-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .bug-tech-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--muted);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 7px;
+    }
+    .bug-tech-pill strong { color: var(--text); font-weight: 600; }
     .bug-transcript-box {
       background: var(--bg);
       border: 1px dashed var(--border);
@@ -1017,6 +1083,37 @@
       gap: 4px;
       margin-top: 6px;
     }
+    .bug-expected-box {
+      margin-top: 8px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      border-inline-start: 2px solid var(--accent);
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    .bug-expected-box strong { color: var(--accent); }
+    .bug-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .bug-note-group { flex: 1 1 280px; display: flex; gap: 6px; align-items: center; }
+    .bug-note-group input[type="text"] {
+      flex: 1;
+      width: auto;
+      min-inline-size: 160px;
+      height: 32px;
+      padding: 4px 10px;
+      font-size: 13px;
+    }
+    .bug-note-group .btn,
+    .bug-util-actions .btn { height: 32px; white-space: nowrap; }
+    .bug-util-actions { display: flex; gap: 6px; align-items: center; margin-inline-start: auto; }
     .chat-composer {
       padding: 8px 10px;
       border-top: 1px solid var(--border);
@@ -1909,7 +2006,6 @@
       <div class="page-header">
         <div>
           <h1>Context tài liệu</h1>
-          <p>Danh xưng thương hiệu, hồ sơ công ty, kho Q&A và System Prompt.</p>
         </div>
       </div>
 
@@ -1965,8 +2061,7 @@
             </div>
             <div class="field" style="margin-bottom:0;">
               <textarea id="companyJson" oninput="validateCompanyJsonLive()" style="min-height: 410px; font-family: Consolas, monospace; font-size: 13px;"></textarea>
-              <div class="hint">Bot đọc nóng trực tiếp dữ liệu JSON này vào ngữ cảnh trả lời.</div>
-            </div>
+                          </div>
           </div>
         </div>
       </div>
@@ -2042,8 +2137,7 @@
 
           <div class="card">
             <h2>Phiên bản đã lưu</h2>
-            <p class="hint" style="margin:0 0 12px;">Mỗi lần lưu tự gắn ngày giờ để khôi phục nhanh khi cần.</p>
-            <div id="promptList"></div>
+              <div id="promptList"></div>
           </div>
         </div>
       </div>
@@ -2056,7 +2150,6 @@
       <div class="page-header">
         <div>
           <h1>Kho sản phẩm (SKU)</h1>
-          <p>Dữ liệu SQLite nội bộ cho tra cứu và tính giá tự động.</p>
         </div>
         <div class="btn-row">
           <a class="btn" href="/api/products/export-csv" title="Xuất toàn bộ kho SKU, không phụ thuộc bộ lọc">
@@ -2152,8 +2245,7 @@
                   <span>Khuyến mãi theo nhóm SKU</span>
                   <span class="badge badge-muted" id="promoSkuCountBadge">0 nhóm</span>
                 </h2>
-                <p class="hint" style="margin:4px 0 0;">Mỗi sản phẩm áp dụng 1 nhóm ưu đãi. Hệ thống tự kiểm tra mã lạ hoặc mã trùng theo kho SKU.</p>
-              </div>
+                  </div>
               <div class="btn-row">
                 <button class="btn btn-sm" type="button" id="btnToggleAllSkuPromos">Mở hết</button>
                 <button class="btn btn-primary btn-sm" type="button" id="btnAddSkuPromo"><svg class="ic"><use href="#i-plus"/></svg>Thêm nhóm SKU</button>
@@ -2181,17 +2273,11 @@
                 <span>Quy tắc toàn cục &amp; Nhập/Xuất CSV (Nâng cao)</span>
                 <span class="badge badge-muted" id="promoAdvSummaryBadge">2 quy tắc toàn cục đang tắt</span>
               </span>
-              <span class="hint" style="margin:0;">Bấm để mở rộng ▾</span>
             </summary>
             <div class="promo-adv-body">
-              <p class="hint" style="margin:0;">
-                Chỉ dùng khi chạy khuyến mãi chung cho <strong>toàn cửa hàng</strong> (không phân biệt SKU) hoặc nạp nhanh qua CSV.
-                Tùy chọn <strong>Cộng dồn</strong> chỉ áp dụng giữa 2 quy tắc toàn cục bên dưới, không ảnh hưởng nhóm SKU.
-              </p>
-
               <div class="promo-rule">
                 <label class="promo-rule-head" for="promoBxyEnabled">
-                  <span><strong>Mua X tặng Y toàn cửa hàng</strong><span class="hint">Áp dụng cho sản phẩm cùng đơn giá.</span></span>
+                  <span><strong>Mua X tặng Y toàn cửa hàng</strong></span>
                   <input type="checkbox" id="promoBxyEnabled" />
                 </label>
                 <div class="promo-rule-body" id="promoBxyBody" hidden>
@@ -2214,7 +2300,7 @@
 
               <div class="promo-rule">
                 <label class="promo-rule-head" for="promoOtdEnabled">
-                  <span><strong>Giảm theo ngưỡng đơn</strong><span class="hint">Giảm cố định theo tổng tạm tính toàn đơn.</span></span>
+                  <span><strong>Giảm theo ngưỡng đơn</strong></span>
                   <input type="checkbox" id="promoOtdEnabled" />
                 </label>
                 <div class="promo-rule-body" id="promoOtdBody" hidden>
@@ -2238,14 +2324,12 @@
               <div class="toggle-row" style="margin:0; padding:10px 12px; border:1px solid var(--border); border-radius:9px; background:var(--surface);">
                 <div>
                   <strong>Cộng dồn 2 quy tắc toàn cục</strong>
-                  <div class="hint" style="margin:2px 0 0;">Tắt = chọn 1 ưu đãi lợi nhất. Bật = cộng dồn cả Mua X tặng Y và Giảm ngưỡng đơn.</div>
                 </div>
                 <input type="checkbox" id="promoStack" />
               </div>
 
               <div style="padding:12px 13px; border:1px solid var(--border); border-radius:9px; background:var(--surface);">
                 <strong style="display:block; font-size:13.5px; margin-bottom:4px;">Nhập / Xuất CSV (2 quy tắc toàn cục)</strong>
-                <p class="hint" style="margin:0 0 10px;">Nạp nhanh 2 dòng cấu hình <code>buy_x_get_y</code> và <code>order_threshold_discount</code>.</p>
                 <div class="btn-row" style="margin-bottom:10px;">
                   <a class="btn btn-sm" href="/api/promotions/template-csv"><svg class="ic"><use href="#i-download"/></svg>CSV mẫu</a>
                   <a class="btn btn-sm" href="/api/promotions/export-csv"><svg class="ic"><use href="#i-download"/></svg>Xuất CSV</a>
@@ -2265,7 +2349,6 @@
             <div class="card-head">
               <h2>Kiểm thử tính giá</h2>
             </div>
-            <p class="hint" style="margin:0 0 10px;">Chạy chế độ dry-run qua <code>/api/chat</code>, không lưu vào Lịch sử chat.</p>
             <div id="promoTestDirtyWarn" class="promo-dirty-warn" hidden>
               <strong>Đang có thay đổi chưa lưu:</strong> Khung thử bên dưới chạy theo cấu hình <em>đã lưu trên server</em>. Bấm <strong>Lưu cấu hình</strong> ở góc trên trước khi thử lại.
             </div>
@@ -2296,7 +2379,6 @@
       <div class="page-header">
         <div>
           <h1>Chính sách &amp; Quy định bán hàng</h1>
-          <p>Quản lý toàn văn 8 mảng chính sách: bật để bot tự trích điều khoản khớp câu hỏi, tắt để hẹn chuyển nhân viên / Hotline.</p>
         </div>
         <div class="btn-row">
           <span id="policyDirtyBadge" class="badge badge-warn" hidden>Có thay đổi chưa lưu</span>
@@ -2321,7 +2403,6 @@
       <div class="page-header">
         <div>
           <h1>API &amp; Kết nối Fanpage</h1>
-          <p>Cấu hình nóng vào <code>.env</code> cục bộ (khóa bí mật được ẩn và chặn commit Git).</p>
         </div>
         <div class="btn-row">
           <span id="apiDirtyBadge" class="badge badge-warn" hidden>Có thay đổi chưa lưu</span>
@@ -2483,7 +2564,7 @@
       <!-- Subpanel 5.2: Đơn & Hỗ trợ -->
       <div id="sub-history-orders" class="subpanel" role="tabpanel">
         <div class="card">
-          <div class="card-head"><div><h2>Đơn hàng</h2><div class="hint" style="margin:2px 0 0;">Đơn mới tự đẩy lên tab DonHang nếu Google Sheets đã sẵn sàng.</div></div><button type="button" class="btn btn-sm" id="btnSyncSheets" onclick="syncPendingSheets(this)">Đồng bộ Google Sheets</button></div>
+          <div class="card-head"><h2>Đơn hàng</h2><button type="button" class="btn btn-sm" id="btnSyncSheets" onclick="syncPendingSheets(this)">Đồng bộ Google Sheets</button></div>
           <div id="sheetsLastErr" class="hint" style="margin:-4px 0 10px; color:var(--danger);" hidden></div>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng đơn hàng">
             <table>
@@ -2529,7 +2610,6 @@
           <div class="card-head">
             <div>
               <h2>Chấm điểm tự động (Auto-Eval)</h2>
-              <div class="hint" style="margin:2px 0 0;">Chạy dry-run toàn bộ Kho Q&A, phân loại Đúng / Sai / Nguy hiểm.</div>
             </div>
             <button class="btn btn-primary" id="btnRunEval" onclick="runAutoEval()"><svg class="ic"><use href="#i-play"/></svg>Chạy Eval</button>
           </div>
@@ -2557,17 +2637,17 @@
       <div id="sub-history-bugs" class="subpanel" role="tabpanel">
         <div class="card">
           <div class="card-head">
-            <div>
-              <h2>Case lỗi hội thoại</h2>
+            <h2>Case lỗi hội thoại</h2>
+            <div class="bug-head-actions">
+              <button type="button" class="btn btn-sm btn-primary" id="btnNewManualBug" onclick="openManualBugReportModal()">+ Ghi case thủ công</button>
+              <button type="button" class="btn btn-sm" id="btnCopySelectedBugs" onclick="copySelectedBugCases()" disabled>Copy</button>
+              <button type="button" class="btn btn-sm" id="btnExportBugsMd" onclick="exportBugCases('md')">Xuất .md</button>
+              <button type="button" class="btn btn-sm" id="btnExportBugsCsv" onclick="exportBugCases('csv')">Xuất .csv</button>
             </div>
           </div>
-          <div class="bug-toolbar">
-            <button type="button" class="btn btn-sm" id="btnNewManualBug" onclick="openManualBugReportModal()">+ Ghi case thủ công</button>
-            <button type="button" class="btn btn-sm" id="btnCopySelectedBugs" onclick="copySelectedBugCases()" disabled>Copy</button>
-            <button type="button" class="btn btn-sm" id="btnExportBugsMd" onclick="exportBugCases('md')">Xuất .md</button>
-            <button type="button" class="btn btn-sm" id="btnExportBugsCsv" onclick="exportBugCases('csv')">Xuất .csv</button>
-          </div>
-          <div class="bug-toolbar">
+          <div class="bug-filter-bar">
+            <label for="bugSearchInput" class="sr-only">Tìm case lỗi</label>
+            <input type="search" id="bugSearchInput" placeholder="Tìm case, user, nội dung..." oninput="debouncedLoadBugCases()" />
             <label for="bugFilterStatus" class="sr-only">Lọc theo trạng thái</label>
             <select id="bugFilterStatus" onchange="loadBugCases()">
               <option value="all">Tất cả trạng thái</option>
@@ -2586,10 +2666,10 @@
               <option value="upsell_promo">Ưu đãi / Upsell</option>
               <option value="other">Khác</option>
             </select>
-            <label for="bugSearchInput" class="sr-only">Tìm case lỗi</label>
-            <input type="search" id="bugSearchInput" placeholder="Tìm case, user, nội dung..." oninput="debouncedLoadBugCases()" />
-            <label class="toggle-chip"><input type="checkbox" id="bugSelectAll" onchange="toggleSelectAllBugCases(this.checked)" /> Chọn tất cả</label>
-            <span class="hint" id="bugSelectedLabel">0 đã chọn</span>
+            <div class="bug-filter-select-group">
+              <label class="toggle-chip"><input type="checkbox" id="bugSelectAll" onchange="toggleSelectAllBugCases(this.checked)" /> Chọn tất cả</label>
+              <span class="hint" id="bugSelectedLabel">0 đã chọn</span>
+            </div>
           </div>
           <div id="bugCasesList" class="bug-list">
             <div class="empty-cell" style="padding:20px;">Chưa có case lỗi nào. Bấm “Báo lỗi” trên bubble của bot hoặc “+ Ghi case thủ công”.</div>
@@ -2605,7 +2685,6 @@
       <div class="page-header">
         <div>
           <h1>Vùng Miền & Xưng Hô</h1>
-          <p>Mở rộng từ khóa nhận diện 3 miền (0ms, 0 token AI), test trực tiếp câu khách và chỉnh tay xưng hô từng phiên.</p>
         </div>
         <div class="btn-row">
           <label class="toggle-chip is-teal" title="Bật/tắt tự động đổi sắc thái vùng miền vào <reminder>">
@@ -2646,7 +2725,6 @@
         <div class="card-head">
           <div>
             <h2>Theo dõi & Chỉnh tay theo khách hàng thật</h2>
-            <div class="hint" style="margin:2px 0 0;">Dữ liệu đồng bộ từ các phiên Messenger và Chat thử; chỉnh tay có hiệu lực ngay ở lượt tiếp theo.</div>
           </div>
           <button type="button" class="btn btn-icon" onclick="loadRegionTab()" title="Làm mới danh sách" aria-label="Làm mới danh sách">
             <svg class="ic"><use href="#i-refresh"/></svg>
@@ -2750,7 +2828,7 @@
           <div class="field">
             <label for="regNoise">Cụm từ loại trừ trước khi quét (chống nhầm từ ghép như nha khoa, nhà máy, trung tâm...)</label>
             <textarea id="regNoise" style="min-height:110px;"></textarea>
-            <div class="hint">Các từ cách nhau bởi dấu phẩy hoặc xuống dòng. Địa danh đã khớp ở miền này (VD: Nha Trang → Miền Trung) tự động được loại trước khi quét tiểu từ để không đếm nhầm sang miền khác.</div>
+            <div class="hint">Các từ cách nhau bởi dấu phẩy hoặc xuống dòng.</div>
           </div>
         </div>
       </div>
@@ -5626,26 +5704,40 @@
         const checked = state.selectedBugIds.has(b.id) ? "checked" : "";
         const snap = b.session_snapshot || {};
         const meta = snap.target_meta || {};
+        const orderStep = (snap.order_state || {}).step || "";
         const statusOpts = Object.entries(BUG_STATUS_LABELS).map(([k, v]) =>
           `<option value="${k}" ${b.status === k ? "selected" : ""}>${esc(v)}</option>`
         ).join("");
-        return `<article class="bug-card" data-bug-card-id="${b.id}">` +
+        const stKey = b.status || "open";
+        const noteVal = b.resolution_note || "";
+        return `<article class="bug-card" data-bug-card-id="${b.id}" data-bug-status-state="${esc(stKey)}">` +
           `<div class="bug-card-head">` +
-            `<label class="bug-check"><input type="checkbox" data-select-bug="${b.id}" ${checked} /> <strong>#${b.id}</strong></label>` +
-            `<span class="badge badge-muted">${esc(BUG_CATEGORY_LABELS[b.category] || b.category)}</span>` +
-            `<label class="sr-only" for="bugStatus-${b.id}">Trạng thái Case #${b.id}</label>` +
-            `<select id="bugStatus-${b.id}" data-bug-status="${b.id}">${statusOpts}</select>` +
-            `<span class="bug-meta-strip">${esc(fmtShortTime(b.created_at))} · ${esc(b.channel || "web")} · ${esc(b.user_id || "manual")}${b.reporter ? " · " + esc(b.reporter) : ""}</span>` +
+            `<div class="bug-head-left">` +
+              `<label class="bug-check"><input type="checkbox" data-select-bug="${b.id}" ${checked} /> <strong>#${b.id}</strong></label>` +
+              `<span class="badge badge-muted">${esc(BUG_CATEGORY_LABELS[b.category] || b.category)}</span>` +
+              `<label class="sr-only" for="bugStatus-${b.id}">Trạng thái Case #${b.id}</label>` +
+              `<select id="bugStatus-${b.id}" class="bug-status-select" data-bug-status="${b.id}" data-state="${esc(stKey)}">${statusOpts}</select>` +
+            `</div>` +
+            `<div class="bug-meta-strip">${esc(fmtShortTime(b.created_at))} · ${esc(b.channel || "web")} · ${esc(b.user_id || "manual")}${b.reporter ? " · " + esc(b.reporter) : ""}</div>` +
           `</div>` +
-          `<div class="bug-meta-strip">Intent: ${esc(meta.intent || "—")} · Mode: ${esc(meta.mode_used || "—")} · Xưng hô: ${esc(snap.customer_pronoun || "anh/chị")} · Bước đơn: ${esc((snap.order_state || {}).step || "—")}</div>` +
+          `<div class="bug-tech-row">` +
+            `<span class="bug-tech-pill">Intent: <strong>${esc(meta.intent || "—")}</strong></span>` +
+            `<span class="bug-tech-pill">Mode: <strong>${esc(meta.mode_used || "—")}</strong></span>` +
+            `<span class="bug-tech-pill">Xưng hô: <strong>${esc(snap.customer_pronoun || "anh/chị")}</strong></span>` +
+            (orderStep ? `<span class="bug-tech-pill">Bước đơn: <strong>${esc(orderStep)}</strong></span>` : "") +
+          `</div>` +
           `<div class="bug-transcript-box">${transcript || '<span class="hint">Không có transcript.</span>'}</div>` +
-          (b.expected_reply ? `<div class="hint" style="margin-top:6px;">Mong muốn: ${esc(b.expected_reply)}</div>` : "") +
+          (b.expected_reply ? `<div class="bug-expected-box"><strong>Mong muốn:</strong> ${esc(b.expected_reply)}</div>` : "") +
           `<div class="bug-card-actions">` +
-            `<label class="sr-only" for="bugNote-${b.id}">Ghi chú xử lý Case #${b.id}</label>` +
-            `<input type="text" id="bugNote-${b.id}" data-note-input="${b.id}" placeholder="Ghi chú xử lý..." value="${esc(b.resolution_note || "")}" />` +
-            `<button type="button" class="btn btn-sm" data-save-note="${b.id}">Lưu ghi chú</button>` +
-            `<button type="button" class="btn btn-sm" data-open-conv="${esc(b.user_id || "")}" ${b.user_id ? "" : "disabled"}>Mở hội thoại</button>` +
-            `<button type="button" class="btn btn-sm btn-danger" data-delete-bug="${b.id}">Xóa</button>` +
+            `<div class="bug-note-group">` +
+              `<label class="sr-only" for="bugNote-${b.id}">Ghi chú xử lý Case #${b.id}</label>` +
+              `<input type="text" id="bugNote-${b.id}" data-note-input="${b.id}" data-saved-note="${esc(noteVal)}" placeholder="Ghi chú xử lý..." value="${esc(noteVal)}" />` +
+              `<button type="button" class="btn btn-sm" data-save-note="${b.id}" disabled>Lưu ghi chú</button>` +
+            `</div>` +
+            `<div class="bug-util-actions">` +
+              `<button type="button" class="btn btn-sm" data-open-conv="${esc(b.user_id || "")}" ${b.user_id ? "" : "disabled"}>Mở hội thoại</button>` +
+              `<button type="button" class="btn btn-sm btn-danger" data-delete-bug="${b.id}">Xóa</button>` +
+            `</div>` +
           `</div>` +
         `</article>`;
       }).join("");
@@ -5836,7 +5928,54 @@
       }
     });
 
-    document.getElementById("bugCasesList")?.addEventListener("change", async ev => {
+    function syncBugNoteButton(id, inputEl, btnEl) {
+      if (!inputEl || !btnEl) return;
+      const dirty = inputEl.value !== (inputEl.dataset.savedNote || "");
+      btnEl.disabled = !dirty;
+      btnEl.classList.toggle("btn-primary", dirty);
+    }
+
+    async function saveBugNoteById(id, noteBtn) {
+      const input = document.querySelector(`[data-note-input="${id}"]`);
+      if (!input) return;
+      await withButtonBusy(noteBtn, async () => {
+        try {
+          const res = await api(`/api/bug-cases/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ resolution_note: input.value }),
+          });
+          const idx = state.bugCases.findIndex(b => b.id === id);
+          if (idx >= 0) state.bugCases[idx] = res.item;
+          const savedVal = res.item?.resolution_note ?? input.value;
+          input.value = savedVal;
+          input.dataset.savedNote = savedVal;
+          toast(`Đã lưu ghi chú Case #${id}`, "ok");
+        } catch (e) {
+          toast("Không lưu được ghi chú: " + e.message, "err");
+        }
+      });
+      syncBugNoteButton(id, input, noteBtn);
+    }
+
+    const bugCasesListEl = document.getElementById("bugCasesList");
+    bugCasesListEl?.addEventListener("input", ev => {
+      const inp = ev.target.closest("[data-note-input]");
+      if (!inp) return;
+      const id = Number(inp.dataset.noteInput);
+      const btn = bugCasesListEl.querySelector(`[data-save-note="${id}"]`);
+      syncBugNoteButton(id, inp, btn);
+    });
+    bugCasesListEl?.addEventListener("keydown", async ev => {
+      const inp = ev.target.closest("[data-note-input]");
+      if (!inp || ev.key !== "Enter" || ev.isComposing || ev.keyCode === 229) return;
+      ev.preventDefault();
+      const id = Number(inp.dataset.noteInput);
+      const btn = bugCasesListEl.querySelector(`[data-save-note="${id}"]`);
+      if (btn && !btn.disabled) await saveBugNoteById(id, btn);
+    });
+
+    bugCasesListEl?.addEventListener("change", async ev => {
       const sel = ev.target.closest("[data-select-bug]");
       if (sel) {
         const id = Number(sel.dataset.selectBug);
@@ -5870,19 +6009,7 @@
       const noteBtn = ev.target.closest("[data-save-note]");
       if (noteBtn) {
         const id = Number(noteBtn.dataset.saveNote);
-        const input = document.querySelector(`[data-note-input="${id}"]`);
-        try {
-          const res = await api(`/api/bug-cases/${id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ resolution_note: input ? input.value : "" }),
-          });
-          const idx = state.bugCases.findIndex(b => b.id === id);
-          if (idx >= 0) state.bugCases[idx] = res.item;
-          toast(`Đã lưu ghi chú Case #${id}`, "ok");
-        } catch (e) {
-          toast("Không lưu được ghi chú: " + e.message, "err");
-        }
+        await saveBugNoteById(id, noteBtn);
         return;
       }
       const convBtn = ev.target.closest("[data-open-conv]");
