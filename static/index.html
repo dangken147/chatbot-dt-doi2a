@@ -1952,6 +1952,341 @@
       .promo-aside { position: static; }
     }
 
+    /* ==================== CUSTOM DROPDOWN SYSTEM ==================== */
+    .cs-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      max-width: 100%;
+    }
+    .cs-wrap.cs-full { display: flex; width: 100%; }
+    .cs-native {
+      position: absolute !important;
+      inset: 0;
+      width: 1px !important;
+      height: 1px !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: 0 !important;
+    }
+    .cs-trigger {
+      width: 100%;
+      min-height: 36px;
+      padding: 0 10px 0 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 500;
+      line-height: 1.2;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color .14s ease, background-color .14s ease, box-shadow .14s ease;
+    }
+    .cs-wrap.cs-form .cs-trigger { min-height: 38px; font-size: 14px; }
+    .cs-wrap.cs-sm .cs-trigger {
+      min-height: 30px;
+      padding: 0 8px 0 9px;
+      font-size: 12.5px;
+      border-radius: 7px;
+    }
+    .cs-wrap.cs-pill .cs-trigger {
+      min-height: 28px;
+      padding: 0 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .cs-wrap.cs-pill .cs-trigger[data-state="open"] {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+    }
+    .cs-wrap.cs-pill .cs-trigger[data-state="in_progress"] {
+      background: var(--warn-soft);
+      color: var(--warn);
+      border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+    }
+    .cs-wrap.cs-pill .cs-trigger[data-state="resolved"] {
+      background: var(--ok-soft);
+      color: var(--ok);
+      border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+    }
+    .cs-wrap.cs-pill .cs-trigger[data-state="dismissed"] {
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .cs-trigger:hover:not(:disabled) {
+      border-color: color-mix(in srgb, var(--text) 24%, var(--border));
+      background: var(--surface-hover);
+    }
+    .cs-trigger:focus-visible,
+    .cs-trigger[aria-expanded="true"] {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    .cs-trigger.is-saved { border-color: var(--ok) !important; }
+    .cs-trigger:disabled { opacity: 0.55; cursor: not-allowed; }
+    .cs-trigger-main {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex: 1;
+    }
+    .cs-trigger-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cs-chevron {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      color: var(--muted);
+      transition: transform .14s ease;
+    }
+    .cs-trigger[aria-expanded="true"] .cs-chevron {
+      transform: rotate(180deg);
+      color: var(--accent);
+    }
+    .cs-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+    .cs-dot[hidden] { display: none; }
+    .cs-dot.is-danger { background: var(--danger); }
+    .cs-dot.is-warn { background: var(--warn); }
+    .cs-dot.is-ok { background: var(--ok); }
+    .cs-dot.is-fb { background: var(--fb); }
+    .cs-dot.is-zalo { background: var(--zalo); }
+    .cs-dot.is-accent { background: var(--accent); }
+    .cs-dot.is-muted { background: var(--muted); }
+    .cs-menu {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      padding: 4px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
+      min-width: 156px;
+      max-width: min(340px, calc(100vw - 16px));
+      z-index: 9999;
+      opacity: 0;
+      transform: translateY(-4px) scale(0.985);
+      transition: opacity .12s ease, transform .12s ease;
+    }
+    .cs-menu.cs-no-popover { display: none; }
+    .cs-menu.cs-no-popover.is-fallback-open { display: block; }
+    .cs-menu.is-flipped { transform: translateY(4px) scale(0.985); }
+    .cs-menu.is-visible { opacity: 1; transform: translateY(0) scale(1); }
+    .cs-search-wrap {
+      padding: 4px 4px 6px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 4px;
+    }
+    .cs-search-wrap input,
+    #csMenuSearch {
+      width: 100%;
+      height: 30px;
+      padding: 0 9px;
+      font-size: 12.5px;
+      border-radius: 7px;
+    }
+    .cs-list {
+      max-height: 256px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .cs-option {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--text);
+      border-radius: 7px;
+      padding: 7px 9px;
+      font: inherit;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .cs-option:hover,
+    .cs-option.is-active { background: var(--surface-hover); }
+    .cs-option[aria-selected="true"] {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .cs-option:disabled { opacity: 0.45; cursor: not-allowed; }
+    .cs-option-main {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex: 1;
+    }
+    .cs-option-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cs-option-check {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      opacity: 0;
+      color: var(--accent);
+    }
+    .cs-option[aria-selected="true"] .cs-option-check { opacity: 1; }
+    .cs-empty {
+      padding: 12px 10px;
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    @media (pointer: coarse) {
+      .cs-option { min-height: 38px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .cs-menu,
+      .cs-chevron,
+      .cs-trigger { transition: none; }
+    }
+
+    /* ==================== REGION & PRONOUN TAB ==================== */
+    .region-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .region-kpi-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      align-items: flex-start;
+      padding: 10px 12px 10px 16px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .region-kpi-card::before {
+      content: "";
+      position: absolute;
+      inset-block: 10px;
+      inset-inline-start: 6px;
+      inline-size: 3px;
+      border-radius: 999px;
+      background: var(--muted);
+    }
+    .region-kpi-card.is-bac::before { background: var(--fb); }
+    .region-kpi-card.is-trung::before { background: var(--warn); }
+    .region-kpi-card.is-nam::before { background: var(--ok); }
+    .region-kpi-card.is-neutral::before { background: var(--muted); }
+    .region-kpi-card:hover { background: var(--surface-hover); }
+    .region-kpi-card.active,
+    .region-kpi-card[aria-pressed="true"] {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+    }
+    .region-kpi-label { font-size: 12px; color: var(--muted); }
+    .region-kpi-card strong { font-size: 18px; font-weight: 700; }
+    @media (max-width: 760px) {
+      .region-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .region-test-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 760px) {
+      .region-test-grid { grid-template-columns: 1fr; }
+    }
+    .region-test-samples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .region-sample-chip {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .region-sample-chip:hover { background: var(--surface-hover); color: var(--text); }
+    .region-test-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .region-reminder-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12.5px;
+    }
+    .region-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .region-toolbar input[type="search"] { max-width: 240px; width: auto; }
+    .region-toolbar select { width: auto; }
+    .region-table-select {
+      width: 100%;
+      padding: 5px 8px;
+      font-size: 13px;
+      border-radius: 7px;
+    }
+    .region-table-select.is-saved { border-color: var(--ok); }
+    .region-user-btn {
+      border: 0;
+      background: transparent;
+      color: var(--accent);
+      font: inherit;
+      font-weight: 600;
+      padding: 0;
+      cursor: pointer;
+      text-align: left;
+    }
+    .region-user-btn:hover { text-decoration: underline; }
+    .region-dirty-badge { margin-inline-end: 4px; }
+    .region-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .region-count-pill {
+      font-size: 11.5px;
+      color: var(--muted);
+      background: var(--surface-2);
+      border-radius: 999px;
+      padding: 1px 8px;
+      white-space: nowrap;
+    }
+    #tab-region textarea { min-height: 92px; line-height: 1.5; }
+    .region-rules-card.is-disabled { opacity: 0.72; }
+    .pol-hint-box {
+      margin: 8px 0 12px;
+      padding: 8px 11px;
+      border-radius: 8px;
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-border);
+      color: var(--warn);
+      font-size: 12.5px;
+    }
+
     @media (max-width: 960px) {
       body { flex-direction: column; }
       .sidebar, body.sidebar-collapsed .sidebar { width: 100%; height: auto; position: static; padding: 10px 12px; overflow-y: visible; }
@@ -2049,6 +2384,7 @@
     <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
     <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
   </svg>
@@ -2817,34 +3153,53 @@
             <input type="checkbox" id="regEnabled" checked />
             Bật chuyển vùng động
           </label>
+          <span class="badge badge-warn region-dirty-badge" id="regDirtyBadge" hidden>Chưa lưu</span>
           <button type="button" class="btn" onclick="resetRegionRules()"><svg class="ic"><use href="#i-rotate"/></svg>Khôi phục mặc định</button>
-          <button type="button" class="btn btn-primary" onclick="saveRegionRules(this)"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
+          <button type="button" class="btn btn-primary" id="regSaveBtn" onclick="saveRegionRules(this)"><svg class="ic"><use href="#i-save"/></svg>Lưu cấu hình</button>
         </div>
       </div>
 
-      <div class="btn-row" id="regionStatsBar" style="margin-bottom:16px;">
-        <span class="badge badge-fb" id="regStatBac">Miền Bắc: 0</span>
-        <span class="badge badge-warn" id="regStatTrung">Miền Trung: 0</span>
-        <span class="badge badge-ok" id="regStatNam">Miền Nam: 0</span>
-        <span class="badge badge-muted" id="regStatNeutral">Toàn quốc: 0</span>
+      <div class="region-kpi-grid" id="regionStatsBar">
+        <button type="button" class="region-kpi-card is-bac" data-region-filter="bac" aria-pressed="false">
+          <span class="region-kpi-label">Miền Bắc</span>
+          <strong id="regStatBac">0</strong>
+        </button>
+        <button type="button" class="region-kpi-card is-trung" data-region-filter="trung" aria-pressed="false">
+          <span class="region-kpi-label">Miền Trung</span>
+          <strong id="regStatTrung">0</strong>
+        </button>
+        <button type="button" class="region-kpi-card is-nam" data-region-filter="nam" aria-pressed="false">
+          <span class="region-kpi-label">Miền Nam</span>
+          <strong id="regStatNam">0</strong>
+        </button>
+        <button type="button" class="region-kpi-card is-neutral" data-region-filter="neutral" aria-pressed="false">
+          <span class="region-kpi-label">Toàn quốc</span>
+          <strong id="regStatNeutral">0</strong>
+        </button>
       </div>
 
       <div class="card">
         <h2>Test nhanh nhận diện (0ms · không ghi DB)</h2>
-        <div class="grid-2">
+        <div class="region-test-grid">
           <div class="field">
             <label for="regTestMsg">Tin nhắn khách mẫu</label>
-            <input type="text" id="regTestMsg" placeholder="VD: Cô ở Sài Gòn, coi giùm cô SP-01 xíu nha" onkeydown="if(event.key==='Enter'){event.preventDefault();runRegionTest();}" />
+            <input type="text" id="regTestMsg" placeholder="VD: Cô ở Sài Gòn, coi giùm cô SP-01 xíu nha" />
           </div>
           <div class="field">
             <label for="regTestName">Họ tên khách hàng (tùy chọn)</label>
             <div style="display:flex; gap:8px;">
-              <input type="text" id="regTestName" placeholder="VD: Nguyễn Thị Hoa" onkeydown="if(event.key==='Enter'){event.preventDefault();runRegionTest();}" />
-              <button type="button" class="btn btn-primary" onclick="runRegionTest()"><svg class="ic"><use href="#i-play"/></svg>Phân tích</button>
+              <input type="text" id="regTestName" placeholder="VD: Nguyễn Thị Hoa" />
+              <button type="button" class="btn btn-primary" id="regTestBtn" onclick="runRegionTest(this)"><svg class="ic"><use href="#i-play"/></svg>Phân tích</button>
             </div>
           </div>
         </div>
-        <div id="regTestResult" style="display:none;"></div>
+        <div class="region-test-samples">
+          <button type="button" class="region-sample-chip" data-sample-msg="Anh ở Hà Nội, lấy giúp anh 2 hộp yến nhé" data-sample-name="Trần Minh Tuấn">Miền Bắc · anh</button>
+          <button type="button" class="region-sample-chip" data-sample-msg="Cô ở Đà Nẵng, coi giùm cô chè yến có ưu đãi chi không" data-sample-name="Lê Thị Hoa">Miền Trung · cô</button>
+          <button type="button" class="region-sample-chip" data-sample-msg="Chị ở Sài Gòn, gửi giùm chị 6 gói rong nho xíu nha" data-sample-name="Nguyễn Ngọc Lan">Miền Nam · chị</button>
+          <button type="button" class="region-sample-chip" data-sample-msg="Bên mình có giao gần nha khoa trung tâm không em" data-sample-name="">Từ dễ nhầm</button>
+        </div>
+        <div id="regTestResult" role="status" aria-live="polite" style="display:none;"></div>
       </div>
 
       <div class="card">
@@ -2852,11 +3207,23 @@
           <div>
             <h2>Theo dõi & Chỉnh tay theo khách hàng thật</h2>
           </div>
-          <button type="button" class="btn btn-icon" onclick="loadRegionTab()" title="Làm mới danh sách" aria-label="Làm mới danh sách">
-            <svg class="ic"><use href="#i-refresh"/></svg>
-          </button>
+          <div class="region-toolbar">
+            <label for="regSessionSearch" class="sr-only">Tìm ID khách hoặc tin cuối</label>
+            <input type="search" id="regSessionSearch" placeholder="Tìm ID khách hoặc tin cuối..." />
+            <label for="regSessionChannel" class="sr-only">Lọc theo kênh</label>
+            <select id="regSessionChannel">
+              <option value="all">Tất cả kênh</option>
+              <option value="messenger">Messenger</option>
+              <option value="zalo">Zalo</option>
+              <option value="web_test">Chat thử</option>
+            </select>
+            <button type="button" class="btn btn-sm" id="regActiveFilterChip" onclick="clearRegionFilter()" hidden>Lọc: <span id="regActiveFilterLabel"></span> ✕</button>
+            <button type="button" class="btn btn-icon" onclick="loadRegionTab({ preserveDirtyRules: true })" title="Làm mới danh sách" aria-label="Làm mới danh sách">
+              <svg class="ic"><use href="#i-refresh"/></svg>
+            </button>
+          </div>
         </div>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Bảng vùng miền theo khách hàng">
+        <div class="table-wrap table-scroll" tabindex="0" role="region" aria-label="Bảng vùng miền theo khách hàng">
           <table>
             <thead>
               <tr>
@@ -2872,23 +3239,30 @@
         </div>
       </div>
 
-      <div class="card">
+      <div class="card region-rules-card" id="regionRulesCard">
         <h2>Bộ từ khóa & Sắc thái 3 miền</h2>
+        <div class="pol-hint-box" id="regDisabledNotice" hidden>Đang tắt chuyển vùng động — cấu hình vẫn có thể chỉnh và lưu, nhưng chưa áp dụng vào phản hồi bot.</div>
         <div class="subtabs" role="tablist" aria-label="Phân mục Vùng miền">
-          <button type="button" role="tab" aria-selected="true" tabindex="0" class="subtab-btn active" data-sub="bac" onclick="switchSubtab('region','bac',this)">Miền Bắc</button>
-          <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="trung" onclick="switchSubtab('region','trung',this)">Miền Trung</button>
-          <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="nam" onclick="switchSubtab('region','nam',this)">Miền Nam</button>
-          <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="noise" onclick="switchSubtab('region','noise',this)">Từ loại trừ</button>
+          <button type="button" role="tab" aria-selected="true" tabindex="0" class="subtab-btn active" data-sub="bac" onclick="switchSubtab('region','bac',this)">Miền Bắc <span class="region-count-pill" id="regTabCntBac">0</span></button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="trung" onclick="switchSubtab('region','trung',this)">Miền Trung <span class="region-count-pill" id="regTabCntTrung">0</span></button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="nam" onclick="switchSubtab('region','nam',this)">Miền Nam <span class="region-count-pill" id="regTabCntNam">0</span></button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1" class="subtab-btn" data-sub="noise" onclick="switchSubtab('region','noise',this)">Từ loại trừ <span class="region-count-pill" id="regTabCntNoise">0</span></button>
         </div>
 
         <div id="sub-region-bac" class="subpanel active" role="tabpanel">
           <div class="grid-2">
             <div class="field">
-              <label for="regBacKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
+              <div class="region-field-head">
+                <label for="regBacKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
+                <span class="region-count-pill" id="regCntBacKw">0 từ</span>
+              </div>
               <textarea id="regBacKw"></textarea>
             </div>
             <div class="field">
-              <label for="regBacLoc">Tỉnh / Thành phố (+2 điểm, cách nhau dấu phẩy)</label>
+              <div class="region-field-head">
+                <label for="regBacLoc">Tỉnh / Thành phố (+2 điểm, cách nhau dấu phẩy)</label>
+                <span class="region-count-pill" id="regCntBacLoc">0 tỉnh</span>
+              </div>
               <textarea id="regBacLoc"></textarea>
             </div>
           </div>
@@ -2907,11 +3281,17 @@
         <div id="sub-region-trung" class="subpanel" role="tabpanel">
           <div class="grid-2">
             <div class="field">
-              <label for="regTrungKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
+              <div class="region-field-head">
+                <label for="regTrungKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
+                <span class="region-count-pill" id="regCntTrungKw">0 từ</span>
+              </div>
               <textarea id="regTrungKw"></textarea>
             </div>
             <div class="field">
-              <label for="regTrungLoc">Tỉnh / Thành phố (+2 điểm, cách nhau dấu phẩy)</label>
+              <div class="region-field-head">
+                <label for="regTrungLoc">Tỉnh / Thành phố (+2 điểm, cách nhau dấu phẩy)</label>
+                <span class="region-count-pill" id="regCntTrungLoc">0 tỉnh</span>
+              </div>
               <textarea id="regTrungLoc"></textarea>
             </div>
           </div>
@@ -2930,11 +3310,17 @@
         <div id="sub-region-nam" class="subpanel" role="tabpanel">
           <div class="grid-2">
             <div class="field">
-              <label for="regNamKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
+              <div class="region-field-head">
+                <label for="regNamKw">Từ khóa / tiểu từ (+1 điểm, cách nhau dấu phẩy)</label>
+                <span class="region-count-pill" id="regCntNamKw">0 từ</span>
+              </div>
               <textarea id="regNamKw"></textarea>
             </div>
             <div class="field">
-              <label for="regNamLoc">Tỉnh / Thành phố (+2 điểm, cách nhau dấu phẩy)</label>
+              <div class="region-field-head">
+                <label for="regNamLoc">Tỉnh / Thành phố (+2 điểm, cách nhau dấu phẩy)</label>
+                <span class="region-count-pill" id="regCntNamLoc">0 tỉnh</span>
+              </div>
               <textarea id="regNamLoc"></textarea>
             </div>
           </div>
@@ -2952,7 +3338,10 @@
 
         <div id="sub-region-noise" class="subpanel" role="tabpanel">
           <div class="field">
-            <label for="regNoise">Cụm từ loại trừ trước khi quét (chống nhầm từ ghép như nha khoa, nhà máy, trung tâm...)</label>
+            <div class="region-field-head">
+              <label for="regNoise">Cụm từ loại trừ trước khi quét (chống nhầm từ ghép như nha khoa, nhà máy, trung tâm...)</label>
+              <span class="region-count-pill" id="regCntNoise">0 từ</span>
+            </div>
             <textarea id="regNoise" style="min-height:110px;"></textarea>
             <div class="hint">Các từ cách nhau bởi dấu phẩy hoặc xuống dòng.</div>
           </div>
@@ -3213,6 +3602,13 @@
     </form>
   </dialog>
 
+  <div id="csMenuPopover" class="cs-menu" popover="manual" aria-label="Tùy chọn">
+    <div class="cs-search-wrap" id="csSearchWrap" hidden>
+      <input type="search" id="csMenuSearch" placeholder="Tìm nhanh..." autocomplete="off" aria-label="Tìm trong danh sách" />
+    </div>
+    <div id="csMenuList" class="cs-list" role="listbox"></div>
+  </div>
+
   <div class="toast-stack" id="toastStack" popover="manual" role="region" aria-label="Thông báo hệ thống"></div>
   <div class="sr-only" id="toastLive" aria-live="polite"></div>
 
@@ -3235,6 +3631,11 @@
       companyDirty: false,
       promptDirty: false,
       regionDirty: false,
+      regionSessions: [],
+      regionStats: {},
+      regionFilter: "all",
+      regionSearch: "",
+      regionChannel: "all",
       conversations: [],
       activeUserId: "",
       renderedUserId: "",
@@ -3876,6 +4277,7 @@
       document.getElementById("mQaId").value = item ? item.id : "";
       document.getElementById("mQaId").disabled = Boolean(item);
       document.getElementById("mQaCat").value = item ? item.category : "gia";
+      syncCustomSelect(document.getElementById("mQaCat"));
       document.getElementById("mQaQuestion").value = item ? item.question : "";
       document.getElementById("mQaAnswer").value = item ? item.answer : "";
       document.getElementById("mQaExact").value = item ? item.exact_keywords : "";
@@ -4020,7 +4422,7 @@
       box.innerHTML = `
         <span>Hiển thị <strong>${start}–${end}</strong> / ${total} dòng</span>
         <div class="btn-row">
-          <select aria-label="Số dòng mỗi trang" onchange="${onSizeFn}(Number(this.value))" style="width:auto; padding:4px 8px; font-size:12.5px;">
+          <select class="cs-compact" aria-label="Số dòng mỗi trang" onchange="${onSizeFn}(Number(this.value))">
             <option value="20"${pageSize === 20 ? " selected" : ""}>20 / trang</option>
             <option value="50"${pageSize === 50 ? " selected" : ""}>50 / trang</option>
             <option value="0"${pageSize === 0 ? " selected" : ""}>Tất cả</option>
@@ -6465,7 +6867,7 @@
             <td data-label="Sản phẩm">${o.quantity} × ${esc(o.product_name)}<br><span class="badge badge-muted">${esc(o.product_sku)}</span></td>
             <td data-label="Tổng tiền"><strong>${fmtVnd(o.total_price)}</strong></td>
             <td data-label="Trạng thái">
-              <select onchange="updateOrderStatus(${o.id}, this.value)" style="width:auto; padding:4px 8px; font-size:13px;">
+              <select class="cs-compact cs-order-status" onchange="updateOrderStatus(${o.id}, this.value)">
                 ${["Mới", "Đã xác nhận", "Đang giao", "Hoàn tất", "Hủy"].map(s => `<option value="${s}" ${o.status === s ? "selected" : ""}>${s}</option>`).join("")}
               </select>
               <div style="margin-top:4px;"><span class="badge ${o.sheet_synced ? "badge-ok" : "badge-muted"}">${o.sheet_synced ? "Đã lên Sheet" : "Chưa lên Sheet"}</span></div>
@@ -6484,7 +6886,7 @@
             <td data-label="Lý do"><span class="badge badge-warn">${esc(t.reason)}</span></td>
             <td data-label="Tin nhắn gốc">${esc(t.original_message)}</td>
             <td data-label="Trạng thái">
-              <select onchange="updateTicketStatus(${t.id}, this.value)" style="width:auto; padding:4px 8px; font-size:13px;">
+              <select class="cs-compact cs-ticket-status" onchange="updateTicketStatus(${t.id}, this.value)">
                 ${["Chờ xử lý", "Đang hỗ trợ", "Đã xong"].map(s => `<option value="${s}" ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}
               </select>
               <div style="margin-top:4px;"><span class="badge ${t.sheet_synced ? "badge-ok" : "badge-muted"}">${t.sheet_synced ? "Đã lên Sheet" : "Chưa lên Sheet"}</span></div>
@@ -6581,7 +6983,6 @@
       if (!rules) return;
       const enabled = rules.enabled !== false;
       document.getElementById("regEnabled").checked = enabled;
-      document.getElementById("cntRegion").textContent = enabled ? "3 vùng" : "Tắt";
       document.getElementById("regNoise").value = (rules.noise_phrases || []).join(", ");
 
       const map = [
@@ -6596,40 +6997,117 @@
         document.getElementById(`reg${suffix}Elder`).value = rc.style_elder || "";
         document.getElementById(`reg${suffix}Peer`).value = rc.style_peer || "";
       }
+      updateRegionTermCounts();
+      syncRegionUiFlags();
     }
 
-    async function loadRegionTab() {
+    function syncRegionUiFlags() {
+      const enabled = document.getElementById("regEnabled")?.checked !== false;
+      const dirtyBadge = document.getElementById("regDirtyBadge");
+      if (dirtyBadge) dirtyBadge.hidden = !state.regionDirty;
+      document.getElementById("regionRulesCard")?.classList.toggle("is-disabled", !enabled);
+      const notice = document.getElementById("regDisabledNotice");
+      if (notice) notice.hidden = enabled;
+      const cnt = document.getElementById("cntRegion");
+      if (cnt) cnt.textContent = enabled ? "3 vùng" : "Tắt";
+    }
+
+    function updateRegionTermCounts() {
+      const val = id => document.getElementById(id)?.value || "";
+      const setPill = (id, n, unit = "từ") => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = `${n} ${unit}`;
+      };
+      const perRegion = {};
+      for (const [code, suffix] of [["bac", "Bac"], ["trung", "Trung"], ["nam", "Nam"]]) {
+        const kw = _splitTerms(val(`reg${suffix}Kw`)).length;
+        const loc = _splitTerms(val(`reg${suffix}Loc`)).length;
+        setPill(`regCnt${suffix}Kw`, kw);
+        setPill(`regCnt${suffix}Loc`, loc, "tỉnh");
+        perRegion[code] = kw + loc;
+      }
+      const noise = _splitTerms(val("regNoise")).length;
+      setPill("regCntNoise", noise);
+      setPill("regTabCntBac", perRegion.bac);
+      setPill("regTabCntTrung", perRegion.trung);
+      setPill("regTabCntNam", perRegion.nam);
+      setPill("regTabCntNoise", noise);
+    }
+
+    function renderRegionStats(stats) {
+      state.regionStats = stats || {};
+      const st = state.regionStats;
+      const set = (id, n) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(n || 0);
+      };
+      set("regStatBac", st.bac);
+      set("regStatTrung", st.trung);
+      set("regStatNam", st.nam);
+      set("regStatNeutral", st.neutral);
+      document.querySelectorAll("#regionStatsBar .region-kpi-card").forEach(card => {
+        const active = state.regionFilter === card.dataset.regionFilter;
+        card.classList.toggle("active", active);
+        card.setAttribute("aria-pressed", String(active));
+      });
+      const chip = document.getElementById("regActiveFilterChip");
+      const label = document.getElementById("regActiveFilterLabel");
+      if (chip) chip.hidden = state.regionFilter === "all";
+      if (label) label.textContent = REGION_LABELS[state.regionFilter] || "";
+    }
+
+    function renderRegionSessions() {
+      const tbody = document.getElementById("regSessionsTbody");
+      if (!tbody) return;
+      const q = String(state.regionSearch || "").trim().toLowerCase();
+      const ch = state.regionChannel || "all";
+      const rows = (state.regionSessions || []).filter(s => {
+        if (state.regionFilter !== "all" && (s.customer_region || "neutral") !== state.regionFilter) return false;
+        if (ch !== "all" && (s.channel || "") !== ch) return false;
+        if (!q) return true;
+        return (
+          String(s.user_id || "").toLowerCase().includes(q) ||
+          String(s.last_message || "").toLowerCase().includes(q)
+        );
+      });
+      tbody.innerHTML = rows.map(s => {
+        const chLabel = s.channel === "messenger" ? "Messenger" : (s.channel === "web_test" ? "Chat thử" : s.channel);
+        const curP = s.customer_pronoun || "anh/chị";
+        const curR = s.customer_region || "neutral";
+        const pOpts = ["anh/chị", "quý khách", "anh", "chị", "cô", "chú", "bác"]
+          .map(p => `<option value="${esc(p)}"${p === curP ? " selected" : ""}>${esc(p)}</option>`).join("");
+        const rOpts = [["neutral", "Toàn quốc"], ["bac", "Miền Bắc"], ["trung", "Miền Trung"], ["nam", "Miền Nam"]]
+          .map(([val, lbl]) => `<option value="${val}"${val === curR ? " selected" : ""}>${lbl}</option>`).join("");
+        return `
+          <tr>
+            <td data-label="Khách hàng"><button type="button" class="region-user-btn" data-open-chat-user="${esc(s.user_id)}" data-open-chat-channel="${esc(s.channel || "messenger")}" title="Mở hội thoại này">${esc(s.user_id)}</button></td>
+            <td data-label="Kênh"><span class="badge ${channelBadgeClass(s.channel)}">${esc(chLabel)}</span></td>
+            <td data-label="Tin cuối" style="max-width:340px;">${esc((s.last_message || "").slice(0, 90))}</td>
+            <td data-label="Xưng hô"><select class="region-table-select" aria-label="Xưng hô cho ${esc(s.user_id)}" data-user-id="${esc(s.user_id)}" data-profile-field="pronoun">${pOpts}</select></td>
+            <td data-label="Vùng giọng"><select class="region-table-select" aria-label="Vùng giọng cho ${esc(s.user_id)}" data-user-id="${esc(s.user_id)}" data-profile-field="region">${rOpts}</select></td>
+          </tr>
+        `;
+      }).join("") || '<tr><td colspan="5" class="empty-cell">Chưa có phiên hội thoại nào để theo dõi.</td></tr>';
+    }
+
+    function clearRegionFilter() {
+      state.regionFilter = "all";
+      renderRegionStats(state.regionStats);
+      renderRegionSessions();
+    }
+
+    async function loadRegionTab({ preserveDirtyRules = false } = {}) {
       try {
         const res = await api("/api/regions");
         state.regionRules = res.rules;
-        renderRegionRules(res.rules);
-        state.regionDirty = false;
-
-        const st = res.stats || {};
-        document.getElementById("regStatBac").textContent = `Miền Bắc: ${st.bac || 0}`;
-        document.getElementById("regStatTrung").textContent = `Miền Trung: ${st.trung || 0}`;
-        document.getElementById("regStatNam").textContent = `Miền Nam: ${st.nam || 0}`;
-        document.getElementById("regStatNeutral").textContent = `Toàn quốc: ${st.neutral || 0}`;
-
-        const rows = res.sessions || [];
-        document.getElementById("regSessionsTbody").innerHTML = rows.map(s => {
-          const ch = s.channel === "messenger" ? "Messenger" : (s.channel === "web_test" ? "Chat thử" : s.channel);
-          const curP = s.customer_pronoun || "anh/chị";
-          const curR = s.customer_region || "neutral";
-          const pOpts = ["anh/chị", "quý khách", "anh", "chị", "cô", "chú", "bác"]
-            .map(p => `<option value="${esc(p)}"${p === curP ? " selected" : ""}>${esc(p)}</option>`).join("");
-          const rOpts = [["neutral", "Toàn quốc"], ["bac", "Miền Bắc"], ["trung", "Miền Trung"], ["nam", "Miền Nam"]]
-            .map(([val, lbl]) => `<option value="${val}"${val === curR ? " selected" : ""}>${lbl}</option>`).join("");
-          return `
-            <tr>
-              <td data-label="Khách hàng"><strong>${esc(s.user_id)}</strong></td>
-              <td data-label="Kênh"><span class="badge ${channelBadgeClass(s.channel)}">${esc(ch)}</span></td>
-              <td data-label="Tin cuối" style="max-width:340px;">${esc((s.last_message || "").slice(0, 90))}</td>
-              <td data-label="Xưng hô"><select aria-label="Xưng hô cho ${esc(s.user_id)}" data-user-id="${esc(s.user_id)}" data-profile-field="pronoun">${pOpts}</select></td>
-              <td data-label="Vùng giọng"><select aria-label="Vùng giọng cho ${esc(s.user_id)}" data-user-id="${esc(s.user_id)}" data-profile-field="region">${rOpts}</select></td>
-            </tr>
-          `;
-        }).join("") || '<tr><td colspan="5" class="empty-cell">Chưa có phiên hội thoại nào để theo dõi.</td></tr>';
+        if (!(preserveDirtyRules && state.regionDirty)) {
+          renderRegionRules(res.rules);
+          state.regionDirty = false;
+          syncRegionUiFlags();
+        }
+        renderRegionStats(res.stats || {});
+        state.regionSessions = res.sessions || [];
+        renderRegionSessions();
       } catch (e) {
         renderLoadError("regSessionsTbody", e.message, () => loadRegionTab(), 5);
       }
@@ -6659,6 +7137,7 @@
           });
           renderRegionRules(res.rules);
           state.regionDirty = false;
+          syncRegionUiFlags();
           toast("Đã lưu cấu hình bộ từ khóa & sắc thái vùng miền.");
         } catch (e) { toast("Lỗi lưu cấu hình vùng miền: " + e.message); }
       });
@@ -6675,45 +7154,49 @@
         const res = await api("/api/regions/reset", { method: "POST" });
         renderRegionRules(res.rules);
         state.regionDirty = false;
+        syncRegionUiFlags();
         toast("Đã khôi phục bộ tín hiệu 3 miền mặc định.");
       } catch (e) { toast("Lỗi khôi phục: " + e.message); }
     }
 
-    async function runRegionTest() {
+    async function runRegionTest(btn = null) {
       const message = document.getElementById("regTestMsg").value.trim();
       const customerName = document.getElementById("regTestName").value.trim();
       if (!message) { toast("Nhập tin nhắn mẫu cần phân tích."); document.getElementById("regTestMsg").focus(); return; }
       const box = document.getElementById("regTestResult");
-      try {
-        const res = await api("/api/regions/test", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message, customer_name: customerName }),
-        });
-        const sc = res.scores || {};
-        const matched = res.matched || {};
-        const hits = ["bac", "trung", "nam"]
-          .filter(c => (matched[c] || []).length)
-          .map(c => `<strong>${REGION_LABELS[c]}:</strong> ${esc((matched[c] || []).join(", "))}`)
-          .join(" · ");
-        const badgeCls = res.region ? "badge-ok" : "badge-muted";
-        box.style.display = "block";
-        box.className = "qa-test-res";
-        box.innerHTML = `
-          <div class="qa-test-res-head">
-            <div class="btn-row">
+      const doTest = async () => {
+        try {
+          const res = await api("/api/regions/test", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message, customer_name: customerName }),
+          });
+          const sc = res.scores || {};
+          const matched = res.matched || {};
+          const hits = ["bac", "trung", "nam"]
+            .filter(c => (matched[c] || []).length)
+            .map(c => `<strong>${REGION_LABELS[c]}:</strong> ${esc((matched[c] || []).join(", "))}`)
+            .join(" · ");
+          const badgeCls = res.region ? "badge-ok" : "badge-muted";
+          box.style.display = "block";
+          box.className = "qa-test-res";
+          box.innerHTML = `
+            <div class="qa-test-res-head region-test-meta">
               <span class="badge ${badgeCls}">Vùng: ${esc(res.region_label || "Toàn quốc")}</span>
               <span class="badge badge-fb">Xưng hô: ${esc(res.pronoun || "anh/chị")}</span>
               <span class="hint" style="margin:0;">Điểm — Bắc: ${sc.bac || 0} · Trung: ${sc.trung || 0} · Nam: ${sc.nam || 0}</span>
+              <button type="button" class="btn btn-sm" data-clear-region-test style="margin-inline-start:auto;">Đóng</button>
             </div>
-          </div>
-          <div style="margin-top:4px;">${hits || "Không có tín hiệu vùng miền rõ ràng → giữ mặc định Toàn quốc."}</div>
-          ${res.style_rule ? `<div class="hint" style="margin-top:5px;"><strong>Nhắc &lt;reminder&gt;:</strong> ${esc(res.style_rule)}</div>` : ""}
-        `;
-      } catch (e) { toast("Lỗi phân tích vùng miền: " + e.message); }
+            <div style="margin-top:4px;">${hits || "Không có tín hiệu vùng miền rõ ràng → giữ mặc định Toàn quốc."}</div>
+            ${res.style_rule ? `<div class="region-reminder-box" style="margin-top:6px;"><strong>Nhắc &lt;reminder&gt;:</strong> ${esc(res.style_rule)}</div>` : ""}
+          `;
+        } catch (e) { toast("Lỗi phân tích vùng miền: " + e.message); }
+      };
+      if (btn) await withButtonBusy(btn, doTest, "Đang phân tích...");
+      else await doTest();
     }
 
-    async function overrideCustomerProfile(userId, pronoun, region) {
+    async function overrideCustomerProfile(userId, pronoun, region, selectEl = null) {
       const body = {};
       if (pronoun !== null) body.customer_pronoun = pronoun;
       if (region !== null) body.customer_region = region;
@@ -6723,8 +7206,18 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         });
+        const row = (state.regionSessions || []).find(s => s.user_id === userId);
+        if (row) {
+          if (pronoun !== null) row.customer_pronoun = pronoun;
+          if (region !== null) row.customer_region = region;
+        }
+        if (selectEl) {
+          selectEl.classList.add("is-saved");
+          setTimeout(() => selectEl.classList.remove("is-saved"), 1200);
+        }
         toast(`Đã cập nhật hồ sơ cho ${userId}.`);
-        loadRegionTab();
+        // Giữ nguyên các chỉnh sửa quy tắc chưa lưu khi làm mới thống kê/phiên.
+        await loadRegionTab({ preserveDirtyRules: true });
       } catch (e) { toast("Lỗi cập nhật: " + e.message); }
     }
 
@@ -6809,6 +7302,416 @@
     });
     syncThemeToggleUi();
 
+    /* ==================== CUSTOM DROPDOWN SYSTEM ==================== */
+    function _csNorm(text) {
+      return String(text || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/Đ/g, "D")
+        .toLowerCase()
+        .trim();
+    }
+
+    function getCustomSelectDotClass(sel, value) {
+      if (!sel) return "";
+      const v = _csNorm(value);
+      if (sel.id === "bugFilterStatus" || sel.classList.contains("bug-status-select")) {
+        return { open: "is-danger", in_progress: "is-warn", resolved: "is-ok", dismissed: "is-muted" }[v] || "";
+      }
+      if (sel.classList.contains("cs-order-status")) {
+        if (/^(new|pending|moi|cho)/.test(v)) return "is-warn";
+        if (/^(confirmed|shipping|da xac nhan|dang giao)/.test(v)) return "is-fb";
+        if (/^(done|completed|hoan thanh|da giao)/.test(v)) return "is-ok";
+        if (/^(cancelled|huy)/.test(v)) return "is-danger";
+        return "";
+      }
+      if (sel.classList.contains("cs-ticket-status")) {
+        if (/^(open|pending|moi)/.test(v)) return "is-danger";
+        if (/^(in_progress|processing|dang xu ly|dang ho tro)/.test(v)) return "is-warn";
+        if (/^(resolved|done|closed|da xu ly|da xong)/.test(v)) return "is-ok";
+        return "";
+      }
+      if (sel.dataset.profileField === "region") {
+        return { bac: "is-fb", trung: "is-warn", nam: "is-ok", neutral: "is-muted" }[v] || "";
+      }
+      if (["channelFilter", "regSessionChannel", "bugManualChannel", "skuChannelFilter"].includes(sel.id)) {
+        if (v === "messenger") return "is-fb";
+        if (v === "zalo") return "is-zalo";
+        if (v === "web" || v === "web_test") return "is-accent";
+        return "";
+      }
+      return "";
+    }
+
+    function syncCustomSelect(sel) {
+      if (!sel || sel.dataset.csEnhanced !== "1") return;
+      const wrap = sel.closest(".cs-wrap");
+      const trigger = wrap?.querySelector(".cs-trigger");
+      if (!trigger) return;
+      const opt = sel.options[sel.selectedIndex] || sel.options[0];
+      const text = opt ? String(opt.textContent || opt.value || "") : "";
+      const label = trigger.querySelector(".cs-trigger-label");
+      if (label) label.textContent = text;
+      const dot = trigger.querySelector(".cs-dot");
+      const dotClass = getCustomSelectDotClass(sel, sel.value);
+      if (dot) {
+        dot.className = "cs-dot" + (dotClass ? " " + dotClass : "");
+        dot.hidden = !dotClass;
+      }
+      trigger.disabled = Boolean(sel.disabled);
+      trigger.title = text;
+      if (sel.dataset.state) trigger.dataset.state = sel.dataset.state;
+      else delete trigger.dataset.state;
+      trigger.classList.toggle("is-saved", sel.classList.contains("is-saved"));
+    }
+
+    function enhanceSelect(sel) {
+      if (!(sel instanceof HTMLSelectElement)) return;
+      if (sel.dataset.csEnhanced === "1" || sel.multiple || sel.dataset.csNative === "1") return;
+      if (!sel.parentNode) return;
+      sel.dataset.csEnhanced = "1";
+      sel.tabIndex = -1;
+      sel.setAttribute("aria-hidden", "true");
+      sel.classList.add("cs-native");
+
+      const wrap = document.createElement("span");
+      wrap.className = "cs-wrap";
+      const isPill = sel.classList.contains("bug-status-select");
+      const isCompact = sel.classList.contains("cs-compact") || sel.classList.contains("region-table-select");
+      const isFull = Boolean(sel.closest(".field, dialog, .drawer-body")) || sel.classList.contains("region-table-select") || sel.dataset.spField === "gift_type";
+      const isForm = Boolean(sel.closest(".field, dialog, .drawer-body")) && !isCompact && !isPill;
+      if (isPill) wrap.classList.add("cs-pill");
+      if (isCompact) wrap.classList.add("cs-sm");
+      if (isFull) wrap.classList.add("cs-full");
+      if (isForm) wrap.classList.add("cs-form");
+
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "cs-trigger";
+      trigger.setAttribute("role", "combobox");
+      trigger.setAttribute("aria-haspopup", "listbox");
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.setAttribute("aria-controls", "csMenuList");
+
+      const ariaName = sel.getAttribute("aria-label") || "";
+      if (ariaName) trigger.setAttribute("aria-label", ariaName);
+      if (sel.id) {
+        const lbl = document.querySelector(`label[for="${sel.id}"]`);
+        if (lbl) {
+          if (!lbl.id) lbl.id = `csLbl-${sel.id}`;
+          if (!ariaName) trigger.setAttribute("aria-labelledby", lbl.id);
+          if (lbl.dataset.csLabelBound !== "1") {
+            lbl.dataset.csLabelBound = "1";
+            lbl.addEventListener("click", ev => {
+              const targetSel = document.getElementById(sel.id);
+              if (targetSel && targetSel.dataset.csEnhanced === "1") {
+                ev.preventDefault();
+                targetSel.closest(".cs-wrap")?.querySelector(".cs-trigger")?.focus();
+              }
+            });
+          }
+        }
+      }
+
+      trigger.innerHTML =
+        `<span class="cs-trigger-main"><span class="cs-dot" hidden></span><span class="cs-trigger-label"></span></span>` +
+        `<svg class="ic cs-chevron" aria-hidden="true"><use href="#i-chev-down"/></svg>`;
+
+      sel.parentNode.insertBefore(wrap, sel);
+      wrap.appendChild(sel);
+      wrap.appendChild(trigger);
+
+      trigger.addEventListener("click", () => {
+        if (_csActive && _csActive.sel === sel) closeCustomSelect();
+        else openCustomSelect(sel);
+      });
+      trigger.addEventListener("keydown", ev => {
+        const isOpen = Boolean(_csActive && _csActive.sel === sel);
+        if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+          ev.preventDefault();
+          if (!isOpen) openCustomSelect(sel);
+          _csMoveActive(ev.key === "ArrowUp" ? -1 : 1);
+        } else if (ev.key === "Enter" || ev.key === " " || ev.key === "Spacebar") {
+          ev.preventDefault();
+          if (!isOpen) openCustomSelect(sel);
+          else _csSelectOption(_csActive.activeIdx);
+        } else if (ev.key === "Escape") {
+          if (isOpen) { ev.preventDefault(); closeCustomSelect(); }
+        } else if (ev.key === "Tab") {
+          if (isOpen) closeCustomSelect({ restoreFocus: false });
+        } else if ((ev.key === "Home" || ev.key === "End") && isOpen) {
+          ev.preventDefault();
+          const list = _csActive.options;
+          if (!list.length) return;
+          const idx = ev.key === "Home"
+            ? list.findIndex(o => !o.disabled)
+            : list.length - 1 - [...list].reverse().findIndex(o => !o.disabled);
+          if (idx >= 0) _csSetActive(idx);
+        }
+      });
+
+      syncCustomSelect(sel);
+    }
+
+    function enhanceAllSelects(root = document) {
+      if (!root) return;
+      if (root instanceof HTMLSelectElement) {
+        enhanceSelect(root);
+        return;
+      }
+      root.querySelectorAll?.("select").forEach(enhanceSelect);
+    }
+
+    const _csMenu = document.getElementById("csMenuPopover");
+    const _csList = document.getElementById("csMenuList");
+    const _csSearchWrap = document.getElementById("csSearchWrap");
+    const _csSearch = document.getElementById("csMenuSearch");
+    let _csActive = null;
+    let _csHasPopover = Boolean(_csMenu && typeof _csMenu.showPopover === "function");
+    if (_csMenu && !_csHasPopover) _csMenu.classList.add("cs-no-popover");
+
+    function _csRenderOptions() {
+      if (!_csActive || !_csList) return;
+      const q = _csNorm(_csSearch?.value || "");
+      const all = Array.from(_csActive.sel.options);
+      _csList.replaceChildren();
+      _csActive.options = [];
+      all.forEach(opt => {
+        if (q && !_csNorm(opt.textContent).includes(q)) return;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cs-option";
+        btn.setAttribute("role", "option");
+        btn.dataset.idx = String(_csActive.options.length);
+        btn.disabled = Boolean(opt.disabled);
+        btn.setAttribute("aria-selected", String(opt.selected));
+        const main = document.createElement("span");
+        main.className = "cs-option-main";
+        const dotCls = getCustomSelectDotClass(_csActive.sel, opt.value);
+        if (dotCls) {
+          const dot = document.createElement("span");
+          dot.className = "cs-dot " + dotCls;
+          dot.setAttribute("aria-hidden", "true");
+          main.appendChild(dot);
+        }
+        const txt = document.createElement("span");
+        txt.className = "cs-option-text";
+        txt.textContent = opt.textContent;
+        main.appendChild(txt);
+        const chk = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        chk.setAttribute("class", "ic cs-option-check");
+        chk.setAttribute("aria-hidden", "true");
+        const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+        use.setAttribute("href", "#i-check");
+        chk.appendChild(use);
+        btn.appendChild(main);
+        btn.appendChild(chk);
+        _csList.appendChild(btn);
+        _csActive.options.push({ el: btn, value: opt.value, disabled: Boolean(opt.disabled) });
+      });
+      if (!_csActive.options.length) {
+        const empty = document.createElement("div");
+        empty.className = "cs-empty";
+        empty.textContent = "Không có lựa chọn khớp.";
+        _csList.appendChild(empty);
+        _csActive.activeIdx = -1;
+        return;
+      }
+      const first = _csActive.options.findIndex(o => !o.disabled);
+      _csSetActive(first >= 0 ? first : 0);
+    }
+
+    function _csSetActive(idx) {
+      if (!_csActive || idx < 0) return;
+      _csActive.activeIdx = idx;
+      _csActive.options.forEach((o, i) => {
+        o.el.classList.toggle("is-active", i === idx);
+        if (i === idx) o.el.scrollIntoView({ block: "nearest" });
+      });
+    }
+
+    function _csMoveActive(delta) {
+      if (!_csActive || !_csActive.options.length) return;
+      let idx = _csActive.activeIdx;
+      for (let i = 0; i < _csActive.options.length; i++) {
+        idx = (idx + delta + _csActive.options.length) % _csActive.options.length;
+        if (!_csActive.options[idx].disabled) {
+          _csSetActive(idx);
+          break;
+        }
+      }
+    }
+
+    function _csSelectOption(idx) {
+      if (!_csActive || idx < 0) return;
+      const opt = _csActive.options[idx];
+      if (!opt || opt.disabled) return;
+      const sel = _csActive.sel;
+      const trigger = _csActive.trigger;
+      sel.value = opt.value;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      syncCustomSelect(sel);
+      closeCustomSelect({ restoreFocus: false });
+      trigger.focus();
+    }
+
+    function positionCustomMenu(trigger) {
+      if (!_csMenu || !trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const menuH = _csMenu.offsetHeight || 220;
+      const menuW = _csMenu.offsetWidth || Math.max(rect.width, 156);
+      const minWidth = Math.max(rect.width, 156);
+      _csMenu.style.minWidth = `${minWidth}px`;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const spaceAbove = rect.top;
+      const flip = spaceBelow < menuH + 8 && spaceAbove > spaceBelow;
+      _csMenu.classList.toggle("is-flipped", flip);
+      const top = flip ? rect.top - menuH - 4 : rect.bottom + 4;
+      const clampedTop = Math.max(8, Math.min(top, window.innerHeight - menuH - 8));
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - Math.max(menuW, minWidth) - 8));
+      _csMenu.style.left = `${left}px`;
+      _csMenu.style.top = `${clampedTop}px`;
+    }
+
+    function openCustomSelect(sel) {
+      if (!sel || !_csMenu) return;
+      const wrap = sel.closest(".cs-wrap");
+      const trigger = wrap?.querySelector(".cs-trigger");
+      if (!trigger || trigger.disabled) return;
+      closeCustomSelect({ restoreFocus: false });
+      if (_csSearch) _csSearch.value = "";
+      if (_csSearchWrap) _csSearchWrap.hidden = sel.options.length < 7;
+      _csActive = { sel, trigger, options: [], activeIdx: -1 };
+      trigger.setAttribute("aria-expanded", "true");
+      _csRenderOptions();
+      if (_csHasPopover) {
+        try {
+          _csMenu.showPopover();
+        } catch {
+          _csHasPopover = false;
+          _csMenu.classList.add("cs-no-popover");
+        }
+      }
+      if (!_csHasPopover) _csMenu.classList.add("is-fallback-open");
+      positionCustomMenu(trigger);
+      requestAnimationFrame(() => _csMenu.classList.add("is-visible"));
+      if (_csSearchWrap && !_csSearchWrap.hidden) {
+        _csSearch?.focus();
+      } else {
+        const chosen = _csActive.options.findIndex(o => o.value === sel.value);
+        if (chosen >= 0) _csSetActive(chosen);
+      }
+    }
+
+    function closeCustomSelect({ restoreFocus = true } = {}) {
+      if (!_csActive) return;
+      const { trigger } = _csActive;
+      trigger.setAttribute("aria-expanded", "false");
+      if (_csMenu) {
+        _csMenu.classList.remove("is-visible", "is-fallback-open");
+        if (_csHasPopover) {
+          try {
+            if (_csMenu.matches(":popover-open")) _csMenu.hidePopover();
+          } catch {}
+        }
+      }
+      _csActive = null;
+      if (restoreFocus && trigger) trigger.focus();
+    }
+
+    _csSearch?.addEventListener("input", () => _csRenderOptions());
+    _csSearch?.addEventListener("keydown", ev => {
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        _csMoveActive(ev.key === "ArrowUp" ? -1 : 1);
+      } else if (ev.key === "Enter") {
+        if (ev.isComposing || ev.keyCode === 229) return;
+        ev.preventDefault();
+        _csSelectOption(_csActive?.activeIdx ?? -1);
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        const trigger = _csActive?.trigger;
+        closeCustomSelect({ restoreFocus: false });
+        trigger?.focus();
+      }
+    });
+    _csList?.addEventListener("click", ev => {
+      const opt = ev.target.closest(".cs-option");
+      if (!opt) return;
+      _csSelectOption(Number(opt.dataset.idx));
+    });
+    _csList?.addEventListener("mousemove", ev => {
+      const opt = ev.target.closest(".cs-option");
+      if (!opt || !_csActive) return;
+      const idx = Number(opt.dataset.idx);
+      if (idx !== _csActive.activeIdx) _csSetActive(idx);
+    });
+    document.addEventListener("pointerdown", ev => {
+      if (!_csActive) return;
+      if (_csMenu?.contains(ev.target) || _csActive.trigger.contains(ev.target)) return;
+      closeCustomSelect({ restoreFocus: false });
+    }, true);
+    window.addEventListener("resize", () => closeCustomSelect({ restoreFocus: false }));
+    window.addEventListener("scroll", ev => {
+      if (_csMenu && ev.target instanceof Node && _csMenu.contains(ev.target)) return;
+      if (_csActive) closeCustomSelect({ restoreFocus: false });
+    }, true);
+    document.addEventListener("change", ev => {
+      if (ev.target instanceof HTMLSelectElement && ev.target.dataset.csEnhanced === "1") {
+        syncCustomSelect(ev.target);
+      }
+    });
+
+    let _csPendingEnhance = new Set();
+    let _csPendingSync = new Set();
+    let _csFlushScheduled = false;
+    function _csScheduleFlush() {
+      if (_csFlushScheduled) return;
+      _csFlushScheduled = true;
+      queueMicrotask(() => {
+        _csFlushScheduled = false;
+        const enhance = _csPendingEnhance;
+        const sync = _csPendingSync;
+        _csPendingEnhance = new Set();
+        _csPendingSync = new Set();
+        enhance.forEach(node => { if (node.isConnected) enhanceAllSelects(node); });
+        sync.forEach(sel => { if (sel.isConnected) syncCustomSelect(sel); });
+      });
+    }
+    const _csObserver = new MutationObserver(muts => {
+      for (const mut of muts) {
+        if (_csMenu && _csMenu.contains(mut.target)) continue;
+        if (mut.type === "attributes") {
+          if (mut.target instanceof HTMLSelectElement && mut.target.dataset.csEnhanced === "1") {
+            _csPendingSync.add(mut.target);
+            _csScheduleFlush();
+          }
+          continue;
+        }
+        mut.addedNodes.forEach(node => {
+          if (!(node instanceof Element)) return;
+          if (_csMenu && _csMenu.contains(node)) return;
+          if (node.matches("select") || node.querySelector("select")) {
+            _csPendingEnhance.add(node);
+            _csScheduleFlush();
+          }
+          const parentSel = node.closest?.("select[data-cs-enhanced='1']");
+          if (parentSel) {
+            _csPendingSync.add(parentSel);
+            _csScheduleFlush();
+          }
+        });
+      }
+    });
+    _csObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["disabled", "data-state", "class"],
+    });
+    enhanceAllSelects(document);
+
     window.addEventListener("message", ev => {
       if (ev.origin !== location.origin) return;
       if (ev.data && ev.data.type === "nav_tab" && ev.data.tab) {
@@ -6829,7 +7732,11 @@
     const _regionRuleFieldRx = /^reg(Enabled|Noise|(Bac|Trung|Nam)(Kw|Loc|Elder|Peer))$/;
     const _markRegionDirty = ev => {
       const id = ev.target && ev.target.id;
-      if (id && _regionRuleFieldRx.test(id)) state.regionDirty = true;
+      if (id && _regionRuleFieldRx.test(id)) {
+        state.regionDirty = true;
+        syncRegionUiFlags();
+        updateRegionTermCounts();
+      }
     };
     document.getElementById("tab-region")?.addEventListener("input", _markRegionDirty);
     document.getElementById("tab-region")?.addEventListener("change", _markRegionDirty);
@@ -6859,8 +7766,52 @@
       const sel = ev.target.closest("select[data-profile-field]");
       if (!sel) return;
       const uid = sel.dataset.userId;
-      if (sel.dataset.profileField === "pronoun") overrideCustomerProfile(uid, sel.value, null);
-      else if (sel.dataset.profileField === "region") overrideCustomerProfile(uid, null, sel.value);
+      if (sel.dataset.profileField === "pronoun") overrideCustomerProfile(uid, sel.value, null, sel);
+      else if (sel.dataset.profileField === "region") overrideCustomerProfile(uid, null, sel.value, sel);
+    });
+    document.getElementById("regSessionsTbody")?.addEventListener("click", ev => {
+      const btn = ev.target.closest("[data-open-chat-user]");
+      if (!btn) return;
+      switchTab("history", "chats");
+      selectConversation(btn.dataset.openChatUser, btn.dataset.openChatChannel || "messenger");
+    });
+    document.getElementById("regionStatsBar")?.addEventListener("click", ev => {
+      const card = ev.target.closest("[data-region-filter]");
+      if (!card) return;
+      const code = card.dataset.regionFilter;
+      state.regionFilter = state.regionFilter === code ? "all" : code;
+      renderRegionStats(state.regionStats);
+      renderRegionSessions();
+    });
+    document.getElementById("regSessionSearch")?.addEventListener("input", ev => {
+      state.regionSearch = ev.target.value;
+      renderRegionSessions();
+    });
+    document.getElementById("regSessionChannel")?.addEventListener("change", ev => {
+      state.regionChannel = ev.target.value;
+      renderRegionSessions();
+    });
+    document.querySelector(".region-test-samples")?.addEventListener("click", ev => {
+      const chip = ev.target.closest("[data-sample-msg]");
+      if (!chip) return;
+      document.getElementById("regTestMsg").value = chip.dataset.sampleMsg || "";
+      document.getElementById("regTestName").value = chip.dataset.sampleName || "";
+      runRegionTest(document.getElementById("regTestBtn"));
+    });
+    ["regTestMsg", "regTestName"].forEach(id => {
+      document.getElementById(id)?.addEventListener("keydown", ev => {
+        if (ev.key !== "Enter") return;
+        ev.preventDefault();
+        if (ev.isComposing || ev.keyCode === 229) return;
+        runRegionTest(document.getElementById("regTestBtn"));
+      });
+    });
+    document.getElementById("regTestResult")?.addEventListener("click", ev => {
+      if (!ev.target.closest("[data-clear-region-test]")) return;
+      const box = document.getElementById("regTestResult");
+      if (!box) return;
+      box.style.display = "none";
+      box.innerHTML = "";
     });
     const _polHost = document.getElementById("policyGroupsHost");
     if (_polHost) {
