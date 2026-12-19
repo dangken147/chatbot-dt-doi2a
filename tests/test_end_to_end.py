@@ -871,7 +871,7 @@ def test_18_qa_auto_id_no_overwrite_and_quick_tools(isolated_env):
     assert "#f6f7f9" in graph_html
     assert "#0f766e" in graph_html
     assert "is-embed" in graph_html
-    assert "@container (min-width: 1120px)" in graph_html
+    assert "@container (min-width: 1500px)" in graph_html
     assert 'id="ctxBar"' in graph_html
     assert "context_meter" in graph_html
 
