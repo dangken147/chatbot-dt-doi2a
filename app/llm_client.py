@@ -206,6 +206,19 @@ def verify_llm_output(
     norm_cand = normalize_text(text)
     norm_src = normalize_text(allowed_source)
 
+    # Chặn bịa dạng chế biến / tách "rong nho" thành quả nho (Case #16).
+    cand_norm = _strip_accents_keep_punct(text).lower()
+    src_norm = _strip_accents_keep_punct(allowed_source).lower()
+    for term in ("say kho", "yen kho", "yen tho", "to yen tho", "yen tinh che"):
+        if re.search(rf"\b{term}\b", cand_norm) and not re.search(rf"\b{term}\b", src_norm):
+            return False, f"unverified_product_form:{term}"
+    if (
+        "rong nho" in src_norm
+        and re.search(r"\b(?:va nho|qua nho|trai nho|hat nho)\b", cand_norm)
+        and not re.search(r"\b(?:qua nho|trai nho)\b", src_norm)
+    ):
+        return False, "unverified_ingredient:nho"
+
     for phrase in UNSAFE_MEDICAL_PHRASES:
         for m in re.finditer(re.escape(phrase), norm_cand):
             prefix = norm_cand[max(0, m.start() - 28) : m.start()]

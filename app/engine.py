@@ -131,6 +131,8 @@ def _is_casual_smalltalk_turn(text: str, norm: str) -> bool:
 _BENEFIT_RE = re.compile(
     r"\bco loi gi\b|\bloi ich\b|\bcong dung\b|\btac dung\b|\btot cho\b"
     r"|\bbo gi\b|\bgiup gi\b|\bco tot khong\b"
+    r"|\bgiup ich\b|\bco ich\b|\bhuu ich\b|\bbo duong\b|\bdinh duong\b"
+    r"|\btot nhu the nao\b|\btot the nao\b"
 )
 _SUITABILITY_RE = re.compile(
     r"(?:tai sao|vi sao|sao).*(?:phu hop|nen dung|tot|hop)"
@@ -165,7 +167,7 @@ def _describe_product_suitability_fact(p: dict[str, Any]) -> str:
     if "che yen" in name_norm:
         desc = "dạng chén chè yến ăn liền"
         if "rong nho" in name_norm:
-            desc += " kết hợp tổ yến và rong nho"
+            desc += " kết hợp tổ yến và rong nho biển"
         if "ngu vi" in name_norm:
             desc += " kết hợp tổ yến và ngũ vị"
         parts.append(desc)
@@ -451,12 +453,27 @@ class ChatEngine:
         return [m.group(0).upper() for m in SKU_CODE_RE.finditer((text or "").upper())]
 
     def _has_pronoun_ref(self, norm: str) -> bool:
-        return bool(re.search(r"\b(cai do|cai nay|mau do|mau tren|mau nay|loai do|loai nay|san pham do|mon do|no|nay|cai kia|mau kia)\b", norm))
+        return bool(
+            re.search(
+                r"\b(?:cai do|cai nay|mau do|mau tren|mau nay|loai do|loai nay|"
+                r"san pham do|mon do|no|nay|cai kia|mau kia|"
+                r"mau vua roi|mau vua xem|mau vua gui|mau vua hoi|loai tren|loai vua roi|"
+                r"san pham nay|san pham tren|san pham vua roi|mon nay|mon tren|mon vua roi|vua roi)\b",
+                norm,
+            )
+        )
 
     def _resolve_pronoun_query(self, text: str, norm: str, last_products: list[str], products: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+        by_sku = {p.get("sku", ""): p for p in products}
+        # "mẫu số 2 giúp ích được gì..." -> chọn đúng SKU thứ 2 trong danh sách vừa hiển thị.
+        m_pick = re.search(r"\b(?:mau|loai|mon|san pham)\s*(?:so\s*)?([1-9])\b", norm)
+        if last_products and m_pick:
+            idx = int(m_pick.group(1)) - 1
+            if 0 <= idx < len(last_products) and last_products[idx] in by_sku:
+                p = by_sku[last_products[idx]]
+                return f"{text} {p.get('name', '')} {p.get('sku', '')}".strip(), [p]
         if not last_products or not self._has_pronoun_ref(norm):
             return text, []
-        by_sku = {p.get("sku", ""): p for p in products}
         recalled = [by_sku[s] for s in last_products if s in by_sku]
         if not recalled:
             return text, []
@@ -935,6 +952,9 @@ class ChatEngine:
                 rule = get_sku_promo(p.get("sku", ""), promotions)
                 if rule:
                     line += f" | CTKM: {format_sku_promo_label(rule)}"
+            fact = _describe_product_suitability_fact(p)
+            if fact:
+                line += f" | Đặc điểm: {fact}"
             return line
 
         if scope == "product":
@@ -1754,8 +1774,27 @@ class ChatEngine:
                         "mien phi ship toan quoc",
                     )
                 )
+                asks_all_catalog_promos = bool(
+                    re.search(
+                        r"\b(?:tat ca|toan bo|toan shop|cac dong|tung dong|nhung dong nao|dong nao|chung)\b",
+                        norm_query_raw,
+                    )
+                )
+                promo_context_prods = matched_prods
+                if (
+                    not promo_context_prods
+                    and is_promo_inquiry(text, norm_query_raw)
+                    and not asks_all_catalog_promos
+                    and not is_wholesale_context(norm_query_raw)
+                ):
+                    if pronoun_products:
+                        promo_context_prods = pronoun_products
+                    elif len(last_products) == 1:
+                        by_sku_promo = {p["sku"]: p for p in products}
+                        if last_products[0] in by_sku_promo:
+                            promo_context_prods = [by_sku_promo[last_products[0]]]
                 asks_specific_sku_promo = bool(
-                    matched_prods
+                    promo_context_prods
                     and "+" not in text
                     and is_promo_inquiry(text, norm_query_raw)
                     and not is_wholesale_context(norm_query_raw)
@@ -1776,9 +1815,9 @@ class ChatEngine:
                 ):
                     pq_qty, pq_unit = extract_explicit_qty_and_unit(norm_query_raw)
                     promo_prods = (
-                        filter_products_by_unit(matched_prods, pq_unit)
+                        filter_products_by_unit(promo_context_prods, pq_unit)
                         if (asks_specific_sku_promo and pq_unit)
-                        else (matched_prods if asks_specific_sku_promo else None)
+                        else (promo_context_prods if asks_specific_sku_promo else None)
                     )
                     if promo_prods:
                         primary_cat = str(promo_prods[0].get("category") or "").strip()

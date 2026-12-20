@@ -13,6 +13,7 @@ import app.engine as engine_mod
 import app.main as main_mod
 from app.database import Database
 from app.engine import ChatEngine, _has_price_inquiry
+from app.llm_client import verify_llm_output
 from app.pricing import normalize_text
 
 
@@ -174,3 +175,82 @@ def test_case_15_turn3_che_yen_rong_nho_benefits_for_elderly(case_client):
     assert r["mode_used"] != "deterministic_pricing", r
     assert any(k in low for k in ("ăn liền", "bồi bổ", "người lớn tuổi")), r["reply"]
     assert "chữa bệnh" not in low.replace("không phải thuốc chữa bệnh", ""), r["reply"]
+
+
+def test_verifier_blocks_fabricated_processing_form_and_grape_split():
+    allowed = (
+        "Chè Yến Rong nho (chén) | Giá lẻ: 175.000đ | "
+        "Đặc điểm: dạng chén chè yến ăn liền kết hợp tổ yến và rong nho biển"
+    )
+    ok, reason = verify_llm_output(
+        "Dạ, Chè Yến Rong nho chứa yến sấy khô và nho...", allowed
+    )
+    assert ok is False
+    assert reason == "unverified_product_form:say kho"
+
+    ok2, reason2 = verify_llm_output(
+        "Dạ sản phẩm làm từ tổ yến và nho tươi...",
+        "Chè Yến Rong nho (chén) | Đặc điểm: kết hợp tổ yến và rong nho biển",
+    )
+    assert ok2 is False
+    assert reason2 == "unverified_ingredient:nho"
+
+    ok3, reason3 = verify_llm_output(
+        "Dạ chè yến ăn liền kết hợp tổ yến và rong nho ạ.", allowed
+    )
+    assert (ok3, reason3) == (True, "ok")
+
+
+def test_case_16_numeric_pick_question_and_context_grounding(case_client):
+    client, db = case_client
+    uid = "case16_pick"
+
+    _chat(client, uid, "cho anh vài sản phẩm cho người già")
+    lps = db.get_session(uid)["last_products"]
+    assert "CY-CUP" in lps, lps
+    pick_no = lps.index("CY-CUP") + 1
+
+    r = _chat(client, uid, f"mẫu số {pick_no} giúp ích được gì cho người già em")
+    low = r["reply"].lower()
+    assert "chưa có thông tin khớp" not in low, r["reply"]
+    assert "yến sấy khô" not in low, r["reply"]
+    assert "ăn liền" in low or "rong nho biển" in low, r["reply"]
+    assert "CY-CUP" in db.get_session(uid)["last_products"], db.get_session(uid)["last_products"]
+
+
+def test_case_16_contextual_promo_after_single_sku_and_mau_vua_roi(case_client):
+    client, _ = case_client
+    (cfg.DATA_DIR / "promotions.json").write_text(
+        json.dumps(
+            cfg.normalize_promotions_payload(
+                {
+                    "sku_promos": [
+                        {
+                            "id": "cy_cup_buy2_get1",
+                            "enabled": True,
+                            "skus": ["CY-CUP"],
+                            "buy_qty": 2,
+                            "free_qty": 1,
+                        }
+                    ]
+                }
+            ),
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    uid = "case16_promo"
+    _chat(client, uid, "chè yến giá bao nhiêu")
+
+    r3 = _chat(client, uid, "có ưu đãi gì kh bé")
+    low3 = r3["reply"].lower()
+    assert "ưu đãi theo từng dòng sản phẩm" not in low3, r3["reply"]
+    assert "chè yến rong nho" in low3, r3["reply"]
+
+    r4 = _chat(client, uid, "ý anh là ưu đãi của mẫu vừa rồi")
+    low4 = r4["reply"].lower()
+    assert "ưu đãi theo từng dòng sản phẩm" not in low4, r4["reply"]
+    assert "chè yến rong nho" in low4, r4["reply"]
+
+    fresh = _chat(client, "case16_promo_fresh", "có ưu đãi gì không shop")
+    assert "ưu đãi theo từng dòng sản phẩm" in fresh["reply"].lower(), fresh["reply"]
