@@ -3006,8 +3006,8 @@ class ChatEngine:
                                     intent = "greeting_smalltalk"
                                     smalltalk_ctx = (
                                         f"Thương hiệu: {brand_lbl}\n"
-                                        "Ngữ cảnh: Khách đang giao tiếp xã giao hoặc phản hồi tự nhiên (khen ngợi, cảm ơn, đùa vui, tâm sự mệt mỏi...). "
-                                        "Đáp 1-2 câu tự nhiên, đồng cảm và thân thiện, đúng ngữ cảnh câu khách vừa nói và gợi nhẹ hỗ trợ khi cần; "
+                                        "Ngữ cảnh: Khách đang giao tiếp xã giao hoặc phản hồi tự nhiên (hỏi rảnh không, khen ngợi, cảm ơn, đùa vui, hẹn lát quay lại, tâm sự mệt mỏi...). "
+                                        "Đáp 1-2 câu tự nhiên, trực tiếp vào đúng ý khách vừa nói (vd hỏi rảnh thì bảo em là trợ lý AI luôn trực sẵn sàng hỗ trợ; khen thì cảm ơn; hẹn lát quay lại thì dạ vâng em chờ; mệt/buồn thì đồng cảm nhẹ) — KHÔNG sao chép cứng câu gợi ý nếu lệch sắc thái; "
                                         "TUYỆT ĐỐI KHÔNG nhắc tên sản phẩm cụ thể, KHÔNG nêu giá tiền, KHÔNG nêu mã SKU, KHÔNG bịa khuyến mãi hay chính sách."
                                     )
                                     if re.search(
@@ -3020,8 +3020,8 @@ class ChatEngine:
                                         )
                                     else:
                                         draft = (
-                                            f"Dạ em cảm ơn anh/chị ạ! "
-                                            f"Khi nào cần xem sản phẩm hay đặt hàng của {brand_lbl}, anh/chị cứ nhắn em hỗ trợ ngay nhé!"
+                                            f"Dạ em là trợ lý AI của {brand_lbl} nên luôn trực sẵn sàng hỗ trợ anh/chị ạ! "
+                                            "Khi nào mình cần xem sản phẩm hay đặt hàng cứ nhắn em ngay nhé!"
                                         )
                                     reply, mode_used = await generate_llm_reply(
                                         text,
