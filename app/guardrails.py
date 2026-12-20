@@ -1159,6 +1159,25 @@ def is_wholesale_context(norm: str) -> bool:
     )
 
 
+_B2B_PARTNERSHIP_RE = re.compile(
+    r"\b(?:hop tac|doi tac|lien ket kinh doanh|chao hang|ho so nang luc|"
+    r"nha cung cap|cung ung|gia cong|oem|b2b|qua tang doanh nghiep)\b"
+)
+_B2B_INFO_QUESTION_GUARD_RE = re.compile(
+    r"\b(?:nam nao|bao nhieu|nhu the nao|la gi|quoc te|nong dan|cong dong|lich su)\b"
+)
+
+
+def is_b2b_partnership_inquiry(norm: str) -> bool:
+    """Nhận diện nhu cầu hợp tác doanh nghiệp / đối tác / chào hàng / OEM (không cướp câu hỏi thông tin công ty)."""
+    n = norm or ""
+    if not _B2B_PARTNERSHIP_RE.search(n):
+        return False
+    if _B2B_INFO_QUESTION_GUARD_RE.search(n):
+        return False
+    return True
+
+
 def format_compact_list(
     prods: list[dict[str, Any]],
     spec_flags: dict[str, bool] | None,

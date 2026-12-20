@@ -7,7 +7,7 @@ from typing import Any
 
 from rapidfuzz import fuzz
 
-from app.guardrails import is_promo_inquiry
+from app.guardrails import is_b2b_partnership_inquiry, is_promo_inquiry
 from app.pricing import (
     EXPLICIT_QTY_RE,
     QTY_UNITS_PATTERN,
@@ -911,6 +911,20 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             "qa_match": qa_match,
             "products": [],
         }
+
+    # 3b. Hợp tác doanh nghiệp / B2B / OEM -> PKD. Câu khớp Q&A mua sỉ giữ nguyên
+    # luồng exact-QA cũ để không cướp đáp án chuyên biệt (vd NL45 gia công OEM).
+    if is_b2b_partnership_inquiry(norm):
+        qa_match, _, _ = match_qa_3_levels(text, qa_list)
+        if not (qa_match and qa_match.get("category") == "mua_si_ngoai_43_sku"):
+            return {
+                "branch": "handoff",
+                "sub_intent": "b2b_partnership",
+                "matched_level": "exact",
+                "trigger": "Hợp tác doanh nghiệp / B2B",
+                "qa_match": None,
+                "products": [],
+            }
 
     # 4. Bẫy ngoài lề đời thường (quét toàn bộ qa_list để khớp cả nhóm Tán gẫu không gắn is_trap)
     if kw := _has_any(norm, OFF_TOPIC_KEYWORDS):

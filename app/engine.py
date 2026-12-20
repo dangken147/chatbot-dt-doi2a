@@ -115,7 +115,7 @@ _FACTUAL_OR_BUSINESS_FALLBACK_RE = re.compile(
 )
 _CONVERSATIONAL_MARKER_RE = re.compile(
     r"\b(?:oi|nha|nhe|ne|ghe|the|qua|vay|haha|hihi|keke|ok|oke|okay|vang|da|"
-    r"xiu|chut|cam on|xin loi|chuc|em|anh|chi|co|chu|bac|minh|bot|"
+    r"xiu|chut|cam on|xin loi|chuc|em|e|ranh|anh|chi|co|chu|bac|minh|bot|"
     r"hom nay|tu dung|met|buon|chan|stress)\b"
 )
 
@@ -2011,7 +2011,27 @@ class ChatEngine:
                                 f"Anh/chị có thể để lại SĐT{contact_part} để nhân viên liên hệ trực tiếp nhé!"
                             )
                         )
-                        if is_wholesale_context(norm_query_raw):
+                        if route.get("sub_intent") == "b2b_partnership" and not qa_match:
+                            # Liên hệ PKD lấy động từ Hồ sơ công ty, không hardcode.
+                            pkd = str((company_profile.get("lien_he") or {}).get("pkd_si") or "").strip() or hotline
+                            email = str((company_profile.get("lien_he") or {}).get("email") or "").strip()
+                            channels: list[str] = []
+                            if pkd:
+                                channels.append(f"gọi Phòng Kinh Doanh (PKD) {pkd}")
+                            if email:
+                                channels.append(f"gửi thông tin về email {email}")
+                            contact_txt = f" {', '.join(channels)}" if channels else ""
+                            lead = (
+                                f"Anh/chị có thể{contact_txt} hoặc để lại SĐT"
+                                if channels
+                                else "Anh/chị để lại SĐT"
+                            )
+                            draft = (
+                                f"Dạ em cảm ơn anh/chị đã quan tâm hợp tác cùng {brand_name or 'công ty'} ạ! "
+                                "Em đã ghi nhận và chuyển thông tin sang Phòng Kinh Doanh (PKD) rồi ạ.\n"
+                                f"{lead} kèm nội dung hợp tác để PKD chủ động liên hệ trao đổi trực tiếp nhé!"
+                            )
+                        elif is_wholesale_context(norm_query_raw):
                             # Mọi câu hỏi sỉ/đại lý/chiết khấu đều dẫn về PKD như luồng sỉ chuẩn,
                             # không tự báo % chiết khấu.
                             pkd = str((company_profile.get("lien_he") or {}).get("pkd_si") or "").strip() or hotline
@@ -2965,7 +2985,11 @@ class ChatEngine:
                                 )
                                 prev_was_handoff = any(
                                     k in prev_assistant.lower()
-                                    for k in ("đã chuyển cho nhân viên hỗ trợ", "đã chuyển nhân viên hỗ trợ")
+                                    for k in (
+                                        "đã chuyển cho nhân viên hỗ trợ",
+                                        "đã chuyển nhân viên hỗ trợ",
+                                        "chuyển thông tin sang phòng kinh doanh",
+                                    )
                                 )
                                 is_meaningful_uncertain_followup = bool(
                                     prev_was_fallback
@@ -3066,15 +3090,39 @@ class ChatEngine:
                                     mode_used = "deterministic_fallback"
                                 else:
                                     brand_intro = f"em bên {brand_name}, hiện " if brand_name else "hiện "
-                                    if hotline:
-                                        draft = (
-                                            f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
-                                            f"Anh/chị gọi trực tiếp Hotline {hotline} hoặc nhắn rõ tên sản phẩm để em hỗ trợ ngay nhé!"
-                                        )
+                                    is_retail_context = has_commerce_or_domain_intent(
+                                        text, norm
+                                    ) and not re.search(
+                                        r"\b(?:tuyen dung|ung tuyen|viec lam|ke toan|nhan su|truyen thong|bao chi|dau tu|co dong)\b",
+                                        norm,
+                                    )
+                                    if is_retail_context:
+                                        if hotline:
+                                            draft = (
+                                                f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
+                                                f"Anh/chị gọi trực tiếp Hotline {hotline} hoặc nhắn rõ tên sản phẩm để em hỗ trợ ngay nhé!"
+                                            )
+                                        else:
+                                            draft = (
+                                                f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
+                                                "Anh/chị nhắn rõ tên sản phẩm hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
+                                            )
                                     else:
+                                        email = str((company_profile.get("lien_he") or {}).get("email") or "").strip()
+                                        channels: list[str] = []
+                                        if hotline:
+                                            channels.append(f"gọi Hotline {hotline}")
+                                        if email:
+                                            channels.append(f"gửi email {email}")
+                                        contact_txt = ", ".join(channels)
+                                        tail = (
+                                            f"Anh/chị {contact_txt} hoặc để lại SĐT và nội dung cần trao đổi để bộ phận phụ trách phản hồi trực tiếp nhé!"
+                                            if contact_txt
+                                            else "Anh/chị để lại SĐT và nội dung cần trao đổi để bộ phận phụ trách phản hồi trực tiếp nhé!"
+                                        )
                                         draft = (
                                             f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
-                                            "Anh/chị nhắn rõ tên sản phẩm hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
+                                            f"{tail}"
                                         )
                                     mode_used = "deterministic_fallback"
                                 reply = draft
