@@ -307,11 +307,28 @@ def detect_out_of_catalog_query(
         ("tao do", "tao do", "yến chưng táo đỏ", True),
         ("nhan sam", "nhan sam", "yến nhân sâm", True),
         ("hong sam", "hong sam", "yến hồng sâm", True),
+        # Modifier/hương vị/dạng chế biến: tự động mở khóa khi có SKU tương ứng trong SQLite.
+        ("dong trung ha thao", "dong trung ha thao", "yến đông trùng hạ thảo", True),
+        ("ky tu", "ky tu", "yến kỷ tử", True),
+        ("hat sen", "hat sen", "yến hạt sen", True),
+        ("long nhan", "long nhan", "yến long nhãn", True),
+        ("collagen", "collagen", "yến collagen", True),
+        ("isomalt", "isomalt", "yến đường ăn kiêng isomalt", True),
+        ("tam sen", "tam sen", "yến tâm sen", True),
+        ("nhuy hoa nghe tay", "nhuy hoa nghe tay", "yến nhụy hoa nghệ tây", True),
+        ("duong an kieng", "duong an kieng", "yến đường ăn kiêng", True),
+        ("rong nho muoi", "rong nho muoi", "rong nho muối", False),
+        ("rong nho dong lanh", "rong nho dong lanh", "rong nho đông lạnh", False),
+        ("rong nho say gion", "rong nho say gion", "rong nho sấy giòn", False),
     )
     has_yen_word = bool(re.search(r"\byen\b", norm))
+    # Ngũ vị là nguyên liệu truyền thống của Chè Yến: không chặn oan hạt sen/táo đỏ/long nhãn/kỷ tử.
+    is_che_yen_ngu_vi = bool(re.search(r"\b(?:che yen|ngu vi)\b", norm))
     missing: list[str] = []
     for q_slug, cat_slug, label, need_yen in checks:
         if need_yen and not has_yen_word:
+            continue
+        if is_che_yen_ngu_vi and q_slug in {"hat sen", "tao do", "long nhan", "ky tu"}:
             continue
         if re.search(rf"\b{re.escape(q_slug)}\b", norm) and not re.search(rf"\b{re.escape(cat_slug)}\b", catalog_hay):
             if q_slug == "yen tinh che" and "tổ yến tinh chế" in missing:

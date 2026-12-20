@@ -100,6 +100,12 @@ _UNAMBIGUOUS_PRICE_RE = re.compile(
     r"\b(?:bao nhieu|bn|gia le|gia ban|gia sao|gia ca|gia niem yet|bao nhieu tien|nhieu tien)\b"
 )
 
+_EXPLICIT_PROMO_CLAIM_RE = re.compile(
+    r"\b(?:mua\s+(?:\d+|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi)\s+tang\s+(?:\d+|mot|hai|ba)"
+    r"|free\s*ship(?:\s+toan\s+quoc)?"
+    r"|mien\s+phi\s+(?:ship|van\s+chuyen|giao\s+hang)(?:\s+toan\s+quoc)?"
+    r"|(?:giam|chiet\s+khau)\s+\d{1,2}\s*%?)(?!\w)"
+)
 _FACTUAL_OR_BUSINESS_FALLBACK_RE = re.compile(
     r"\b(?:la gi|o dau|bao nhieu|khi nao|nhu the nao|tai sao|vi sao|co ban|co ship|"
     r"co giao|loai nao|mau nao|san pham nao|giay to|thu tuc|dieu khoan|hop dong|"
@@ -109,7 +115,8 @@ _FACTUAL_OR_BUSINESS_FALLBACK_RE = re.compile(
 )
 _CONVERSATIONAL_MARKER_RE = re.compile(
     r"\b(?:oi|nha|nhe|ne|ghe|the|qua|vay|haha|hihi|keke|ok|oke|okay|vang|da|"
-    r"xiu|chut|cam on|xin loi|chuc|em|anh|chi|co|chu|bac|minh|bot)\b"
+    r"xiu|chut|cam on|xin loi|chuc|em|anh|chi|co|chu|bac|minh|bot|"
+    r"hom nay|tu dung|met|buon|chan|stress)\b"
 )
 
 
@@ -120,7 +127,7 @@ def _is_casual_smalltalk_turn(text: str, norm: str) -> bool:
     if not raw or not n or "?" in raw or re.search(r"\d", n):
         return False
     words = re.findall(r"[a-z]+", n)
-    if not (2 <= len(words) <= 12):
+    if not (2 <= len(words) <= 18):
         return False
     if has_commerce_or_domain_intent(raw, n):
         return False
@@ -157,7 +164,22 @@ def _is_benefit_or_suitability_question(norm: str) -> bool:
 
 
 def _describe_product_suitability_fact(p: dict[str, Any]) -> str:
-    """Mô tả ngắn, trung thực về dạng sản phẩm & đối tượng, chỉ từ name/category/target_users."""
+    """Mô tả ngắn, trung thực về dạng sản phẩm & đối tượng: ưu tiên notes trong DB."""
+    targets = [
+        str(t).replace("_", " ").strip()
+        for t in (p.get("target_users") or [])
+        if str(t).strip()
+    ]
+    raw_notes = str(p.get("notes") or "").strip()
+    clean_notes = re.sub(
+        r"(?i)giá bán trên sàn\s+\S+\.?", "", raw_notes
+    ).strip(" .;,-")
+    if len(clean_notes) >= 8:
+        parts = [clean_notes]
+        if targets:
+            parts.append("hướng tới nhóm " + ", ".join(targets))
+        return ", ".join(parts)
+
     name_norm = normalize_text(p.get("name") or "")
     parts: list[str] = []
     if "khong duong" in name_norm:
@@ -177,11 +199,6 @@ def _describe_product_suitability_fact(p: dict[str, Any]) -> str:
         parts.append("dạng thạch ăn liền tiện lợi")
     if "baby joy" in name_norm:
         parts.append("nước trái cây yến sào rong nho")
-    targets = [
-        str(t).replace("_", " ").strip()
-        for t in (p.get("target_users") or [])
-        if str(t).strip()
-    ]
     if targets:
         parts.append("hướng tới nhóm " + ", ".join(targets))
     if not parts:
@@ -1761,18 +1778,9 @@ class ChatEngine:
                     _short_circuit = True
 
                 # Promo/freeship claim verification (hỗ trợ cả hỏi CTKM chung lẫn CTKM của 1 SKU cụ thể)
-                promo_claim_explicit = any(
-                    k in norm_query_raw
-                    for k in (
-                        "mua 1 tang 1",
-                        "mua mot tang mot",
-                        "freeship",
-                        "free ship",
-                        "mien phi ship",
-                        "freeship toan quoc",
-                        "free ship toan quoc",
-                        "mien phi ship toan quoc",
-                    )
+                promo_claim_explicit = (
+                    bool(_EXPLICIT_PROMO_CLAIM_RE.search(norm_query_raw))
+                    and not is_wholesale_context(norm_query_raw)
                 )
                 asks_all_catalog_promos = bool(
                     re.search(
@@ -2911,46 +2919,12 @@ class ChatEngine:
                                 norm,
                             )
                         )
-                        is_emotional_chitchat = any(
-                            k in norm
-                            for k in (
-                                "buon", "met", "chan", "ap luc", "co don", "chia tay",
-                                "that tinh", "rot mon", "truot mon", "nguoi yeu",
-                                "nang nong", "troi mua", "troi nong", "an com",
-                                "khoe khong", "di choi", "tam su", "stress",
-                                "nho nha", "khoc", "xem phim", "toi nay",
-                                "ranh khong", "uong ca phe", "hen ho", "di an",
-                            )
-                        )
                         if is_stray_address:
                             reply = (
                                 "Dạ em đã thấy thông tin địa chỉ anh/chị gửi ạ. "
                                 "Hiện anh/chị chưa mở phiên đặt đơn mới, anh/chị nhắn tên sản phẩm và số lượng muốn đặt để em lên đơn ngay nhé!"
                             )
                             mode_used = "deterministic_fallback"
-                        elif is_emotional_chitchat and not has_commerce_or_domain_intent(text, norm):
-                            brand_lbl = brand_name or "cửa hàng"
-                            contact_lbl = f" | Hotline: {hotline}" if hotline else ""
-                            chitchat_ctx = (
-                                f"Thương hiệu: {brand_lbl}{contact_lbl}\n"
-                                "Ngữ cảnh: Khách đang tâm sự hoặc tán gẫu ngoài phạm vi bán hàng. "
-                                "Chỉ đáp 1-2 câu đồng cảm tự nhiên và gợi nhẹ giữ sức khỏe; "
-                                "TUYỆT ĐỐI KHÔNG nhắc tên sản phẩm cụ thể, KHÔNG nêu giá tiền, KHÔNG nêu mã SKU/mã hàng."
-                            )
-                            draft = (
-                                f"Dạ nghe cũng thương anh/chị ghê, mình nghỉ ngơi chút cho đỡ mệt nhé! "
-                                f"Khi nào cần xem sản phẩm của {brand_lbl} bồi bổ thì nhắn em nha."
-                            )
-                            reply, mode_used = await generate_llm_reply(
-                                text,
-                                chitchat_ctx,
-                                history,
-                                draft,
-                                session_summary="",
-                                customer_pronoun=customer_pronoun,
-                                customer_region=customer_region,
-                                show_sku=False,
-                            )
                         else:
                             consult_mode = _detect_consultative_intent(norm, bool(last_products))
                             if consult_mode:
@@ -3008,14 +2982,23 @@ class ChatEngine:
                                     intent = "greeting_smalltalk"
                                     smalltalk_ctx = (
                                         f"Thương hiệu: {brand_lbl}\n"
-                                        "Ngữ cảnh: Khách đang giao tiếp xã giao hoặc phản hồi tự nhiên (khen ngợi, cảm ơn, đùa vui, hẹn lát quay lại...). "
-                                        "Đáp 1-2 câu tự nhiên, thân thiện, đúng ngữ cảnh câu khách vừa nói và gợi nhẹ hỗ trợ khi cần; "
+                                        "Ngữ cảnh: Khách đang giao tiếp xã giao hoặc phản hồi tự nhiên (khen ngợi, cảm ơn, đùa vui, tâm sự mệt mỏi...). "
+                                        "Đáp 1-2 câu tự nhiên, đồng cảm và thân thiện, đúng ngữ cảnh câu khách vừa nói và gợi nhẹ hỗ trợ khi cần; "
                                         "TUYỆT ĐỐI KHÔNG nhắc tên sản phẩm cụ thể, KHÔNG nêu giá tiền, KHÔNG nêu mã SKU, KHÔNG bịa khuyến mãi hay chính sách."
                                     )
-                                    draft = (
-                                        f"Dạ em cảm ơn anh/chị ạ! "
-                                        f"Khi nào cần xem sản phẩm hay đặt hàng của {brand_lbl}, anh/chị cứ nhắn em hỗ trợ ngay nhé!"
-                                    )
+                                    if re.search(
+                                        r"\b(?:met|buon|chan|stress|ap luc|co don|that tinh|nang nong|khoc)\b",
+                                        norm,
+                                    ):
+                                        draft = (
+                                            f"Dạ nghe cũng thương anh/chị ghê, mình nghỉ ngơi chút cho đỡ mệt nhé! "
+                                            f"Khi nào cần xem sản phẩm của {brand_lbl} bồi bổ thì nhắn em nha."
+                                        )
+                                    else:
+                                        draft = (
+                                            f"Dạ em cảm ơn anh/chị ạ! "
+                                            f"Khi nào cần xem sản phẩm hay đặt hàng của {brand_lbl}, anh/chị cứ nhắn em hỗ trợ ngay nhé!"
+                                        )
                                     reply, mode_used = await generate_llm_reply(
                                         text,
                                         smalltalk_ctx,
