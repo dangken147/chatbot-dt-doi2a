@@ -5585,8 +5585,8 @@
         document.getElementById("setCompactKeep")?.focus();
         return false;
       }
-      if (compactAfter > 0 && compactKeep > compactAfter) {
-        toast("Số tin giữ gần nhất không được lớn hơn ngưỡng Tự nén sau.");
+      if (compactAfter > 0 && compactKeep >= compactAfter) {
+        toast("Số tin giữ gần nhất phải nhỏ hơn ngưỡng Tự nén sau.");
         openApiDrawer("storage");
         document.getElementById("setCompactKeep")?.focus();
         return false;
@@ -5924,8 +5924,13 @@
       const bar = document.getElementById("compactSummaryBar");
       const meter = res.context_meter || {};
       const usagePct = Number(meter.usage_pct || 0);
+      const activeChars = Number(meter.active_chars || 0);
+      const charLimit = Number(meter.char_limit || 0);
+      const meterTitle = charLimit > 0
+        ? `Độ đầy bộ nhớ hội thoại (${meter.active_messages}/${meter.threshold_messages} tin · ${activeChars}/${charLimit} ký tự)`
+        : "Độ đầy bộ nhớ hội thoại trước khi tự động nén";
       const meterHtml = meter.enabled
-        ? `<span class="meter-inline" title="Độ đầy bộ nhớ hội thoại trước khi tự động nén">` +
+        ? `<span class="meter-inline" title="${esc(meterTitle)}">` +
             `<span>Ngữ cảnh ${meter.active_messages}/${meter.threshold_messages} (${usagePct}%)</span>` +
             `<span class="meter-track"><span class="meter-fill" style="inline-size:${usagePct}%;"></span></span>` +
           `</span>`
@@ -5942,9 +5947,18 @@
           bar.classList.remove("is-expanded");
           bar.setAttribute("aria-expanded", "false");
         }
-        bar.innerHTML = `<span class="compact-summary-text">Tóm tắt ngữ cảnh: ${esc(res.compact_summary)}</span><span class="compact-summary-toggle">Xem đủ ▾</span>`;
+        const isExpanded = bar.classList.contains("is-expanded");
+        const nextSummary = String(res.compact_summary);
+        if (bar.dataset.summaryText !== nextSummary) {
+          bar.dataset.summaryText = nextSummary;
+          bar.innerHTML = `<span class="compact-summary-text">Tóm tắt ngữ cảnh: ${esc(nextSummary)}</span><span class="compact-summary-toggle">${isExpanded ? "Thu gọn ▴" : "Xem đủ ▾"}</span>`;
+        } else {
+          const tog = bar.querySelector(".compact-summary-toggle");
+          if (tog) tog.textContent = isExpanded ? "Thu gọn ▴" : "Xem đủ ▾";
+        }
         bar.style.display = "flex";
       } else {
+        delete bar.dataset.summaryText;
         bar.style.display = "none";
       }
     }
