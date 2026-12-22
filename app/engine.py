@@ -144,8 +144,12 @@ def _is_casual_smalltalk_turn(text: str, norm: str) -> bool:
         return False
     if _FACTUAL_OR_BUSINESS_FALLBACK_RE.search(n):
         return False
-    # Chặn câu hỏi có/không kiểu "có ... kh em" (trừ hỏi thăm xã giao như "rảnh k", "khỏe không").
-    if _GENERIC_YESNO_Q_RE.search(n) and not _SOCIAL_YESNO_RE.search(n):
+    # Chặn câu hỏi có/không hoặc câu hỏi đuôi "hả em / à em / sao em" (trừ hỏi thăm xã giao như "rảnh k", "khỏe không").
+    if (
+        _GENERIC_YESNO_Q_RE.search(n)
+        or re.search(r"\b(?:ha|a)\s+(?:em|e|shop|ad)\s*$", n)
+        or re.search(r"\b(?:khong|ko)\s+co\b", n)
+    ) and not _SOCIAL_YESNO_RE.search(n):
         return False
     return bool(_CONVERSATIONAL_MARKER_RE.search(n))
 

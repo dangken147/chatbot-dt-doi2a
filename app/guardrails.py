@@ -1081,6 +1081,7 @@ def has_commerce_or_domain_intent(raw_text: str, norm: str) -> bool:
             "giá", "bán", "mua", "đặt", "đơn hàng", "lên đơn", "mua sỉ", "giá sỉ",
             "bán sỉ", "quà biếu", "tặng quà", "hộp quà", "sữa yến", "chè yến",
             "hũ", "thố", "lốc", "ăn chay", "thuần chay", "khuyến mãi", "giảm giá",
+            "mẫu", "loại nào", "dòng nào", "sản phẩm nào",
         )
         if any(re.search(rf"(?<![a-zà-ỹ]){re.escape(w)}(?![a-zà-ỹ])", low) for w in diacritic_commerce):
             return True

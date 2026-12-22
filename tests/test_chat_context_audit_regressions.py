@@ -732,3 +732,34 @@ def test_stress_cycle7_invalid_qty_cancel_name_nudge_and_emoji(ctx_env):
     ).json()
     assert (db.get_session(uid3).get("order_state") or {}).get("quantity") == 2
     assert "mật ong" in r_ooc["reply"].lower() or "không bán" in r_ooc["reply"].lower() or "chưa kinh doanh" in r_ooc["reply"].lower()
+
+
+def test_case_28_chau_5_tuoi_and_followup_khong_co_mau_cho_chau(ctx_env):
+    """Case #28: 'nhà anh có cháu 5 tuổi...' và 'vậy kh có mẫu cho cháu anh hả e' phải tư vấn sản phẩm trẻ em, không rơi greeting_smalltalk."""
+    client, db, _ = ctx_env
+    db.upsert_product(
+        {
+            "sku": "KN-YKT70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Taurine + Lysine",
+            "category": "Yến sào",
+            "retail_price": 42000,
+            "unit": "hũ",
+            "target_users": ["tre_em"],
+            "sales_channel": "online",
+        }
+    )
+    uid = "case28_chau"
+    r1 = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "nhà anh có cháu 5 tuổi có sản phẩm nào tốt cho cháu k e"},
+    ).json()
+    assert r1["intent"] == "product_price_recommend"
+    assert "trẻ em" in r1["reply"].lower()
+
+    r2 = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "vậy kh có mẫu cho cháu anh hả e"},
+    ).json()
+    assert r2["intent"] == "product_price_recommend"
+    assert r2["intent"] != "greeting_smalltalk"
+    assert "trẻ em" in r2["reply"].lower()
