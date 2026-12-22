@@ -376,3 +376,42 @@ def test_case_23_shipping_location_price_followup_stays_in_shipping_context(ctx_
     # Turn 4 (guard): hỏi đích danh SP mới -> vẫn quay về báo giá SP bình thường
     r4 = client.post("/api/chat", json={"user_id": uid, "message": "giá rong nho bao nhiêu?"}).json()
     assert "77.000đ" in r4["reply"]
+
+
+def test_case_22_strips_unsolicited_sku_when_show_sku_false():
+    raw = "Dạ vâng, KhaNest - Yến chưng đường phèn 70ml (mã KN-YDP70) là dạng hũ yến chưng sẵn ạ."
+    cleaned = llm_client.strip_unsolicited_sku(
+        raw,
+        user_message="sao mẫu 1 lại tốt cho da e nhỉ",
+        draft_answer="Dạ KhaNest - Yến chưng đường phèn 70ml giá 41.000đ ạ.",
+    )
+    assert "KN-YDP70" not in cleaned
+    assert "KhaNest - Yến chưng đường phèn 70ml là dạng hũ yến chưng sẵn ạ." in cleaned
+
+    # Guard: nếu khách có hỏi đúng mã đó thì giữ nguyên
+    kept = llm_client.strip_unsolicited_sku(raw, user_message="mã KN-YDP70 giá sao?")
+    assert "KN-YDP70" in kept
+
+
+def test_case_24_order_start_without_product_asks_product_first_then_contact(ctx_env):
+    client, db, _ = ctx_env
+    uid = "u_case_24_order"
+
+    # Turn 1: khách nói muốn đặt hàng khi chưa chọn SP nào -> phải hỏi SP trước (step='product'), không hỏi họ tên ngay
+    r1 = client.post("/api/chat", json={"user_id": uid, "message": "Okay anh muốn đặt hàng"}).json()
+    assert r1["intent"] == "order_flow"
+    assert db.get_session(uid)["order_state"].get("step") == "product"
+    assert "sản phẩm nào" in r1["reply"].lower()
+    assert "họ tên người nhận" not in r1["reply"].lower()
+
+    # Turn 2: khách chọn SP + SL -> ghi nhận SP và chuyển sang xin họ tên người nhận
+    r2 = client.post("/api/chat", json={"user_id": uid, "message": "2 gói rong nho"}).json()
+    assert db.get_session(uid)["order_state"].get("step") == "name"
+    assert "họ tên người nhận" in r2["reply"].lower()
+
+    # Turn 3-5: điền tiếp tên -> SĐT -> địa chỉ -> confirm bình thường
+    client.post("/api/chat", json={"user_id": uid, "message": "Nguyễn Văn A"})
+    client.post("/api/chat", json={"user_id": uid, "message": "0901234567"})
+    r5 = client.post("/api/chat", json={"user_id": uid, "message": "12 Lê Lợi, Phường 1, Nha Trang, Khánh Hòa"}).json()
+    assert db.get_session(uid)["order_state"].get("step") == "confirm"
+    assert "154.000đ" in r5["reply"]

@@ -519,6 +519,13 @@ def start_order_flow(
             if qty_val:
                 state["quantity"] = qty_val
             state["total_price"] = _state_total(state)
+    if not state.get("product_sku"):
+        state["step"] = "product"
+        hint = _sample_sku_hint(products)
+        return (
+            state,
+            f"Dạ em hỗ trợ lên đơn giao tận nơi ạ.\n\nAnh/chị muốn đặt sản phẩm nào bên em ạ{hint}?",
+        )
     intro = _format_order_start_intro(state, show_sku, promotions)
     return state, intro + "Anh/chị cho em xin họ tên người nhận nhé?"
 
@@ -1573,7 +1580,7 @@ def handle_order_step(
         or (name_guess and not state.get("customer_name"))
         or (state.get("step") == "name" and _looks_like_name(text.strip()) and not phone_guess)
     )
-    if state.get("step") in {"name", "phone", "address"} and has_new_contact:
+    if state.get("step") in {"name", "phone", "address", "product"} and has_new_contact:
         # fill name
         if not state.get("customer_name"):
             if name_guess:
@@ -1731,6 +1738,20 @@ def handle_order_step(
             )
         )
         if explicit_unit_qty and cart[0]["qty"] >= 1:
+            if not state.get("customer_name"):
+                state["step"] = "name"
+                selected = cart_display_name(state)
+                return (
+                    state,
+                    f"Dạ em đã ghi nhận {state['quantity']} {infer_product_unit(p['name'])} {selected} ạ.\n\nAnh/chị cho em xin họ tên người nhận nhé?",
+                    None,
+                )
+            if not state.get("phone"):
+                state["step"] = "phone"
+                return state, "Dạ em đã ghi nhận sản phẩm ạ. Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) nhé?", None
+            if not state.get("address"):
+                state["step"] = "address"
+                return state, "Dạ em đã ghi nhận sản phẩm ạ. Anh/chị gửi giúp em địa chỉ giao hàng nhé!", None
             state["step"] = "confirm"
             return state, _format_confirm_message(state, promotions=promotions), None
         state["step"] = "quantity"
@@ -1757,6 +1778,20 @@ def handle_order_step(
         if items:
             items[0]["quantity"] = int(m.group(1))
             state["items"] = items
+        state["total_price"] = _state_total(state)
+        if not state.get("customer_name"):
+            state["step"] = "name"
+            return (
+                state,
+                f"Dạ em ghi nhận {state['quantity']} {infer_product_unit(str(state.get('product_name') or ''))} {cart_display_name(state)} ạ.\n\nAnh/chị cho em xin họ tên người nhận nhé?",
+                None,
+            )
+        if not state.get("phone"):
+            state["step"] = "phone"
+            return state, "Dạ em đã ghi nhận số lượng ạ. Anh/chị cho em xin số điện thoại nhận hàng (đủ 10 số, bắt đầu bằng số 0) nhé?", None
+        if not state.get("address"):
+            state["step"] = "address"
+            return state, "Dạ em đã ghi nhận số lượng ạ. Anh/chị gửi giúp em địa chỉ giao hàng nhé!", None
         state["step"] = "confirm"
         return state, _format_confirm_message(state, promotions=promotions), None
 

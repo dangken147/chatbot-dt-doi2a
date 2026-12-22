@@ -3178,7 +3178,7 @@ class ChatEngine:
                                     smalltalk_ctx = (
                                         f"Thương hiệu: {brand_lbl}\n"
                                         "Ngữ cảnh: Khách đang giao tiếp xã giao hoặc phản hồi tự nhiên (hỏi rảnh không, khen ngợi, cảm ơn, đùa vui, hẹn lát quay lại, tâm sự mệt mỏi...). "
-                                        "Đáp 1-2 câu tự nhiên, trực tiếp vào đúng ý khách vừa nói (vd hỏi rảnh thì bảo em là trợ lý AI luôn trực sẵn sàng hỗ trợ; khen thì cảm ơn; hẹn lát quay lại thì dạ vâng em chờ; mệt/buồn thì đồng cảm nhẹ) — KHÔNG sao chép cứng câu gợi ý nếu lệch sắc thái; "
+                                        "Đáp 1-2 câu tự nhiên, trực tiếp vào đúng ý khách vừa nói (vd hỏi rảnh thì bảo em là trợ lý AI luôn trực sẵn sàng hỗ trợ; khen thì cảm ơn; hẹn lát quay lại thì dạ vâng em chờ; chỉ đồng cảm khi khách thật sự kể chuyện buồn/mệt, nếu khách chỉ rủ tâm sự chung chung thì đáp vui vẻ là em luôn sẵn sàng lắng nghe — KHÔNG tự ý 'cảm thông' khi khách chưa kể gì và KHÔNG hối chốt đơn); "
                                         "TUYỆT ĐỐI KHÔNG nhắc tên sản phẩm cụ thể, KHÔNG nêu giá tiền, KHÔNG nêu mã SKU, KHÔNG bịa khuyến mãi hay chính sách."
                                     )
                                     if re.search(

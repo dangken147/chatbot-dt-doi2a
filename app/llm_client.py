@@ -436,6 +436,28 @@ def verify_llm_output(
     return True, "ok"
 
 
+_UNSOLICITED_SKU_PAREN_RE = re.compile(
+    r"\s*\(\s*(?:(?:mã(?:\s+(?:hàng|sp|sản\s+phẩm|sku))?|sku)\s*[:\-]?\s*)?([A-Z]{2,6}(?:-[A-Z0-9]{2,10})+|[A-Z]{2,5}\d{2,6}[A-Z0-9]*)\s*\)",
+    re.IGNORECASE,
+)
+
+
+def strip_unsolicited_sku(text: str, user_message: str = "", draft_answer: str = "") -> str:
+    """Loại bỏ ngoặc mã SKU nội bộ như '(mã KN-YDP70)' khi khách không hỏi mã (Case #22)."""
+    keep_src = f"{user_message}\n{draft_answer}".upper()
+
+    def _drop_if_unsolicited(match: re.Match[str]) -> str:
+        code = (match.group(1) or "").upper()
+        if code and code in keep_src:
+            return match.group(0)
+        return ""
+
+    out = _UNSOLICITED_SKU_PAREN_RE.sub(_drop_if_unsolicited, text or "")
+    out = re.sub(r" {2,}", " ", out)
+    out = re.sub(r" ([.,!?;:])", r"\1", out)
+    return out.strip()
+
+
 def strip_markdown(text: str) -> str:
     """Loại bỏ Markdown và ký tự khoảng trắng/gạch nối Unicode ẩn để hiển thị plain text sạch trên Messenger."""
     s = (
@@ -954,6 +976,8 @@ async def generate_llm_reply(
             if not text:
                 continue
             text = strip_markdown(text)
+            if not show_sku:
+                text = strip_unsolicited_sku(text, user_message=user_message, draft_answer=draft_answer)
             if not text:
                 continue
 
