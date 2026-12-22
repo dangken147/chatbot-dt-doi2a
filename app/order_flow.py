@@ -1273,6 +1273,26 @@ def _extract_name_and_address(text: str) -> tuple[str | None, str | None]:
         cand_short = re.sub(r"\s+", " ", stripped_phone).strip(" ,.-:")
         if cand_short and 1 <= len(cand_short.split()) <= 3 and _looks_like_name(cand_short):
             name = cand_short
+    # Fallback 2: Địa chỉ nằm giữa các dấu phẩy (vd "gửi về cô Hoa, 128 Lê Duẩn, Hải Châu, Đà Nẵng, số mẹ e là 0987654321")
+    if not addr and "," in raw:
+        chunks = [c.strip() for c in raw.split(",") if c.strip()]
+        addr_chunks: list[str] = []
+        for idx_c, ch in enumerate(chunks):
+            ch_norm = normalize_text(ch)
+            if idx_c == 0 and name and normalize_text(name) in ch_norm and not re.search(r"\d", ch):
+                continue
+            if phone and (phone in re.sub(r"[\s.\-]", "", ch)):
+                ch_wo_phone = re.sub(r"(?<!\d)" + re.escape(phone) + r"(?!\d)", "", ch).strip(" ,.-:")
+                if not re.search(r"\b(?:duong|phuong|quan|huyen|tinh|tp|hcm|ha noi|da nang|nha trang|q\d{1,2}|p\d{1,2})\b", normalize_text(ch_wo_phone)):
+                    continue
+                ch = ch_wo_phone
+            if ch:
+                addr_chunks.append(ch)
+        mid = ", ".join(addr_chunks).strip(" ,.-")
+        if len(mid) >= 8:
+            mid_parts = _extract_address_parts(mid)
+            if mid_parts.get("city") or mid_parts.get("ward") or re.search(r"\d", mid):
+                addr = mid
     # Fallback addr after phone (không bắt buộc có số nhà nếu không trùng tên)
     if not addr and phone:
         after = raw
@@ -1849,6 +1869,12 @@ def handle_order_step(
         return state, "Dạ em đã lưu SĐT ạ. Anh/chị gửi giúp em địa chỉ giao hàng (số nhà/đường hoặc thôn, phường/xã, tỉnh/thành phố) nhé! (Nếu không có số nhà cứ nhắn 'không có số nhà' kèm phường/xã và tỉnh/thành ạ)", None
 
     if step == "address":
+        if norm in STRICT_CONFIRM_EXACT or norm in PENDING_CART_CONFIRM_EXACT:
+            return (
+                state,
+                "Dạ em cần thêm địa chỉ giao hàng chi tiết (số nhà/đường, phường/xã, tỉnh/thành phố) trước khi chốt đơn ạ!",
+                None,
+            )
         candidate = addr_guess if (addr_guess and len(addr_guess) >= 5) else text.strip()
         address_done, address_prompt = _merge_address_input(state, candidate)
         if not address_done:

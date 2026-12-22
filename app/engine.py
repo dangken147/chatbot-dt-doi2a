@@ -1891,11 +1891,20 @@ class ChatEngine:
                         )
                         last_products = [c["product"]["sku"] for c in pending_items[:6]]
                         pending_handled = True
-                    elif is_standalone_name_for_pending or has_contact_payload(text) or (
-                        re.search(r"\d", norm_pc)
-                        and re.search(
-                            r"\b(?:phuong|quan|huyen|tinh|thanh pho|duong|ngo|hem|thon|xa|ap|kcn|so nha|q\d{1,2}|p\d{1,2}|hcm|tphcm|sg|hn)\b",
-                            norm_pc,
+                    elif (
+                        not is_shipping_query(norm_pc)
+                        and not is_side_question(text, norm_pc)
+                        and not is_promo_inquiry(text, norm_pc)
+                        and (
+                            is_standalone_name_for_pending
+                            or has_contact_payload(text)
+                            or (
+                                re.search(r"\d", norm_pc)
+                                and re.search(
+                                    r"\b(?:phuong|quan|huyen|tinh|thanh pho|duong|ngo|hem|thon|xa|ap|kcn|so nha|q\d{1,2}|p\d{1,2}|hcm|tphcm|sg|hn)\b",
+                                    norm_pc,
+                                )
+                            )
                         )
                     ):
                         order_state, _ = start_order_from_cart(
@@ -2004,6 +2013,16 @@ class ChatEngine:
                     mode_used = "deterministic_guardrail"
                     cards = self._build_product_cards(offline_alts)
                     matched_prods = offline_alts
+                    _short_circuit = True
+
+                # Lệnh hủy toàn bộ đơn/giỏ tạm ngay cả khi chưa vào order_flow: xóa sạch last_products & order_state, không rơi handoff
+                if not _short_circuit and re.search(r"\b(?:huy|bo)\s+(?:het\s+)?(?:don|gio)\b", norm_query_raw):
+                    order_state = {}
+                    last_products = []
+                    reply = "Dạ em đã hủy và xóa thông tin đơn tạm trước đó rồi ạ. Anh/chị muốn đặt mới sản phẩm nào cứ nhắn em nhé!"
+                    intent = "order_flow"
+                    matched_level = "exact"
+                    mode_used = "deterministic_state_machine"
                     _short_circuit = True
 
                 # Chặn số lượng đặt = 0 hoặc số âm (vd "đặt 0 hũ...", "đặt -5 gói...")

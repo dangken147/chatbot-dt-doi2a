@@ -803,3 +803,50 @@ def test_subagent_redteam_structural_fixes(ctx_env):
     ).json()
     assert not (db.get_session(uid).get("order_state") or {}).get("active")
     assert "họ tên người nhận" not in r_post["reply"].lower()
+
+
+def test_subagent_redteam_r2_fixes(ctx_env):
+    """Red-team R2 regressions: (1) 'ship q1 hcm co dc freeship ko e' trên pending_cart không nhảy vào order_flow; (2) 'gửi về cô Hoa, 128 Lê Duẩn, Hải Châu, Đà Nẵng, số mẹ e là 0987654321' bóc đủ cả Tên + Địa chỉ + SĐT; (3) 'ok chot di' ở step=address không bị ghép vào địa chỉ; (4) 'lỡ bể vỡ dọc đường thì có đổi trả hoàn tiền k' không bắn nhầm handoff khiếu nại; (5) 'thoi huy het don do di e' xóa sạch last_products/order_state không bắn handoff."""
+    client, db, _ = ctx_env
+    from app.order_flow import _extract_name_and_address, _extract_phone
+
+    # 1. All-in-one middle address extraction
+    msg_hoa = "gửi về cô Hoa, 128 Lê Duẩn, Hải Châu, Đà Nẵng, số mẹ e là 0987654321"
+    n_hoa, a_hoa = _extract_name_and_address(msg_hoa)
+    p_hoa = _extract_phone(msg_hoa)
+    assert n_hoa == "cô Hoa" and p_hoa == "0987654321"
+    assert a_hoa and "128 Lê Duẩn" in a_hoa and "Đà Nẵng" in a_hoa
+
+    # 2. 'ship q1 hcm co dc freeship ko e' trên pending_cart không nhảy sang order_flow
+    uid = "u_r2_ship"
+    client.post("/api/chat", json={"user_id": uid, "message": "lấy 2 gói rong nho 100g"})
+    r_ship = client.post("/api/chat", json={"user_id": uid, "message": "ship q1 hcm co dc freeship ko e"}).json()
+    assert not (db.get_session(uid).get("order_state") or {}).get("active")
+    assert r_ship["intent"] != "order_flow"
+
+    # 3. 'ok chot di' ở step=address không được ghép làm địa chỉ
+    uid2 = "u_r2_addr"
+    client.post("/api/chat", json={"user_id": uid2, "message": "đặt 2 gói rong nho 100g"})
+    client.post("/api/chat", json={"user_id": uid2, "message": "Nguyễn Minh"})
+    client.post("/api/chat", json={"user_id": uid2, "message": "0903123456"})
+    r_chot = client.post("/api/chat", json={"user_id": uid2, "message": "ok chot di"}).json()
+    st2 = db.get_session(uid2).get("order_state") or {}
+    assert st2.get("step") == "address"
+    assert "chot" not in str(st2.get("address") or "").lower()
+    assert "địa chỉ" in r_chot["reply"].lower()
+
+    # 4. Câu hỏi chính sách giả định 'lỡ bể vỡ ... có đổi trả hoàn tiền k' không tạo ticket khiếu nại
+    r_pol = client.post(
+        "/api/chat",
+        json={"user_id": "u_r2_pol", "message": "mà hũ thủy tinh ship xa lỡ bể vỡ dọc đường thì shop có đổi trả hoàn tiền k"},
+    ).json()
+    assert r_pol["intent"] != "handoff"
+    assert not r_pol["support_saved"]
+
+    # 5. 'thoi huy het don do di e' xóa sạch last_products và không bắn handoff
+    uid3 = "u_r2_huy"
+    client.post("/api/chat", json={"user_id": uid3, "message": "cho xem rong nho 100g"})
+    r_huy = client.post("/api/chat", json={"user_id": uid3, "message": "thoi huy het don do di e"}).json()
+    assert r_huy["intent"] == "order_flow"
+    assert not r_huy["support_saved"]
+    assert not db.get_session(uid3).get("last_products")

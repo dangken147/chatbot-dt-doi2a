@@ -983,7 +983,15 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         }
 
     # 3. Chuyển nhân viên / Mua sỉ / Khiếu nại / Phản ánh sau giao
+    # Câu hỏi chính sách giả định trước khi mua ("lỡ bể vỡ dọc đường thì có đổi trả hoàn tiền không",
+    # "nếu hàng lỗi đổi trả tính sao") KHÔNG phải khiếu nại sự cố thực tế -> để đi qua nhánh chính sách.
+    _is_hypothetical_policy_q = bool(
+        re.search(r"\b(?:lo|neu|gia su|truong hop)\b.*\b(?:thi|co|duoc|tinh sao|sao)\b", norm)
+        and not re.search(r"\b(?:vua nhan|da nhan|hom qua|don cua|bi giao|giao thieu|giao sai|nhan hang bi)\b", norm)
+    )
     handoff_kw = _has_any(norm, HANDOFF_KEYWORDS) or _is_active_complaint_handoff(norm)
+    if handoff_kw and _is_hypothetical_policy_q and handoff_kw in {"be vo", "hoan tien", "doi tra", "hang loi", "active_complaint"}:
+        handoff_kw = None
     if handoff_kw:
         qa_match, _, _ = match_qa_3_levels(text, qa_list)
         return {
