@@ -2072,10 +2072,11 @@ class ChatEngine:
                 ):
                     if pronoun_products:
                         promo_context_prods = pronoun_products
-                    elif len(last_products) == 1:
+                    elif 1 <= len(last_products) <= 3:
                         by_sku_promo = {p["sku"]: p for p in products}
-                        if last_products[0] in by_sku_promo:
-                            promo_context_prods = [by_sku_promo[last_products[0]]]
+                        promo_context_prods = [
+                            by_sku_promo[s] for s in last_products if s in by_sku_promo
+                        ]
                 asks_specific_sku_promo = bool(
                     promo_context_prods
                     and "+" not in text
@@ -2102,7 +2103,7 @@ class ChatEngine:
                         if (asks_specific_sku_promo and pq_unit)
                         else (promo_context_prods if asks_specific_sku_promo else None)
                     )
-                    if promo_prods:
+                    if promo_prods and matched_prods:
                         primary_cat = str(promo_prods[0].get("category") or "").strip()
                         if primary_cat:
                             same_cat = [

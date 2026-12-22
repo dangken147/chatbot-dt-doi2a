@@ -959,8 +959,8 @@ def answer_promo_claim(
             active.append(threshold.get("description", "ưu đãi theo ngưỡng đơn"))
         if sku_promos:
             sku_lines = [
-                f"- {str(r.get('title') or format_sku_promo_label(r)).replace(' — ', ': ')}"
-                for r in sku_promos[:6]
+                f"{idx}. {str(r.get('title') or format_sku_promo_label(r)).replace(' — ', ': ')}"
+                for idx, r in enumerate(sku_promos[:6], 1)
             ]
             pct_prefix = (
                 "Dạ hiện bên em chưa áp dụng giảm theo phần trăm (%) cho đơn lẻ; "
@@ -973,7 +973,7 @@ def answer_promo_claim(
                 + (f" (cùng ưu đãi {', '.join(active)})" if active else "")
                 + ":\n"
             )
-            return head + "\n".join(sku_lines) + "\n\nAnh/chị đang quan tâm dòng nào để em báo giá chi tiết ạ?"
+            return head + "\n".join(sku_lines) + "\n\nAnh/chị nhắn số (1, 2...) hoặc tên dòng đang quan tâm để em báo giá chi tiết ạ?"
         if active:
             lines.append("Dạ ưu đãi đang áp dụng hiện tại:\n" + "\n".join(f"- {a}" for a in active))
         else:

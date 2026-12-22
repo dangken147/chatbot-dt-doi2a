@@ -884,3 +884,25 @@ def test_case_29_bare_6_hu_inherits_last_product_not_loc_6_hu(ctx_env):
     assert r2["intent"] == "hard_pricing_cart"
     assert "252.000" in r2["reply"]
     assert "6 lốc" not in r2["reply"].lower()
+
+
+def test_case_30_numbered_promo_overview_and_contextual_last_products_promo(ctx_env):
+    """Case #30: Bảng ưu đãi tổng quan đánh số 1. 2. 3... dễ chọn; khi vừa xem 2-3 mẫu và hỏi 'đang có ưu đãi nào vậy e' thì hiển thị ưu đãi đánh số đúng theo các mẫu đang xem."""
+    client, db, _ = ctx_env
+    from app.guardrails import answer_promo_claim
+
+    promos = {
+        "sku_promos": [
+            {"enabled": True, "title": "Yến hũ lẻ 70ml — Mua 7 tặng 1 cùng mã", "skus": ["DT-YDP70"], "buy_qty": 7, "free_qty": 1},
+            {"enabled": True, "title": "Rong nho Okinawa — Mua 6 tặng 1 cùng mã", "skus": ["RN-100G"], "buy_qty": 6, "free_qty": 1},
+        ]
+    }
+    overview = answer_promo_claim("dang co uu dai nao vay em", promos, {})
+    assert "1. Yến hũ lẻ 70ml: Mua 7 tặng 1 cùng mã" in overview
+    assert "2. Rong nho Okinawa: Mua 6 tặng 1 cùng mã" in overview
+
+    uid = "case30_ctx_promo"
+    client.post("/api/chat", json={"user_id": uid, "message": "cho xem các mẫu yến sào"})
+    r_p = client.post("/api/chat", json={"user_id": uid, "message": "đang có ưu đãi nào vậy e"}).json()
+    assert r_p["intent"] == "promo_policy"
+    assert "1. " in r_p["reply"]
