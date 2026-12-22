@@ -260,8 +260,28 @@ def _build_grounded_suitability_draft(
             f"{i}. {p['name']}{sku_part}: {_describe_product_suitability_fact(p)} "
             f"— {format_vnd(int(p.get('retail_price') or 0))}"
         )
+    is_skin_ask = bool(
+        re.search(r"\b(?:lan da|dep da|tot cho da|cham soc da|duong da|sang da)\b", norm)
+    )
+    if is_skin_ask and re.search(r"\b(?:khong co|ko co)\b", norm):
+        intro = (
+            "Dạ bên em không bán mỹ phẩm hay sản phẩm đặc trị dưỡng da riêng ạ; "
+            "các dòng bên em là thực phẩm bồi bổ tự nhiên từ tổ yến và rong nho hỗ trợ sức khỏe tổng thể từ bên trong. "
+            "Anh/chị có thể tham khảo 3 dòng phổ biến sau:\n"
+        )
+    elif is_skin_ask:
+        intro = (
+            "Dạ các sản phẩm bên em là thực phẩm bồi bổ tự nhiên (không phải mỹ phẩm hay thuốc đặc trị da), "
+            "nhưng bổ sung dinh dưỡng hằng ngày từ tổ yến và rong nho rất tốt cho sức khỏe tổng thể ạ. "
+            "Anh/chị tham khảo 3 mẫu sau:\n"
+        )
+    else:
+        intro = (
+            "Dạ các mẫu bên em là thực phẩm bồi bổ tự nhiên (không phải thuốc chữa bệnh), "
+            "anh/chị tham khảo đặc điểm từng mẫu phù hợp sau nhé:\n"
+        )
     return (
-        "Dạ em giải thích theo đúng dữ liệu sản phẩm hiện có:\n"
+        intro
         + "\n".join(lines)
         + "\n\nAnh/chị muốn xem kỹ hơn mẫu nào hoặc đặt thử để em hỗ trợ nhé!"
     )

@@ -906,3 +906,18 @@ def test_case_30_numbered_promo_overview_and_contextual_last_products_promo(ctx_
     r_p = client.post("/api/chat", json={"user_id": uid, "message": "đang có ưu đãi nào vậy e"}).json()
     assert r_p["intent"] == "promo_policy"
     assert "1. " in r_p["reply"]
+
+
+def test_case_31_skin_benefit_honest_disclaimer_and_no_robotic_repeat(ctx_env):
+    """Case #31: Hỏi 'sản phẩm tốt cho làn da' & 'sản phẩm tốt cho da e kh có à' phải trả lời trung thực (thực phẩm bồi bổ, không phải mỹ phẩm đặc trị da), không lặp câu máy móc."""
+    client, _db, _ = ctx_env
+    uid = "case31_skin"
+    r1 = client.post("/api/chat", json={"user_id": uid, "message": "cho anh vài sản phẩm tốt cho làn da nhé"}).json()
+    assert r1["intent"] == "product_price_recommend"
+    assert "mỹ phẩm" in r1["reply"].lower()
+    assert "theo đúng dữ liệu sản phẩm hiện có" not in r1["reply"].lower()
+
+    r2 = client.post("/api/chat", json={"user_id": uid, "message": "sản phẩm tốt cho da e kh có à"}).json()
+    assert r2["intent"] == "product_price_recommend"
+    assert "không bán mỹ phẩm" in r2["reply"].lower()
+    assert r2["reply"] != r1["reply"]
