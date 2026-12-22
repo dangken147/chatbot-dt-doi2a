@@ -958,6 +958,11 @@ def _looks_like_name(text: str) -> bool:
         return False
     if re.search(r"\b(?:bye|tam\s+biet|hello|hi|alo)\b", norm):
         return False
+    if re.search(
+        r"\b(?:yen|rong\s+nho|thach|duong\s+phen|khong\s+duong|loai|mau|loc|hop|goi|hu|thung|chai|baby\s+joy|khanest|dtnest|okinawa|che\s+yen)\b",
+        norm,
+    ):
+        return False
     if re.search(r"\bmua\b", norm):
         return False
     if re.search(r"\bshop\b", norm) or norm.startswith(("khoan ", "khoan da", "cho hoi", "hoi ")):
@@ -1143,6 +1148,12 @@ def is_side_question(text: str, norm: str | None = None) -> bool:
         return False
     if "?" in raw:
         return True
+    # Lệnh bỏ 1 món cụ thể khi bắt đầu bằng "khoan bỏ thạch rong nho ra..." phải đi vào mid-flow edit, không phải side-question.
+    if re.search(r"\b(?:bo|xoa|khong\s+lay|ko\s+lay)\b", n) and (
+        re.search(r"\bra\b", n)
+        or re.search(r"\b(?:yen|rong\s+nho|thach|baby\s+joy|che\s+yen|khanest|dtnest|okinawa)\b", n)
+    ):
+        return False
     if any(n.startswith(p) for p in _SIDE_QUESTION_LEADS):
         return True
     total_price_cues = (
@@ -1154,7 +1165,7 @@ def is_side_question(text: str, norm: str | None = None) -> bool:
         r"|(?:cua (?:anh|chi|minh|toi)|don nay)[^\n]{0,30}(?:nhieu|bn|bao nhieu|het|tien)"
     )
     policy_usage_cues = (
-        r"\bbao lau\b|\bmay (?:ngay|thang|phut|gio|tien)\b|\bkhi nao\b|\bchung nao\b"
+        r"\bbao lau\b|\bco lau\b|\b(?:ship|giao)\b[^\n]{0,20}\blau\b|\bmay (?:ngay|thang|phut|gio|tien)\b|\bkhi nao\b|\bchung nao\b"
         r"|\bthanh toan\b|\bchuyen khoan\b|\bcod\b|\bhoadon\b|\bhoa don\b|\bvat\b"
         r"|\btra tien sao\b|\bkiem hang\b|\bkiem tra hang\b"
         r"|\bdoi tra\b|\bbao quan\b|\bhan su dung\b|\bhsd\b"
@@ -1248,6 +1259,19 @@ def _extract_name_and_address(text: str) -> tuple[str | None, str | None]:
         after = raw
         after = re.sub(r".*?" + re.escape(phone), "", after, count=1, flags=re.IGNORECASE).strip(" ,.-")
         after = re.sub(r"^(?:địa\s*chỉ|dia\s*chi|dc|đ/c)\s*[:\-]?\s*", "", after, flags=re.IGNORECASE).strip(" ,.-")
+        # Kiểu "0933445566 tùng 18 trần phú nha trang": tách tên 1-3 chữ đứng trước số nhà
+        m_lead_name = re.match(r"^([A-Za-zÀ-ỹĐđ\s]{2,30}?)\s+(\d+\s+.+)$", after)
+        if m_lead_name and not name:
+            lead_cand = m_lead_name.group(1).strip(" ,.-")
+            rest_addr = m_lead_name.group(2).strip(" ,.-")
+            lead_norm = normalize_text(lead_cand)
+            if (
+                1 <= len(lead_cand.split()) <= 3
+                and _looks_like_name(lead_cand)
+                and not re.match(r"^(?:so|duong|ngo|hem|to|xom|thon|phuong|quan|huyen|ap|khu|kcn)\b", lead_norm)
+            ):
+                name = lead_cand
+                after = rest_addr
         if len(after) >= 8 and re.search(r"\d", after):
             addr = after
     if not name and "?" not in raw:
@@ -1264,6 +1288,21 @@ def _extract_name_and_address(text: str) -> tuple[str | None, str | None]:
         ).strip(" ,.-")
         if _looks_like_name(first) and len(first.split()) >= 2:
             name = first
+    # Khách gõ lười kiểu "ok chốt 2 hộp, Hùng 0912345678, 88 Lê Lợi..." hoặc "ok dat 1 thung do thoi, lan 0987654321 12 vo van tan..."
+    if not name and phone and "?" not in raw:
+        for seg in re.split(r"[,|\n]", raw):
+            if phone in re.sub(r"[\s.\-]", "", seg):
+                seg_before_phone = re.split(r"(?<!\d)" + re.escape(phone) + r"(?!\d)", seg, maxsplit=1)[0]
+                seg_before_phone = re.sub(
+                    r"\b(?:sđt|sdt|phone|điện\s*thoại|dien\s*thoai|gửi\s+về|gui\s+ve|giao\s+về|giao\s+ve|ship\s+về|ship\s+ve)\b\s*[:\-]?",
+                    " ",
+                    seg_before_phone,
+                    flags=re.IGNORECASE,
+                )
+                seg_cand = re.sub(r"\s+", " ", seg_before_phone).strip(" ,.-:")
+                if seg_cand and 1 <= len(seg_cand.split()) <= 3 and _looks_like_name(seg_cand):
+                    name = seg_cand
+                    break
     # Khách gõ lười kiểu "0988777666 a nam" hoặc "tuan 0901234567" (SĐT kèm tên ngắn 1-3 từ, không có dấu phẩy)
     if not name and phone and "?" not in raw:
         stripped_phone = re.sub(r"(?<!\d)" + re.escape(phone) + r"(?!\d)", " ", raw)

@@ -935,3 +935,129 @@ def test_case_33_qr_payment_policy_draft_not_truncated_at_colon(ctx_env):
     assert "qr" in low
     assert "cách 1" in low or "cod" in low or "chuyển khoản" in low
     assert not r["reply"].rstrip().endswith(":")
+
+
+def test_golden_r1_structural_fixes_all_assertion_specs(ctx_env):
+    """Golden-Reply Red-Team R1 (R1-E1..E10): kiểm chứng đồng bộ các assertion specs từ CSKH Judge."""
+    from app.guardrails import answer_promo_claim, extract_policy_excerpt
+    from app.order_flow import _extract_name_and_address, is_side_question
+
+    client, _db, _ = ctx_env
+
+    # R1-E2: bóc tên nằm sát SĐT sau dấu phẩy ("ok chốt 2 hộp, Hùng 0912345678, 88 Lê Lợi...")
+    name, addr = _extract_name_and_address(
+        "ok chốt 2 hộp, Hùng 0912345678, 88 Lê Lợi, P. Bến Thành, Q1, TP.HCM, giao giờ hành chính nha e"
+    )
+    assert name == "Hùng"
+    assert addr and "88 Lê Lợi" in addr
+
+    # R1-E3: không lưu mô tả sản phẩm làm tên người nhận & không coi "khoan bỏ thạch rong nho ra" là side-question
+    assert _looks_like_name("loai yen duong phen bthg thoi e") is False
+    assert is_side_question("khoan bo thach rong nho ra nhe, con nha ko an") is False
+
+    # R1-E5: chính sách vận chuyển không bị cắt cụt giữa chữ
+    ship_policy = (
+        "Thời hạn xử lý, thời gian giao và phí vận chuyển:\n"
+        "- Sau khi nhận thông tin đặt hàng, công ty xử lý đơn trong vòng 24h và phản hồi xác nhận thanh toán, giao nhận. "
+        "Thời gian giao hàng dự kiến từ 3-5 ngày kể từ ngày chốt đơn (hoặc theo thỏa thuận). "
+        "Trường hợp giao chậm hơn chỉ phát sinh khi bất khả kháng: không liên hệ được điện thoại khách, địa chỉ khó tìm, "
+        "lượng đơn tăng đột biến hoặc đối tác cung ứng/vận chuyển.\n"
+        "- Cước phí giao hàng được tính theo biểu phí của đơn vị vận chuyển tùy khu vực."
+    )
+    _, ship_draft = extract_policy_excerpt(ship_policy, "gui len da lat may ngay voi phi ship sao")
+    assert "3-5 ngày" in ship_draft
+    assert "biểu phí" in ship_draft.lower()
+    assert not ship_draft.rstrip().endswith("...")
+
+    # R1-E8: keep_all_categories=True giữ đủ các nhóm sản phẩm khi hỏi ưu đãi của danh sách vừa xem
+    promos = {
+        "sku_promos": [
+            {"enabled": True, "title": "Yến hũ lẻ 70ml — Mua 7 tặng 1", "skus": ["DT-YDP70"], "buy_qty": 7, "free_qty": 1},
+            {"enabled": True, "title": "Baby Joy — Mua 1 tặng 2 gói", "skus": ["BJVD"], "buy_qty": 1, "free_qty": 2, "gift_type": "bonus_item", "gift_unit": "gói cùng loại"},
+        ]
+    }
+    mixed = [
+        {"sku": "DT-YDP70", "name": "DTNest - Yến chưng đường phèn 70ml", "category": "Yến sào", "retail_price": 50000},
+        {"sku": "BJVD", "name": "Baby Joy - Nước trái cây", "category": "Nước trái cây", "retail_price": 330000},
+    ]
+    promo_txt = answer_promo_claim("may mau vua gui co uu dai gi", promos, {}, matched_prods=mixed, keep_all_categories=True)
+    assert "DTNest" in promo_txt and "Baby Joy" in promo_txt
+
+    # R1-E6: tiểu đường gợi ý dòng không đường + disclaimer; bà bầu nói rõ chưa có dòng riêng + hỏi bác sĩ
+    r_diab = client.post("/api/chat", json={"user_id": "r1_diab", "message": "còn nhóm cho người tiểu đường thì sao ạ"}).json()
+    assert "không đường" in r_diab["reply"].lower()
+    assert "bác sĩ" in r_diab["reply"].lower()
+
+    r_preg = client.post("/api/chat", json={"user_id": "r1_preg", "message": "bà bầu 4 tháng uống có an toàn k hay có dòng riêng cho bà bầu"}).json()
+    assert "chưa có dòng" in r_preg["reply"].lower()
+    assert "bác sĩ" in r_preg["reply"].lower()
+
+    # R1-E9: hỏi xuất hóa đơn VAT & gửi MST không hiểu nhầm tra vận đơn, không nhả rong nho
+    r_vat = client.post("/api/chat", json={"user_id": "r1_vat", "message": "Gửi mình stk để ck luôn nha, với cho hỏi đơn này shop có xuất hóa đơn VAT k"}).json()
+    assert "114808088888" in r_vat["reply"]
+    assert "hóa đơn" in r_vat["reply"].lower()
+    assert "vận đơn" not in r_vat["reply"].lower()
+
+    # R1-E10: hỏi cửa hàng ở Hà Nội / Cần Thơ không rớt fallback
+    r_br = client.post("/api/chat", json={"user_id": "r1_branch", "message": "Ở Hà Nội hay Cần Thơ có cửa hàng nào k hay chỉ ở Nha Trang thôi"}).json()
+    assert r_br["mode_used"] != "deterministic_fallback"
+    assert "nha trang" in r_br["reply"].lower() and "40 nhà phân phối" in r_br["reply"].lower()
+
+    # R1-E7: so sánh mẫu 1 với mẫu 2 phải trả lời cả 2 mẫu + chênh lệch giá
+    uid_cmp = "r1_cmp_12"
+    client.post("/api/chat", json={"user_id": uid_cmp, "message": "cho xem các mẫu yến sào"})
+    r_cmp = client.post("/api/chat", json={"user_id": uid_cmp, "message": "so sanh mau 1 voi mau 2 xem khac gi nhau e"}).json()
+    assert "so sánh" in r_cmp["reply"].lower()
+    assert "1." in r_cmp["reply"] and "2." in r_cmp["reply"]
+
+
+def test_golden_r2_structural_fixes_all_assertion_specs(ctx_env):
+    """Golden-Reply Red-Team R2 (R2-E1..E6): khiếu nại giữa đơn, SĐT+tên+địa chỉ 1 dòng, đặt lại, hộp 10 hũ, VAT đỏ/thuế suất, km tắt."""
+    from app.guardrails import is_promo_inquiry
+    from app.order_flow import _extract_name_and_address, is_side_question
+
+    client, _db, _ = ctx_env
+
+    # R2-E2: tách tên 1 chữ đứng giữa SĐT và số nhà + nhận diện "ship ... có lâu k"
+    name, addr = _extract_name_and_address("0933445566 tùng 18 trần phú nha trang")
+    assert name == "tùng"
+    assert addr == "18 trần phú nha trang"
+    assert is_side_question("ship nha trang có lâu k b") is True
+
+    # R2-E6: "có km j k" phải kích hoạt is_promo_inquiry
+    assert is_promo_inquiry("mấy mẫu này có km j k shop", "may mau nay co km j k shop") is True
+
+    # R2-E1: khiếu nại giao chậm giữa lúc đang mở order_flow -> tạm dừng đơn mới, xin lỗi & handoff
+    uid_comp = "r2_mid_complaint"
+    client.post("/api/chat", json={"user_id": uid_comp, "message": "đặt 1 hũ DTNest yến chưng đường phèn 70ml"})
+    r_comp = client.post(
+        "/api/chat",
+        json={"user_id": uid_comp, "message": "đơn trước của anh giao chậm 5 ngày rồi chưa thấy đâu, số 0909888777"},
+    ).json()
+    assert r_comp["intent"] == "handoff"
+    assert "xin lỗi" in r_comp["reply"].lower()
+    assert "0909888777" in r_comp["reply"]
+    assert "xin họ tên" not in r_comp["reply"].lower()
+
+    # R2-E3: "đặt lại 1 hũ ..." mở order_flow sạch
+    r_rebook = client.post(
+        "/api/chat",
+        json={"user_id": "r2_rebook", "message": "ok đặt lại 1 hũ DTNest yến chưng đường phèn 70ml nha"},
+    ).json()
+    assert r_rebook["intent"] == "order_flow"
+
+    # R2-E4: đính chính hộp quà 10 hũ không có trong catalog
+    r_box10 = client.post(
+        "/api/chat",
+        json={"user_id": "r2_box10", "message": "lấy cho mình 1 hộp 10 hũ loại đường phèn nha"},
+    ).json()
+    assert "chưa có quy cách hộp quà 10 hũ" in r_box10["reply"].lower()
+
+    # R2-E5: xuất hóa đơn đỏ VAT & hỏi thuế suất 8%/10% không xả nhà máy 3 ha
+    r_vat2 = client.post(
+        "/api/chat",
+        json={"user_id": "r2_vat2", "message": "xuất VAT có phải cộng thêm 8% hay 10% không ạ"},
+    ).json()
+    assert r_vat2["intent"] == "policy_thanh_toan"
+    assert "thuế suất" in r_vat2["reply"].lower()
+    assert "3 ha" not in r_vat2["reply"].lower()

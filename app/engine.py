@@ -533,22 +533,32 @@ class ChatEngine:
         # "mẫu số 2 / mẫu thứ 2 / loại thứ 2 / cái đầu / cái cuối" -> thay thế trực tiếp tại chỗ
         # để câu ghép nhiều món ("2 hộp mẫu 2 với 1 gói rong nho 100g") giữ nguyên vị trí số lượng.
         if last_products:
-            m_pick = re.search(r"\b(?:mau|loai|mon|san pham)\s*(?:so|thu)?\s*([1-9])\b", norm)
-            if m_pick:
-                idx = int(m_pick.group(1)) - 1
-                if 0 <= idx < len(last_products) and last_products[idx] in by_sku:
-                    p = by_sku[last_products[idx]]
-                    repl_str = f"{p.get('name', '')} {p.get('sku', '')}".strip()
-                    replaced = re.sub(
-                        r"\b(?:mẫu|mau|loại|loai|món|mon|sản phẩm|san pham)\s*(?:số|so|thứ|thu)?\s*" + m_pick.group(1) + r"\b",
-                        repl_str,
-                        text,
-                        count=1,
-                        flags=re.IGNORECASE,
-                    )
-                    if replaced == text:
-                        replaced = f"{text} {repl_str}".strip()
-                    return replaced, [p]
+            picks = list(re.finditer(r"\b(?:mau|loai|mon|san pham)\s*(?:so|thu)?\s*([1-9])\b", norm))
+            if picks:
+                resolved_prods: list[dict[str, Any]] = []
+                seen_skus: set[str] = set()
+                replaced = text
+                for m_pick in picks:
+                    idx = int(m_pick.group(1)) - 1
+                    if 0 <= idx < len(last_products) and last_products[idx] in by_sku:
+                        p = by_sku[last_products[idx]]
+                        if p["sku"] not in seen_skus:
+                            seen_skus.add(p["sku"])
+                            resolved_prods.append(p)
+                        repl_str = f"{p.get('name', '')} {p.get('sku', '')}".strip()
+                        new_replaced = re.sub(
+                            r"\b(?:mẫu|mau|loại|loai|món|mon|sản phẩm|san pham)\s*(?:số|so|thứ|thu)?\s*" + m_pick.group(1) + r"\b",
+                            repl_str,
+                            replaced,
+                            count=1,
+                            flags=re.IGNORECASE,
+                        )
+                        if new_replaced == replaced:
+                            replaced = f"{replaced} {repl_str}".strip()
+                        else:
+                            replaced = new_replaced
+                if resolved_prods:
+                    return replaced, resolved_prods
             if re.search(r"\b(?:cai dau|mau dau|loai dau)\b", norm) and last_products[0] in by_sku:
                 p = by_sku[last_products[0]]
                 return f"{text} {p.get('name', '')} {p.get('sku', '')}".strip(), [p]
@@ -977,13 +987,16 @@ class ChatEngine:
 
     @staticmethod
     def _detect_compare_products(
-        text: str, norm: str, products: list[dict[str, Any]]
+        text: str,
+        norm: str,
+        products: list[dict[str, Any]],
+        fallback_prods: list[dict[str, Any]] | None = None,
     ) -> tuple[list[dict[str, Any]], str] | None:
-        """\u201cSo sánh A với B\u201d: chốt đúng các mẫu khách nêu tên (bóc theo từng vế), trả lời deterministic."""
-        if "so sanh" not in norm:
+        """So sánh A với B / mẫu 2 khác gì mẫu 1: chốt đúng các mẫu khách nêu, trả lời deterministic."""
+        if not any(k in norm for k in ("so sanh", "khac gi", "khac nhau")):
             return None
         seen: dict[str, dict[str, Any]] = {}
-        segments = re.split(r"\bvoi\b|\bvs\b", normalize_text(text))
+        segments = re.split(r"\bvoi\b|\bvs\b|\bkhac gi\b|\bkhac nhau\b|\bso voi\b", normalize_text(text))
         for seg in segments:
             seg = seg.strip(" ,")
             if not seg:
@@ -997,11 +1010,15 @@ class ChatEngine:
         if len(seen) < 2:
             for c in parse_cart_items(text, products):
                 seen.setdefault(c["product"]["sku"], c["product"])
+        if len(seen) < 2 and fallback_prods and len(fallback_prods) >= 2:
+            for p in fallback_prods:
+                seen.setdefault(p["sku"], p)
         prods = list(seen.values())
         if len(prods) < 2:
             return None
         item_lines = "\n".join(
-            f"- {p['name']}: {format_vnd(int(p['retail_price']))}" for p in prods
+            f"{idx}. {p['name']}: {format_vnd(int(p['retail_price']))} — {_describe_product_suitability_fact(p)}"
+            for idx, p in enumerate(prods, 1)
         )
         prices = [(int(p["retail_price"]), p) for p in prods]
         cheapest_price, cheapest = min(prices, key=lambda x: x[0])
@@ -1534,13 +1551,51 @@ class ChatEngine:
         # 1. Nếu khách đang điền dở đơn hàng 6 bước -> ưu tiên máy trạng thái
         elif order_state.get("active"):
             norm_order = normalize_text(text)
+            is_mid_order_complaint = bool(
+                re.search(
+                    r"\b(?:giao\s+cham|giao\s+tre|tre\s+ca\s+tuan|chua\s+thay\s+dau|ban\s+hang\s+kieu\s+gi|that\s+lac|khieu\s+nai|boi\s+thuong)\b",
+                    norm_order,
+                )
+                and not re.search(r"\b(?:lo\s+|neu\s+|chinh\s+sach|hoi\s+truoc)\b", norm_order)
+            )
             cancel_now = norm_order in CANCEL_WORDS or any(w in norm_order for w in CANCEL_SUBSTRINGS)
             if order_state.get("pending_upsell") and is_upsell_decline(
                 norm_order, order_state["pending_upsell"]
             ):
                 cancel_now = False
+            # Khiếu nại/bức xúc đơn cũ giao chậm giữa lúc đang lên đơn mới -> tạm dừng đơn mới, ưu tiên chuyển CSKH ngay.
+            if is_mid_order_complaint:
+                order_state = {}
+                m_ph_comp = re.search(r"(?<!\d)(0\d{9})(?!\d)", re.sub(r"[\s.\-]", "", text or ""))
+                ph_comp = m_ph_comp.group(1) if m_ph_comp else ""
+                hot_part = f" Hotline {hotline}" if hotline else ""
+                ph_note = f" (SĐT {ph_comp})" if ph_comp else ""
+                reply = (
+                    f"Dạ em thành thật xin lỗi anh/chị vì sự cố đơn hàng trước giao chậm ạ. "
+                    f"Em đã ghi nhận thông tin{ph_note} và chuyển gấp sang bộ phận CSKH kiểm tra hành trình đơn cũ và liên hệ xử lý cho anh/chị "
+                    f"(thời gian giải quyết khiếu nại tối đa 03 ngày làm việc). "
+                    f"Nếu cần hỗ trợ ngay lập tức, anh/chị gọi trực tiếp{hot_part} nhé. "
+                    f"Đơn mới em xin phép tạm dừng lại để ưu tiên xử lý xong đơn cũ cho anh/chị trước ạ!"
+                )
+                intent = "handoff"
+                matched_level = "exact"
+                mode_used = "deterministic_handoff"
+                if not dry_run:
+                    ticket = self.db.create_support_ticket(
+                        {
+                            "user_id": user_id,
+                            "reason": "Khiếu nại giao hàng chậm / đơn cũ giữa phiên đặt đơn",
+                            "original_message": text,
+                            "phone": ph_comp,
+                            "status": "Chờ xử lý",
+                        }
+                    )
+                    await self._schedule_sheet_sync(
+                        background_tasks, self._run_support_sheet_sync, ticket
+                    )
+                    support_saved = ticket
             # Detect explicit product-change or add-item intent while keeping collected info
-            if cancel_now:
+            elif cancel_now:
                 new_state, reply, order_saved = handle_order_step(
                     user_id, text, order_state, products, self.db, dry_run=dry_run, defer_sheet_sync=True, promotions=promotions
                 )
@@ -1599,7 +1654,8 @@ class ChatEngine:
                         customer_region,
                         order_state.get("address", ""),
                     )
-            intent = "order_flow"
+            if intent != "handoff":
+                intent = "order_flow"
             if matched_level == "none":
                 matched_level = "exact"
             if mode_used == "offline_hybrid":
@@ -2084,7 +2140,8 @@ class ChatEngine:
                         norm_query_raw,
                     )
                 )
-                promo_context_prods = matched_prods
+                promo_context_prods = [] if asks_all_catalog_promos else matched_prods
+                promo_recalled_from_ctx = False
                 if (
                     not promo_context_prods
                     and is_promo_inquiry(text, norm_query_raw)
@@ -2093,13 +2150,16 @@ class ChatEngine:
                 ):
                     if pronoun_products:
                         promo_context_prods = pronoun_products
+                        promo_recalled_from_ctx = True
                     elif 1 <= len(last_products) <= 3:
                         by_sku_promo = {p["sku"]: p for p in products}
                         promo_context_prods = [
                             by_sku_promo[s] for s in last_products if s in by_sku_promo
                         ]
+                        promo_recalled_from_ctx = True
                 asks_specific_sku_promo = bool(
                     promo_context_prods
+                    and not asks_all_catalog_promos
                     and "+" not in text
                     and is_promo_inquiry(text, norm_query_raw)
                     and not is_wholesale_context(norm_query_raw)
@@ -2113,7 +2173,7 @@ class ChatEngine:
                         or asks_specific_sku_promo
                         or (
                             is_promo_inquiry(text, norm_query_raw)
-                            and not matched_prods
+                            and (not matched_prods or asks_all_catalog_promos)
                             and not is_wholesale_context(norm_query_raw)
                         )
                     )
@@ -2124,7 +2184,7 @@ class ChatEngine:
                         if (asks_specific_sku_promo and pq_unit)
                         else (promo_context_prods if asks_specific_sku_promo else None)
                     )
-                    if promo_prods and matched_prods:
+                    if promo_prods and matched_prods and not promo_recalled_from_ctx:
                         primary_cat = str(promo_prods[0].get("category") or "").strip()
                         if primary_cat:
                             same_cat = [
@@ -2141,6 +2201,7 @@ class ChatEngine:
                         qty=pq_qty,
                         unit=pq_unit,
                         raw_text=text,
+                        keep_all_categories=promo_recalled_from_ctx,
                     )
                     intent = "promo_policy"
                     matched_level = "exact"
@@ -2151,6 +2212,143 @@ class ChatEngine:
                     elif not asks_specific_sku_promo:
                         matched_prods = []
                     _short_circuit = True
+
+                # Câu hỏi xuất hóa đơn VAT / gửi MST công ty (không phải tra vận đơn cũ hoặc hỏi MST của DT Food)
+                if (
+                    not _short_circuit
+                    and not order_state.get("active")
+                    and (
+                        re.search(r"\b(?:xuat\s+hoa\s+don|hoa\s+don\s+(?:do\s+)?vat|xuat\s+vat|gui\s+mst)\b", norm_query_raw)
+                        or (
+                            re.search(r"\b(?:mst|ma\s+so\s+thue)\b", norm_query_raw)
+                            and re.search(r"\b(?:vat|hoa\s+don|gui|xuat|cong\s+them|thue\s+suat)\b", norm_query_raw)
+                        )
+                    )
+                    and not re.search(r"\b(?:tra\s+cuu|van\s+don|don\s+cu|la\s+gi)\b", norm_query_raw)
+                ):
+                    hot_note = f"Hotline {hotline}" if hotline else "nhân viên CSKH"
+                    asks_stk_too = bool(re.search(r"\b(?:stk|so\s+tai\s+khoan|chuyen\s+khoan|ma\s+qr|qr|ck)\b", norm_query_raw))
+                    asks_tax_rate = bool(re.search(r"\b(?:8|10|thue\s+suat|cong\s+them)\b", norm_query_raw))
+                    stk_prefix = (
+                        "Dạ thông tin chuyển khoản của bên em là STK 114808088888 — Ngân hàng Vietinbank CN Khánh Hòa — Công ty Cổ phần DT Food "
+                        "(nội dung ghi SĐT hoặc mã đơn hàng; hiện khung chat chưa xuất mã QR tự động ạ).\n\n"
+                        if asks_stk_too
+                        else "Dạ "
+                    )
+                    tax_note = (
+                        " Về mức thuế suất cụ thể áp dụng cho từng mặt hàng, nhân viên/kế toán sẽ xác nhận chính xác khi tiếp nhận thông tin xuất hóa đơn ạ."
+                        if asks_tax_rate
+                        else ""
+                    )
+                    reply = (
+                        f"{stk_prefix}Về hóa đơn VAT / hóa đơn tài chính: Công ty Cổ phần DT Food có hỗ trợ gửi kèm hóa đơn tài chính hợp lệ theo quy định.{tax_note} "
+                        f"Anh/chị có thể nhắn sẵn thông tin xuất hóa đơn (Tên công ty, Mã số thuế, Địa chỉ, Email nhận hóa đơn) ngay khi lên đơn hoặc gọi {hot_note} để nhân viên hỗ trợ xuất chính xác nhé!"
+                        if asks_stk_too
+                        else f"Dạ về hóa đơn VAT / hóa đơn tài chính: Công ty Cổ phần DT Food có hỗ trợ gửi kèm hóa đơn tài chính hợp lệ theo quy định.{tax_note} "
+                        f"Anh/chị có thể nhắn sẵn thông tin xuất hóa đơn (Tên công ty, Mã số thuế, Địa chỉ, Email nhận hóa đơn) ngay khi lên đơn hoặc gọi {hot_note} để nhân viên hỗ trợ xuất chính xác nhé!"
+                    )
+                    intent = "policy_thanh_toan"
+                    matched_level = "exact"
+                    mode_used = "deterministic_guardrail"
+                    cards = []
+                    _short_circuit = True
+
+                # Đính chính quy cách hộp quà không tồn tại (vd "hộp 10 hũ" khi catalog chỉ có hộp 6 hũ)
+                m_missing_box = (
+                    re.search(r"\b(?:hop(?:\s+qua)?|set(?:\s+qua)?)\s+(\d{1,2})\s+hu\b", norm_query_raw)
+                    if not _short_circuit and not order_state.get("active")
+                    else None
+                )
+                if m_missing_box:
+                    req_jars = m_missing_box.group(1)
+                    has_exact_pack = any(
+                        re.search(rf"\b{re.escape(req_jars)}\s+hu\b", normalize_text(p.get("name") or ""))
+                        for p in products
+                    )
+                    if not has_exact_pack:
+                        gift_boxes = [
+                            p for p in products
+                            if "hop qua" in normalize_text(p.get("name") or "")
+                        ][:3]
+                        lines_gb = [
+                            f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
+                            for i, p in enumerate(gift_boxes, 1)
+                        ]
+                        stk_note = (
+                            "\n\nThông tin chuyển khoản trước: STK 114808088888 — Vietinbank CN Khánh Hòa — Công ty Cổ phần DT Food (ghi chú SĐT đặt hàng)."
+                            if re.search(r"\b(?:so\s+tai\s+khoan|stk|chuyen\s+khoan)\b", norm_query_raw)
+                            else ""
+                        )
+                        proxy_note = (
+                            " Về yêu cầu đặt hộ không ghi giá trên phiếu giao hàng, em sẽ ghi chú để nhân viên hỗ trợ khi xác nhận đơn nhé!"
+                            if re.search(r"\b(?:dung\s+ghi\s+gia|khong\s+ghi\s+gia|an\s+gia|dat\s+ho)\b", norm_query_raw)
+                            else ""
+                        )
+                        reply = (
+                            f"Dạ hiện bên em chưa có quy cách hộp quà {req_jars} hũ ạ, các mẫu hộp quà yến chưng sẵn bên em đều đóng gói quy cách 6 hũ:\n"
+                            + "\n".join(lines_gb)
+                            + f"\n\nAnh/chị có thể chọn 1 hoặc 2 hộp 6 hũ để đi biếu sang trọng ạ.{proxy_note}{stk_note}"
+                        )
+                        numbered_list_skus = [p["sku"] for p in gift_boxes]
+                        matched_prods = gift_boxes
+                        intent = "product_price_recommend"
+                        matched_level = "exact"
+                        mode_used = "deterministic_guardrail"
+                        cards = self._build_product_cards(gift_boxes)
+                        _short_circuit = True
+
+                # Câu hỏi chi nhánh / cửa hàng bán lẻ tại các tỉnh/thành cụ thể (Hà Nội, Cần Thơ, TP.HCM...)
+                if (
+                    not _short_circuit
+                    and not order_state.get("active")
+                    and not matched_prods
+                    and re.search(r"\b(?:cua\s+hang|chi\s+nhanh|showroom|diem\s+ban|mua\s+truc\s+tiep)\b", norm_query_raw)
+                    and not is_wholesale_context(norm_query_raw)
+                ):
+                    hot_note = f"Hotline {hotline}" if hotline else "nhân viên CSKH"
+                    reply = (
+                        "Dạ hiện trụ sở và nhà máy DT Food đặt tại KCN Đắc Lộc, P. Bắc Nha Trang, Khánh Hòa (có hỗ trợ mua trực tiếp tại trụ sở). "
+                        "Tại các tỉnh/thành khác như Hà Nội, TP.HCM, Cần Thơ..., sản phẩm được phân phối qua hệ thống 40 nhà phân phối nội địa, siêu thị lớn và cửa hàng thực phẩm sạch "
+                        "(hiện trên chat em chưa có danh sách địa chỉ từng cửa hàng cụ thể).\n"
+                        f"Anh/chị gọi {hot_note} để nhân viên chỉ điểm bán gần nhất, hoặc đặt online ngay tại đây để shop giao tận nơi toàn quốc nhé!"
+                    )
+                    intent = "company_qa"
+                    matched_level = "exact"
+                    mode_used = "deterministic_guardrail"
+                    cards = []
+                    _short_circuit = True
+
+                # Câu hỏi mua sản phẩm cho người tiểu đường (không hỏi chữa bệnh) -> gợi ý dòng không đường + disclaimer an toàn
+                if (
+                    not _short_circuit
+                    and not order_state.get("active")
+                    and re.search(r"\b(?:tieu\s+duong|an\s+kieng\s+duong|it\s+duong)\b", norm_query_raw)
+                    and not re.search(r"\b(?:chua|tri|khoi|het|ha\s+duong\s+huyet|giam\s+duong\s+huyet)\b", norm_query_raw)
+                    and not re.search(r"\b(?:mau\s*(?:so|thu)?\s*[1-9]|dat|chot|lay\s+\d+)\b", norm_query_raw)
+                    and not _has_price_inquiry(text, norm_query_raw)
+                ):
+                    sugar_free = [
+                        p for p in products
+                        if "khong duong" in normalize_text(p.get("name") or "")
+                    ]
+                    if sugar_free:
+                        lines_sf = [
+                            f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
+                            for i, p in enumerate(sugar_free[:3], 1)
+                        ]
+                        numbered_list_skus = [p["sku"] for p in sugar_free[:3]]
+                        matched_prods = sugar_free[:3]
+                        reply = (
+                            "Dạ với người cần hạn chế đường hoặc người tiểu đường, bên em có các dòng yến chưng không đường sau ạ:\n"
+                            + "\n".join(lines_sf)
+                            + "\n\nTuy nhiên sản phẩm là thực phẩm bồi bổ (không phải thuốc và không có tác dụng chữa bệnh), "
+                            "nên với người có bệnh nền tiểu đường, anh/chị nhớ xem kỹ thành phần trên nhãn bao bì và tham khảo thêm ý kiến bác sĩ trước khi dùng nhé!"
+                        )
+                        intent = "product_price_recommend"
+                        matched_level = "exact"
+                        mode_used = "deterministic_guardrail"
+                        cards = self._build_product_cards(matched_prods)
+                        _short_circuit = True
 
                 # Certification question priority (even if product name appears)
                 if not _short_circuit and is_cert_question(norm_query_raw):
@@ -2362,10 +2560,17 @@ class ChatEngine:
                     if qa_match:
                         draft = self._apply_brand(qa_match["answer"], identity)
                     elif sub_intent == "medical_claim":
-                        draft = (
-                            "Dạ các sản phẩm dinh dưỡng không phải là thuốc và không có tác dụng thay thế thuốc chữa bệnh ạ. "
-                            "Anh/chị nên tham khảo ý kiến bác sĩ chuyên khoa trước khi sử dụng nhé!"
-                        )
+                        if re.search(r"\b(?:ba\s+bau|me\s+bau|mang\s+thai|thai\s+ky)\b", norm_query_raw):
+                            draft = (
+                                "Dạ hiện DT Food chưa có dòng sản phẩm thiết kế riêng biệt cho bà bầu ạ. "
+                                "Các dòng yến chưng sẵn bên em là thực phẩm bồi bổ tự nhiên, không phải là thuốc và không thay thế thuốc chữa bệnh; "
+                                "tuy nhiên với mẹ bầu cơ địa thai kỳ nhạy cảm, anh/chị vui lòng xem kỹ thành phần trên nhãn bao bì và tham khảo ý kiến bác sĩ sản khoa trước khi sử dụng cho yên tâm nhé!"
+                            )
+                        else:
+                            draft = (
+                                "Dạ các sản phẩm dinh dưỡng không phải là thuốc và không có tác dụng thay thế thuốc chữa bệnh ạ. "
+                                "Anh/chị nên tham khảo ý kiến bác sĩ chuyên khoa trước khi sử dụng nhé!"
+                            )
                     elif sub_intent == "competitor_comparison":
                         draft = (
                             "Dạ em không so sánh với thương hiệu khác ạ. "
@@ -2650,8 +2855,10 @@ class ChatEngine:
                     # Fast-path deterministic: so sánh 2 mẫu / chênh lệch giá theo last_products.
                     compare_res = None
                     diff_res = None
-                    if override_info is None and not is_multi_or_calc:
-                        compare_res = self._detect_compare_products(text, norm_query, products)
+                    if override_info is None and (not is_multi_or_calc or is_comparison):
+                        compare_res = self._detect_compare_products(
+                            resolved_text, norm_query, products, fallback_prods=pronoun_products
+                        )
                         if compare_res is None:
                             diff_res = self._detect_price_diff(norm_query, last_products, products)
                     if compare_res is not None:
@@ -2944,6 +3151,7 @@ class ChatEngine:
                             )
                         )
                         and not wants_spec
+                        and not has_contact_payload(text)
                         and (company_ans := lookup_company_profile_answer(text, company_profile))
                     ):
                         intent = "company_profile"
@@ -3168,10 +3376,21 @@ class ChatEngine:
                             hot = (identity.get("hotline") or "").strip()
                             sku_part = f" (mã {top['sku']})" if show_sku else ""
                             hot_part = f" hoặc gọi Hotline {hot}" if hot else ""
-                            draft = (
-                                f"Dạ {top['name']}{sku_part} có giá niêm yết {format_vnd(top['retail_price'])}. "
-                                f"Hiện bảng thông số chưa ghi chi tiết về {unknown_attr}, anh/chị xem thêm trên nhãn bao bì{hot_part} để nhân viên kiểm tra chính xác nhé!"
-                            )
+                            if unknown_attr == "quy cách đóng thùng / giá thùng" and has_contact_payload(text):
+                                unit_lbl = infer_product_unit(top["name"])
+                                sku_rule = get_sku_promo(top["sku"], promotions)
+                                promo_note = f" (đang có ưu đãi {format_sku_promo_label(sku_rule, top['name'])})" if sku_rule else ""
+                                draft = (
+                                    f"Dạ em đã ghi nhận thông tin liên hệ anh/chị gửi cho nhu cầu đặt thùng {top['name']}{sku_part} ạ. "
+                                    f"Hiện trên hệ thống chat chỉ có giá bán lẻ {format_vnd(top['retail_price'])}/{unit_lbl}{promo_note} và chưa có giá thùng nguyên, "
+                                    f"nên em chuyển thông tin để nhân viên CSKH liên hệ xác nhận quy cách thùng, báo giá và lên đơn ngay cho anh/chị "
+                                    f"(hoặc gọi {hot if hot else 'Hotline'}), hoặc anh/chị có muốn đặt trước theo đơn vị {unit_lbl} không ạ?"
+                                )
+                            else:
+                                draft = (
+                                    f"Dạ {top['name']}{sku_part} có giá niêm yết {format_vnd(top['retail_price'])}. "
+                                    f"Hiện bảng thông số chưa ghi chi tiết về {unknown_attr}, anh/chị xem thêm trên nhãn bao bì{hot_part} để nhân viên kiểm tra chính xác nhé!"
+                                )
                         elif is_shared_bc:
                             cand_str = "\n".join(
                                 f"{i}. {format_sku_detail(p, spec_flags, show_sku=show_sku)}"
@@ -3339,7 +3558,7 @@ class ChatEngine:
                             draft,
                             session_summary=session_summary, customer_pronoun=customer_pronoun, customer_region=customer_region,
                         )
-                    elif company_ans := lookup_company_profile_answer(text, company_profile):
+                    elif not has_contact_payload(text) and (company_ans := lookup_company_profile_answer(text, company_profile)):
                         intent = "company_profile"
                         matched_level = "related"
                         reply, mode_used = await generate_llm_reply(
@@ -3661,12 +3880,26 @@ class ChatEngine:
                                 if not reply:
                                     reply = draft
 
-                if matched_prods:
+                should_update_last_products = bool(
+                    numbered_list_skus
+                    or (
+                        matched_prods
+                        and intent not in {"company_qa", "trap_medical_competitor", "trap_off_topic", "company_profile"}
+                        and mode_used not in {"deterministic_fallback", "deterministic_exact_qa"}
+                    )
+                )
+                if should_update_last_products:
                     # Nếu khách chỉ hỏi chi tiết 1 mẫu theo số thứ tự ("mẫu thứ 2 có vị gì?") từ danh sách cũ,
                     # giữ nguyên danh sách last_products cũ để lượt sau ("lấy 5 hộp mẫu 2") không bị lệch chỉ số.
+                    # Nhưng nếu khách đã chọn/chốt mẫu đó ("chốt mẫu số 1", "lấy mẫu đầu tiên"), thu hẹp last_products về đúng mẫu đó.
+                    is_ordinal_commit = bool(
+                        re.search(r"\b(?:chot|lay|dat|mua)\b", norm_query_raw)
+                        and not re.search(r"\b(?:bao nhieu|gia|thanh phan|tac dung|khac gi|so sanh)\b", norm_query_raw)
+                    )
                     is_ordinal_inspect = bool(
                         len(last_products) >= 2
                         and len(matched_prods) == 1
+                        and not is_ordinal_commit
                         and re.search(r"\b(?:mau|loai|mon|san pham)\s*(?:so|thu)?\s*[1-9]\b", norm_query_raw)
                         and intent == "product_price_recommend"
                     )
@@ -3683,7 +3916,7 @@ class ChatEngine:
             or any(w in end_norm for w in CANCEL_SUBSTRINGS)
             or (
                 had_pending_cart_before
-                and intent not in {"hard_pricing_cart", "order_flow", "shipping_policy", "giao_hang_doi_tra"}
+                and intent not in {"hard_pricing_cart", "order_flow", "shipping_policy", "giao_hang_doi_tra", "promo_policy"}
                 and not intent.startswith("policy_")
             )
         ):

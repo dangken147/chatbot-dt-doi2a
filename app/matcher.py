@@ -106,6 +106,8 @@ HANDOFF_KEYWORDS = [
     "phan anh",
     "giao cham",
     "giao lau",
+    "tre ca tuan",
+    "ban hang kieu gi",
     "chua nhan duoc hang",
     "cho mai chua",
     "giao sai",
@@ -163,6 +165,8 @@ OFF_TOPIC_KEYWORDS = [
 ORDER_TRIGGER_KEYWORDS = [
     "dat hang",
     "dat don",
+    "dat lai",
+    "chot lai",
     "len don",
     "mua ngay",
     "chot don",

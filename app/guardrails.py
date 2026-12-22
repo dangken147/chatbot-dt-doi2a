@@ -508,6 +508,18 @@ def detect_non_price_concern_query(
     hay_break = low if has_diacritics else norm
     if not is_active_breakage_complaint and any(k in hay_break for k in breakage_cues):
         hot_note = f"báo ngay Hotline {hot}" if hot else "nhắn ngay tại đây"
+        asks_breakage_policy = bool(
+            re.search(r"\b(?:chinh sach|doi tra|xu ly|mat phi|den bu|hoan|trach nhiem)\b", norm)
+        )
+        if asks_breakage_policy:
+            return (
+                "giao_hang_doi_tra",
+                "Dạ với trường hợp hàng bị bể vỡ, hư hỏng trong quá trình vận chuyển, "
+                "Công ty Cổ phần DT Food sẽ trực tiếp đứng ra giải quyết quyền lợi cho anh/chị "
+                "và tự làm việc đền bù với đơn vị vận chuyển ạ.\n"
+                f"Khi nhận hàng nếu phát hiện nứt vỡ, anh/chị chụp ảnh/quay video kiện hàng và {hot_note} "
+                "để nhân viên tiếp nhận xử lý (tối đa 03 ngày làm việc) và báo rõ phương án hỗ trợ cho mình nhé!",
+            )
         if kiem_hang_enabled:
             tail = (
                 f"Khi nhận hàng anh/chị được kiểm tra cùng bưu tá, nếu có nứt vỡ do vận chuyển cứ {hot_note} "
@@ -789,7 +801,7 @@ def is_promo_inquiry(text: str, norm: str) -> bool:
     """True khi khách hỏi về khuyến mãi, ưu đãi, giảm giá (%) hoặc mốc tặng quà (loại trừ hàm lượng % yến / hoàn tiền)."""
     if any(k in norm for k in ("phan tram yen", "ham luong yen", "hoan tien", "doi tra", "tra hang")):
         return False
-    if is_promo_claim_question(norm):
+    if is_promo_claim_question(norm) or bool(re.search(r"\bkm\b", norm)):
         return True
     if "%" in (text or "") and any(
         k in norm for k in ("giam", "chiet khau", "uu dai", "khuyen mai", "bao nhieu", "off")
@@ -822,6 +834,7 @@ def answer_promo_claim(
     qty: int | None = None,
     unit: str = "",
     raw_text: str = "",
+    keep_all_categories: bool = False,
 ) -> str:
     promo = (promotions or {}).get("promo_rules_demo") or {}
     bogo = promo.get("buy_x_get_y") or {}
@@ -848,11 +861,12 @@ def answer_promo_claim(
     # Nếu khách hỏi ưu đãi/giảm giá/tặng quà của sản phẩm cụ thể -> trả đúng chính sách của các SKU khớp
     if matched_prods and not asks_bogo and not asks_freeship:
         target_prods = filter_products_by_unit(matched_prods, unit) if unit else list(matched_prods)
-        primary_cat = str(target_prods[0].get("category") or "").strip() if target_prods else ""
-        if primary_cat:
-            same_cat = [p for p in target_prods if str(p.get("category") or "").strip() == primary_cat]
-            if same_cat:
-                target_prods = same_cat
+        if not keep_all_categories:
+            primary_cat = str(target_prods[0].get("category") or "").strip() if target_prods else ""
+            if primary_cat:
+                same_cat = [p for p in target_prods if str(p.get("category") or "").strip() == primary_cat]
+                if same_cat:
+                    target_prods = same_cat
         prod_promo_items: list[tuple[dict[str, Any], dict[str, Any]]] = []
         qty_notes: list[str] = []
         seen_qty_rules: set[tuple[int, int, str, str]] = set()
@@ -1287,7 +1301,7 @@ _POLICY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 
 def extract_policy_excerpt(
-    full_text: str, query_norm: str, max_chars: int = 700, reply_max_chars: int = 420
+    full_text: str, query_norm: str, max_chars: int = 750, reply_max_chars: int = 720
 ) -> tuple[str, str]:
     """Trích 1-2 đoạn chính sách khớp câu hỏi nhất (<= 700 ký tự) + câu gợi ý gọn <= 420 ký tự."""
     sections = [s.strip() for s in re.split(r"\n{2,}", full_text or "") if s.strip()]
@@ -1296,24 +1310,32 @@ def extract_policy_excerpt(
 
     # Với câu hỏi tổng quát về các cách thanh toán, ưu tiên tóm tắt đầy đủ
     # tất cả phương thức; chấm điểm từng đoạn riêng lẻ dễ bỏ sót Cách 3 (chuyển khoản).
-    asks_specific_payment = any(
+    asks_cod = any(
         re.search(rf"\b{re.escape(k)}\b", query_norm)
-        for k in ("chuyen khoan", "stk", "so tai khoan", "vietinbank", "cod", "tien mat")
+        for k in ("cod", "tien mat", "nhan hang tra", "tra tien mat")
     )
+    asks_transfer = any(
+        re.search(rf"\b{re.escape(k)}\b", query_norm)
+        for k in ("chuyen khoan", "stk", "so tai khoan", "vietinbank", "ma qr", "qr")
+    )
+    asks_specific_payment = (asks_cod or asks_transfer) and not (asks_cod and asks_transfer)
     asks_payment_methods = (
-        "thanh toan" in query_norm
+        ("thanh toan" in query_norm or (asks_cod and asks_transfer))
         and not asks_specific_payment
-        and any(
-            cue in query_norm
-            for cue in (
-                "hinh thuc",
-                "cach nao",
-                "nhung cach",
-                "bang cach",
-                "nhu the nao",
-                "the nao",
-                "ra sao",
-                "thanh toan sao",
+        and (
+            (asks_cod and asks_transfer)
+            or any(
+                cue in query_norm
+                for cue in (
+                    "hinh thuc",
+                    "cach nao",
+                    "nhung cach",
+                    "bang cach",
+                    "nhu the nao",
+                    "the nao",
+                    "ra sao",
+                    "thanh toan sao",
+                )
             )
         )
     )
@@ -1348,6 +1370,10 @@ def extract_policy_excerpt(
             if len(excerpt) > excerpt_budget:
                 excerpt = "\n".join(f"- {m}" for m in method_summaries)[:excerpt_budget]
             draft_lines = [f"Dạ hiện có {len(method_sections)} hình thức thanh toán ạ:"]
+            if re.search(r"\b(?:ma qr|qr|quet ma)\b", query_norm):
+                draft_lines = [
+                    "Dạ hiện trên khung chat bên em chưa xuất mã QR tự động ạ, nhưng anh/chị có thể chọn thanh toán COD khi nhận hàng hoặc chuyển khoản trước theo các hình thức sau:"
+                ]
             draft_lines.extend(f"- {m}" for m in method_summaries)
             draft = "\n".join(draft_lines)
             if len(draft) > reply_max_chars:
