@@ -356,6 +356,7 @@ def detect_out_of_catalog_query(
         ("rong nho muoi", "rong nho muoi", "rong nho muối", False),
         ("rong nho dong lanh", "rong nho dong lanh", "rong nho đông lạnh", False),
         ("rong nho say gion", "rong nho say gion", "rong nho sấy giòn", False),
+        ("mat ong", "mat ong", "mật ong", False),
     )
     has_yen_word = bool(re.search(r"\byen\b", norm))
     # Ngũ vị là nguyên liệu truyền thống của Chè Yến: không chặn oan hạt sen/táo đỏ/long nhãn/kỷ tử.

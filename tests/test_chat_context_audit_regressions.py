@@ -682,3 +682,53 @@ def test_lazy_human_typing_district_sku_shorthand_nudge_name_and_single_word_nam
     assert r_m["intent"] == "order_flow"
     assert st_m.get("step") == "phone"
     assert st_m.get("customer_name") == "minh"
+
+
+def test_stress_cycle7_invalid_qty_cancel_name_nudge_and_emoji(ctx_env):
+    """Cycle 7 regressions: 'đặt 0 hũ' & 'sửa thành -3 gói' bị chặn; 'hủy nữa nha' trên pending_cart hủy giỏ (không lưu làm tên); 'chốt luôn đi' không bị lưu làm tên; emoji-only & 'bye shop 👋' không rơi Hotline."""
+    client, db, _ = ctx_env
+    from app.order_flow import _looks_like_name
+
+    assert not _looks_like_name("chốt luôn đi")
+    assert not _looks_like_name("hủy nữa nha")
+    assert _looks_like_name("Nguyễn Gia Huy")
+
+    # 1. Đặt 0 hũ hoặc -5 gói bị chặn lịch sự
+    r0 = client.post("/api/chat", json={"user_id": "u_c7_q0", "message": "đặt 0 hũ yến chưng đường phèn 70ml"}).json()
+    assert "từ 1 trở lên" in r0["reply"].lower()
+    r_neg = client.post("/api/chat", json={"user_id": "u_c7_qneg", "message": "đặt -5 gói rong nho 100g"}).json()
+    assert "từ 1 trở lên" in r_neg["reply"].lower()
+
+    # 2. Sửa thành -3 gói giữa order_flow không được biến thành +3 gói
+    uid = "u_c7_mid"
+    client.post("/api/chat", json={"user_id": uid, "message": "đặt 2 gói rong nho 100g"})
+    client.post("/api/chat", json={"user_id": uid, "message": "Nguyễn Văn Hùng"})
+    r_mneg = client.post("/api/chat", json={"user_id": uid, "message": "sửa thành -3 gói đi"}).json()
+    assert "từ 1 trở lên" in r_mneg["reply"].lower()
+    assert (db.get_session(uid).get("order_state") or {}).get("quantity") == 2
+
+    # 3. 'hủy nữa nha' sau pending_cart phải hủy giỏ, không lưu làm customer_name
+    uid2 = "u_c7_huy"
+    client.post("/api/chat", json={"user_id": uid2, "message": "lấy 3 gói rong nho 100g"})
+    r_h = client.post("/api/chat", json={"user_id": uid2, "message": "hủy nữa nha"}).json()
+    assert "hủy" in r_h["reply"].lower()
+    assert not (db.get_session(uid2).get("order_state") or {}).get("customer_name")
+
+    # 4. Emoji-only & 'bye shop 👋' không rơi Hotline fallback
+    r_em = client.post("/api/chat", json={"user_id": "u_c7_em", "message": "😂😂😂🔥🔥🔥"}).json()
+    assert r_em["intent"] == "greeting_smalltalk"
+    r_bye = client.post("/api/chat", json={"user_id": "u_c7_bye", "message": "bye shop 👋"}).json()
+    assert r_bye["intent"] == "greeting_smalltalk"
+
+    # 5. Cycle 8: 'thêm 2 hộp mật ong rừng' giữa order_flow KHÔNG được tăng SL món hiện tại; 'bye e 👋' không bị lưu thành tên
+    assert not _looks_like_name("bye e 👋")
+    uid3 = "u_c8_ooc"
+    client.post("/api/chat", json={"user_id": uid3, "message": "đặt 2 gói rong nho 100g"})
+    client.post("/api/chat", json={"user_id": uid3, "message": "Nguyễn Văn Nam"})
+    client.post("/api/chat", json={"user_id": uid3, "message": "0988777666"})
+    r_ooc = client.post(
+        "/api/chat",
+        json={"user_id": uid3, "message": "thêm 2 hộp mật ong rừng vào đơn này luôn nhé"},
+    ).json()
+    assert (db.get_session(uid3).get("order_state") or {}).get("quantity") == 2
+    assert "mật ong" in r_ooc["reply"].lower() or "không bán" in r_ooc["reply"].lower() or "chưa kinh doanh" in r_ooc["reply"].lower()

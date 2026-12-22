@@ -1543,6 +1543,11 @@ class ChatEngine:
                 intent = "order_flow"
                 matched_level = "related"
                 mode_used = "deterministic_guardrail"
+            elif (ooc_mid := detect_out_of_catalog_query(text, products, identity)):
+                reply = ooc_mid + "\n\n" + side_question_reminder(order_state)
+                intent = "order_flow"
+                matched_level = "exact"
+                mode_used = "deterministic_guardrail"
             else:
                 # handle_order_step là nguồn sự thật duy nhất cho chọn SP, thêm/đổi món, cập nhật SL và điền liên hệ.
                 new_state, reply, order_saved = handle_order_step(
@@ -1668,8 +1673,20 @@ class ChatEngine:
                     norm_pc = normalize_text(text)
                     show_sku_pc = customer_wants_sku(text, norm_pc, products)
                     pending_upsell = order_state.get("pending_upsell")
+                    if (
+                        norm_pc in CANCEL_WORDS
+                        or any(w in norm_pc for w in CANCEL_SUBSTRINGS)
+                        or re.match(r"^(?:thoi\s+)?huy\b", norm_pc)
+                    ):
+                        order_state = {}
+                        reply = "Dạ em đã hủy giỏ hàng tạm ạ. Anh/chị cần xem thêm sản phẩm nào cứ nhắn em nhé!"
+                        intent = "order_flow"
+                        matched_level = "exact"
+                        mode_used = "deterministic_state_machine"
+                        pending_handled = True
                     _pc_qty_change = bool(
-                        "?" not in text
+                        not pending_handled
+                        and "?" not in text
                         and not is_promo_inquiry(text, norm_pc)
                         and (
                             (
@@ -1913,6 +1930,17 @@ class ChatEngine:
                     mode_used = "deterministic_guardrail"
                     cards = self._build_product_cards(offline_alts)
                     matched_prods = offline_alts
+                    _short_circuit = True
+
+                # Chặn số lượng đặt = 0 hoặc số âm (vd "đặt 0 hũ...", "đặt -5 gói...")
+                if not _short_circuit and re.search(
+                    r"(?:đặt|dat|lấy|lay|mua)\s+(?:-\s*\d+|0)\s*(?:hũ|hu|hộp|hop|gói|goi|lốc|loc|khay|chén|chen|thố|tho|chai|lon)\b",
+                    (text or "").lower(),
+                ):
+                    reply = "Dạ số lượng đặt cần từ 1 trở lên ạ. Anh/chị muốn đặt mấy sản phẩm để em hỗ trợ tính giá và lên đơn nhé!"
+                    intent = "order_flow"
+                    matched_level = "exact"
+                    mode_used = "deterministic_guardrail"
                     _short_circuit = True
 
                 # SKU code asked but not found in DB
@@ -3329,7 +3357,20 @@ class ChatEngine:
                                     and not is_polite_closing
                                     and len(re.findall(r"[a-z]{2,}", norm)) >= 2
                                 )
-                                if (
+                                if not norm and not confusion_hit and "?" not in text:
+                                    brand_lbl = brand_name or "DT Food — DT Group"
+                                    intent = "greeting_smalltalk"
+                                    mode_used = "deterministic_guardrail"
+                                    draft = f"Dạ em chào anh/chị ạ! Mình cần tư vấn sản phẩm hay đặt hàng của {brand_lbl} cứ nhắn em hỗ trợ ngay nhé!"
+                                elif is_polite_closing and not prev_was_handoff:
+                                    brand_lbl = brand_name or "DT Food — DT Group"
+                                    intent = "greeting_smalltalk"
+                                    mode_used = "deterministic_guardrail"
+                                    if re.search(r"\b(?:bye|tam biet)\b", norm):
+                                        draft = f"Dạ em chào tạm biệt anh/chị ạ! Khi nào cần xem sản phẩm hay đặt hàng của {brand_lbl}, mình cứ nhắn em hỗ trợ ngay nhé!"
+                                    else:
+                                        draft = f"Dạ em cảm ơn anh/chị ạ! Khi nào cần xem sản phẩm hay đặt hàng của {brand_lbl}, mình cứ nhắn em hỗ trợ ngay nhé!"
+                                elif (
                                     not confusion_hit
                                     and (not prev_was_fallback or is_polite_closing)
                                     and not prev_was_handoff

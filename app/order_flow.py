@@ -945,6 +945,12 @@ def _looks_like_name(text: str) -> bool:
         return False
     if re.search(r"\b(?:gui|giao|chuyen|trien)\s+(?:di|luon|nhanh)\b", norm):
         return False
+    if re.search(r"\bhuy\s+(?:don|di|nua|nha|nhe|luon|giup|ho)\b", norm):
+        return False
+    if re.search(r"\b(?:chot|dat|lay)\s+(?:luon|di|ngay|nhe|nha|giup|cho)\b", norm):
+        return False
+    if re.search(r"\b(?:bye|tam\s+biet|hello|hi|alo)\b", norm):
+        return False
     if re.search(r"\bmua\b", norm):
         return False
     if re.search(r"\bshop\b", norm) or norm.startswith(("khoan ", "khoan da", "cho hoi", "hoi ")):
@@ -1276,7 +1282,16 @@ def _try_mid_flow_edit(
         return None
 
     # 1. Cập nhật số lượng giữa chừng (không đụng tin nhắn chứa liên hệ đầy đủ).
-    qty = _extract_qty_from_text(raw)
+    if re.search(
+        r"(?:đổi|doi|sửa|sua|chỉnh|chinh|thành|thanh|số\s+lượng|so\s+luong)\b[^0-9\-]{0,12}(?:-\s*\d+|\b0\b)",
+        raw.lower(),
+    ):
+        return (
+            state,
+            "Dạ số lượng đặt cần từ 1 trở lên ạ.\n\n" + side_question_reminder(state),
+            None,
+        )
+    qty = None if re.search(r"-\s*\d", raw) else _extract_qty_from_text(raw)
     cur_qty = int(state.get("quantity") or 1)
     raw_low = raw.lower()
     is_abs_set = bool(re.search(r"\b(?:doi|sua|chinh)\s+(?:thanh|sang|lai|ve)\s+\d{1,3}\b", norm))
