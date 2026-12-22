@@ -160,6 +160,7 @@ _BENEFIT_RE = re.compile(
     r"|\bbo gi\b|\bgiup gi\b|\bco tot khong\b"
     r"|\bgiup ich\b|\bco ich\b|\bhuu ich\b|\bbo duong\b|\bdinh duong\b"
     r"|\btot nhu the nao\b|\btot the nao\b"
+    r"|\bcho lan da\b|\bdep da\b|\bcham soc da\b|\bduong da\b"
 )
 _SUITABILITY_RE = re.compile(
     r"(?:tai sao|vi sao|sao).*(?:phu hop|nen dung|tot|hop)"
