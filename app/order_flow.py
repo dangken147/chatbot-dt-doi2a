@@ -45,10 +45,14 @@ STRICT_CONFIRM_EXACT = {
     "duoc em",
     "duoc nhe",
     "chot",
+    "chot di",
+    "ok chot di",
     "chot don",
     "xac nhan",
     "dong y",
     "dat luon",
+    "ok dung het roi",
+    "dung het roi",
     "uk",
     "uh",
     "uhm",
@@ -565,6 +569,10 @@ def _extract_phone(text: str) -> str | None:
         no_acc,
         flags=re.IGNORECASE,
     )
+    # Ưu tiên bắt 10 chữ số liên tiếp trước để không gộp SĐT với số nhà kế bên ("0901234567 12 Le Loi")
+    m_direct = re.search(r"(?<!\d)(0\d{9})(?!\d)", cleaned)
+    if m_direct:
+        return m_direct.group(1)
     m = re.search(r"(?<!\d)(0\d{9})(?!\d)", re.sub(r"[\s\.\-\(\)]", "", cleaned))
     return m.group(1) if m else None
 
@@ -622,11 +630,10 @@ _ADDRESS_ESCAPE_RE = re.compile(
 _WARD_RE = re.compile(
     r"(?<![A-Za-zÀ-ỹĐđ])(?:"
     r"(?:phường|phuong|xã|xa|thị\s+trấn|thi\s+tran|quận|quan|huyện|huyen|"
-    r"thị\s+xã|thi\s+xa)"
-    r"|[pqh]\s*\d"
-    r"|(?:tt|tx)\s*\."
-    r"|[pqh]\s*\."
-    r")\s*[A-Za-zÀ-ỹĐđ0-9][A-Za-zÀ-ỹĐđ0-9\s\-]{0,30}",
+    r"thị\s+xã|thi\s+xa)\s*[A-Za-zÀ-ỹĐđ0-9][A-Za-zÀ-ỹĐđ0-9\s\-]{0,30}"
+    r"|[pqh]\s*\d{1,2}(?:\s*[A-Za-zÀ-ỹĐđ0-9][A-Za-zÀ-ỹĐđ0-9\s\-]{0,20})?"
+    r"|(?:tt|tx|[pqh])\s*\.\s*[A-Za-zÀ-ỹĐđ0-9][A-Za-zÀ-ỹĐđ0-9\s\-]{0,30}"
+    r")",
     re.IGNORECASE,
 )
 
@@ -792,7 +799,7 @@ def _merge_address_input(
     district_complete = bool(
         parts.get("detail")
         and parts.get("ward")
-        and re.search(r"\b(?:quan|huyen)\b", norm_raw)
+        and re.search(r"\b(?:quan|huyen|q\d{1,2})\b", norm_raw)
     )
     is_complete = (
         bool(parts.get("city")) and bool(parts.get("detail") or parts.get("ward"))
@@ -1236,12 +1243,21 @@ def _extract_name_and_address(text: str) -> tuple[str | None, str | None]:
         cand = re.sub(r"^(?:mình|minh|em|tôi|toi|anh|chị|chi)\s*(?:là|la)\s*", "", cand, flags=re.IGNORECASE).strip(" ,.-")
         if _looks_like_name(cand):
             name = cand
+    # if no explicit addr marker, try to take text after phone as address BEFORE short-name fallback
+    if not addr and phone:
+        after = raw
+        after = re.sub(r".*?" + re.escape(phone), "", after, count=1, flags=re.IGNORECASE).strip(" ,.-")
+        after = re.sub(r"^(?:địa\s*chỉ|dia\s*chi|dc|đ/c)\s*[:\-]?\s*", "", after, flags=re.IGNORECASE).strip(" ,.-")
+        if len(after) >= 8 and re.search(r"\d", after):
+            addr = after
     if not name and "?" not in raw:
         # first segment before comma/phone (chỉ khi không phải câu hỏi ngang)
         first = re.split(r"[,|\n]", raw)[0].strip()
+        if phone and phone in first:
+            first = first.split(phone, 1)[0].strip(" ,.-")
         first = re.split(r"\b(?:sđt|sdt|phone|điện\s*thoại|dien\s*thoai)\b", first, maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,.-")
         first = re.sub(
-            r"^(?:người\s+nhận|nguoi\s+nhan|tên\s+người\s+nhận|ten\s+nguoi\s+nhan)\s*(?:là|la|:|\-)?\s*",
+            r"^(?:gửi\s+về|gui\s+ve|giao\s+về|giao\s+ve|ship\s+về|ship\s+ve|ship\s+qua|người\s+nhận|nguoi\s+nhan|tên\s+người\s+nhận|ten\s+nguoi\s+nhan)\s*(?:là|la|:|\-)?\s*",
             "",
             first,
             flags=re.IGNORECASE,
@@ -1257,15 +1273,13 @@ def _extract_name_and_address(text: str) -> tuple[str | None, str | None]:
         cand_short = re.sub(r"\s+", " ", stripped_phone).strip(" ,.-:")
         if cand_short and 1 <= len(cand_short.split()) <= 3 and _looks_like_name(cand_short):
             name = cand_short
-    # if no explicit addr marker but there is a comma-separated chunk that looks like address
-    if not addr:
-        # try to take text after phone as address
-        if phone:
-            after = raw
-            after = re.sub(r".*?" + re.escape(phone), "", after, count=1, flags=re.IGNORECASE).strip(" ,.-")
-            after = re.sub(r"^(?:địa\s*chỉ|dia\s*chi|dc|đ/c)\s*[:\-]?\s*", "", after, flags=re.IGNORECASE).strip(" ,.-")
-            if len(after) >= 8 and after != name:
-                addr = after
+    # Fallback addr after phone (không bắt buộc có số nhà nếu không trùng tên)
+    if not addr and phone:
+        after = raw
+        after = re.sub(r".*?" + re.escape(phone), "", after, count=1, flags=re.IGNORECASE).strip(" ,.-")
+        after = re.sub(r"^(?:địa\s*chỉ|dia\s*chi|dc|đ/c)\s*[:\-]?\s*", "", after, flags=re.IGNORECASE).strip(" ,.-")
+        if len(after) >= 8 and after != name:
+            addr = after
     return name, addr
 
 
@@ -1538,9 +1552,17 @@ def handle_order_step(
     upsell_res = _try_handle_pending_upsell(text, norm, state, promotions)
     if upsell_res is not None:
         return upsell_res
+    # Nếu đang có >= 2 món và khách chỉ đòi bỏ 1 món cụ thể ("thôi không lấy thạch thanh nữa"), không hủy cả đơn.
+    _is_single_item_remove_in_multi = bool(
+        len(state.get("items") or []) >= 2
+        and not re.search(r"\b(?:huy don|huy het|khong dat nua|bo het)\b", norm)
+        and parse_product_change(text, products) is not None
+    )
     if (
-        norm in CANCEL_WORDS or any(w in norm for w in CANCEL_SUBSTRINGS)
-    ) and not address_skip:
+        (norm in CANCEL_WORDS or any(w in norm for w in CANCEL_SUBSTRINGS))
+        and not address_skip
+        and not _is_single_item_remove_in_multi
+    ):
         return {}, "Dạ em đã hủy thao tác đặt đơn ạ. Anh/chị cần hỗ trợ thêm cứ nhắn em nhé!", None
 
     if state.get("step") == "choose_product":

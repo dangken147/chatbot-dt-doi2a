@@ -144,6 +144,8 @@ def _is_casual_smalltalk_turn(text: str, norm: str) -> bool:
         return False
     if _FACTUAL_OR_BUSINESS_FALLBACK_RE.search(n):
         return False
+    if re.search(r"\b(?:tu van|goi y|the nao|ra sao|kieu gi|muon tim|hoi chut|huy|cao qua|dat qua|mac qua)\b", n):
+        return False
     # Chặn câu hỏi có/không hoặc câu hỏi đuôi "hả em / à em / sao em" (trừ hỏi thăm xã giao như "rảnh k", "khỏe không").
     if (
         _GENERIC_YESNO_Q_RE.search(n)
@@ -1688,6 +1690,25 @@ class ChatEngine:
                         matched_level = "exact"
                         mode_used = "deterministic_state_machine"
                         pending_handled = True
+                    # Hỏi tổng tiền giỏ tạm ("tong bn", "tong cong bao nhieu") -> trả đúng giỏ đang có, không rơi QA/fallback.
+                    if not pending_handled and re.search(
+                        r"^(?:ua\s+)?(?:tong|tong cong|tong tien|het)\s*(?:bn|bao nhieu|nhieu)(?:\s+(?:roi|e|em|shop|a))?$",
+                        norm_pc,
+                    ):
+                        cart_calc = calculate_cart(
+                            pending_items, raw_text=text, promotions=promotions
+                        )
+                        reply = self._format_cart_reply(
+                            cart_calc, show_sku=show_sku_pc, pronoun=customer_pronoun
+                        )
+                        intent = "hard_pricing_cart"
+                        matched_level = "exact"
+                        mode_used = "deterministic_pricing"
+                        cards = self._build_product_cards(
+                            [it["product"] for it in pending_items]
+                        )
+                        last_products = [it["product"]["sku"] for it in pending_items[:6]]
+                        pending_handled = True
                     _pc_qty_change = bool(
                         not pending_handled
                         and "?" not in text
@@ -1698,7 +1719,7 @@ class ChatEngine:
                                 and re.search(r"\b(?:len\s+luon|len\s+\d{1,3}|them\s+\d{1,3})\b", norm_pc)
                             )
                             or (
-                                len(pending_items) == 1
+                                len(pending_items) >= 1
                                 and re.search(
                                     r"\b(?:doi|sua|chinh)\s+(?:thanh|sang|lai|ve)\s+\d{1,3}\b"
                                     r"|\b(?:lay\s+)?(?:them|bot|bo)\s+\d{1,3}\b",
@@ -1708,28 +1729,26 @@ class ChatEngine:
                         )
                     )
                     if _pc_qty_change:
-                        cur_qty = int(pending_items[0]["qty"])
-                        m_abs = re.search(
-                            r"\b(?:(?:doi|sua|chinh)\s+(?:thanh|sang|lai|ve)|len(?:\s+luon)?)\s+(\d{1,3})\b",
-                            norm_pc,
-                        )
-                        m_con = re.search(r"\bcon\s+(\d{1,3})\b", norm_pc)
-                        m_rel_add = re.search(r"\bthem\s+(\d{1,3})\b", norm_pc)
-                        m_rel_sub = re.search(r"\b(?:bot|bo)\s+(\d{1,3})\b", norm_pc)
-                        if m_con:
-                            new_qty = int(m_con.group(1))
-                        elif m_abs:
-                            new_qty = int(m_abs.group(1))
-                        elif m_rel_add:
-                            new_qty = min(500, cur_qty + int(m_rel_add.group(1)))
-                        elif m_rel_sub:
-                            new_qty = max(1, cur_qty - int(m_rel_sub.group(1)))
-                        elif isinstance(pending_upsell, dict):
-                            new_qty = int(pending_upsell.get("target_qty") or 0)
-                        else:
-                            new_qty = 0
-                        if 1 <= new_qty <= 500 and new_qty != cur_qty:
-                            pending_items[0]["qty"] = new_qty
+                        # Nếu khách nói "them 1 rong nho nua" / "them 3 thach rong nho" (có tên sản phẩm KHÁC trong catalog),
+                        # cộng thêm món mới vào giỏ tạm thay vì cộng nhầm số lượng vào món cũ.
+                        added_other = False
+                        if re.search(r"\bthem\s+\d{1,3}\b", norm_pc):
+                            extra_items = parse_cart_items(text, products)
+                            existing_skus = {it["product"]["sku"] for it in pending_items}
+                            new_distinct = [
+                                ex for ex in extra_items if ex["product"]["sku"] not in existing_skus
+                            ]
+                            if not new_distinct:
+                                m_add_q = re.search(r"\bthem\s+(\d{1,3})\b", norm_pc)
+                                scored_add, lv_add = match_products_with_scores(text, products, limit=2)
+                                if m_add_q and scored_add and lv_add in {"exact", "expanded", "related"}:
+                                    cand_add = scored_add[0][0]
+                                    if cand_add["sku"] not in existing_skus:
+                                        new_distinct = [{"product": cand_add, "qty": int(m_add_q.group(1))}]
+                            if new_distinct:
+                                pending_items.extend(new_distinct)
+                                added_other = True
+                        if added_other:
                             cart_calc = calculate_cart(
                                 pending_items, raw_text=text, promotions=promotions
                             )
@@ -1738,16 +1757,6 @@ class ChatEngine:
                                 for it in pending_items
                             ]
                             order_state.pop("pending_upsell", None)
-                            _hot_offer2 = next(
-                                (
-                                    o
-                                    for o in (cart_calc.get("upsell_offers") or [])
-                                    if o.get("is_hot")
-                                ),
-                                None,
-                            )
-                            if _hot_offer2:
-                                order_state["pending_upsell"] = _hot_offer2
                             reply = self._format_cart_reply(
                                 cart_calc, show_sku=show_sku_pc, pronoun=customer_pronoun
                             )
@@ -1759,6 +1768,58 @@ class ChatEngine:
                             )
                             last_products = [it["product"]["sku"] for it in pending_items[:6]]
                             pending_handled = True
+                        else:
+                            cur_qty = int(pending_items[0]["qty"])
+                            m_abs = re.search(
+                                r"\b(?:(?:doi|sua|chinh)\s+(?:thanh|sang|lai|ve)|len(?:\s+luon)?)\s+(\d{1,3})\b",
+                                norm_pc,
+                            )
+                            m_con = re.search(r"\bcon\s+(\d{1,3})\b", norm_pc)
+                            m_rel_add = re.search(r"\bthem\s+(\d{1,3})\b", norm_pc)
+                            m_rel_sub = re.search(r"\b(?:bot|bo)\s+(\d{1,3})\b", norm_pc)
+                            if m_con:
+                                new_qty = int(m_con.group(1))
+                            elif m_abs:
+                                new_qty = int(m_abs.group(1))
+                            elif m_rel_add:
+                                new_qty = min(500, cur_qty + int(m_rel_add.group(1)))
+                            elif m_rel_sub:
+                                new_qty = max(1, cur_qty - int(m_rel_sub.group(1)))
+                            elif isinstance(pending_upsell, dict):
+                                new_qty = int(pending_upsell.get("target_qty") or 0)
+                            else:
+                                new_qty = 0
+                            if 1 <= new_qty <= 500 and new_qty != cur_qty:
+                                pending_items[0]["qty"] = new_qty
+                                cart_calc = calculate_cart(
+                                    pending_items, raw_text=text, promotions=promotions
+                                )
+                                order_state["pending_cart"] = [
+                                    {"sku": it["product"]["sku"], "qty": int(it["qty"])}
+                                    for it in pending_items
+                                ]
+                                order_state.pop("pending_upsell", None)
+                                _hot_offer2 = next(
+                                    (
+                                        o
+                                        for o in (cart_calc.get("upsell_offers") or [])
+                                        if o.get("is_hot")
+                                    ),
+                                    None,
+                                )
+                                if _hot_offer2:
+                                    order_state["pending_upsell"] = _hot_offer2
+                                reply = self._format_cart_reply(
+                                    cart_calc, show_sku=show_sku_pc, pronoun=customer_pronoun
+                                )
+                                intent = "hard_pricing_cart"
+                                matched_level = "exact"
+                                mode_used = "deterministic_pricing"
+                                cards = self._build_product_cards(
+                                    [it["product"] for it in pending_items]
+                                )
+                                last_products = [it["product"]["sku"] for it in pending_items[:6]]
+                                pending_handled = True
                     is_standalone_name_for_pending = False
                     _single_word_non_names = {
                         "anh", "chi", "em", "shop", "admin", "bot", "alo", "hello", "hi", "bye",
@@ -1798,8 +1859,17 @@ class ChatEngine:
                             and not _pc_route.get("products")
                         ):
                             is_standalone_name_for_pending = True
+                    _is_postpone_pending = bool(
+                        re.search(r"\b(?:lat|de sau|hoi lai|nhan dia chi sau|nhan sau|tinh sau)\b", norm_pc)
+                    )
                     if pending_handled:
                         pass
+                    elif _is_postpone_pending:
+                        reply = "Dạ vâng ạ, anh/chị cứ hỏi lại thoải mái rồi khi nào chốt nhắn em lên đơn ngay nhé!"
+                        intent = "greeting_smalltalk"
+                        matched_level = "exact"
+                        mode_used = "deterministic_guardrail"
+                        pending_handled = True
                     elif norm_pc in PENDING_CART_CONFIRM_EXACT or bool(
                         re.fullmatch(
                             r"(?:ok\s+)?(?:len don|dat don|chot don|dat hang|dat giup|len don giup|chot giup)"
@@ -2905,9 +2975,17 @@ class ChatEngine:
                             f"Anh/chị nhắn giúp em sản phẩm muốn đặt kèm địa chỉ cụ thể{hot_part} để nhân viên báo đúng phí ship nhé!"
                         )
                     elif re.search(r"\b(?:re nhat|gia re nhat|gia thap nhat|it tien nhat)\b", norm) and products:
-                        pool_cheap = [
-                            p for p in products if int(p.get("retail_price") or 0) > 0
+                        by_sku_ch = {p["sku"]: p for p in products}
+                        recalled_ch = [
+                            by_sku_ch[s]
+                            for s in last_products
+                            if s in by_sku_ch and int(by_sku_ch[s].get("retail_price") or 0) > 0
                         ]
+                        pool_cheap = (
+                            recalled_ch
+                            if len(recalled_ch) >= 2
+                            else [p for p in products if int(p.get("retail_price") or 0) > 0]
+                        )
                         pool_cheap.sort(key=lambda x: (int(x["retail_price"]), x.get("stt", 0)))
                         top_cheap = pool_cheap[:3]
                         matched_prods = top_cheap
@@ -3361,6 +3439,7 @@ class ChatEngine:
                                     and not is_polite_closing
                                     and len(re.findall(r"[a-z]{2,}", norm)) >= 2
                                 )
+                                reply = ""
                                 if not norm and not confusion_hit and "?" not in text:
                                     brand_lbl = brand_name or "DT Food — DT Group"
                                     intent = "greeting_smalltalk"
@@ -3538,7 +3617,8 @@ class ChatEngine:
                                             f"{tail}"
                                         )
                                     mode_used = "deterministic_fallback"
-                                reply = draft
+                                if not reply:
+                                    reply = draft
 
                 if matched_prods:
                     # Nếu khách chỉ hỏi chi tiết 1 mẫu theo số thứ tự ("mẫu thứ 2 có vị gì?") từ danh sách cũ,

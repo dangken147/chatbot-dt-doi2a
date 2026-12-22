@@ -228,7 +228,13 @@ AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
     ),
     "nguoi lon tuoi": (
         "nguoi lon tuoi",
+        "nguoi cao tuoi",
+        "ng gia",
         "ong ba",
+        "ong noi",
+        "ba noi",
+        "ong ngoai",
+        "ba ngoai",
         "bo me",
         "cha me",
         "nguoi gia",
@@ -236,6 +242,21 @@ AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
         "60 tuoi",
         "70 tuoi",
         "80 tuoi",
+        "70t",
+        "80t",
+    ),
+    "boi bo": (
+        "boi bo",
+        "sau sinh",
+        "me sau sinh",
+        "moi om day",
+        "phuc hoi",
+        "tap gym",
+        "hoc sinh",
+    ),
+    "gia dinh": (
+        "gia dinh",
+        "ca nha",
     ),
     "nguoi lon": (
         "nguoi lon",
@@ -582,8 +603,10 @@ def detect_inferred_audiences(norm: str) -> set[str]:
     }
     if re.search(r"\b(?:[1-9]|1[0-2])\s*tuoi\b", norm):
         inferred.add("tre em")
-    if re.search(r"\b(?:5[5-9]|[6-9]\d|100)\s*tuoi\b", norm):
+    if re.search(r"\b(?:5[5-9]|[6-9]\d|100)\s*(?:tuoi|t)\b", norm):
         inferred.add("nguoi lon tuoi")
+    if "nguoi lon tuoi" in inferred:
+        inferred.discard("nguoi lon")
     return inferred
 
 

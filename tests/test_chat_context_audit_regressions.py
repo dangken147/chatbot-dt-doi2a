@@ -763,3 +763,43 @@ def test_case_28_chau_5_tuoi_and_followup_khong_co_mau_cho_chau(ctx_env):
     assert r2["intent"] == "product_price_recommend"
     assert r2["intent"] != "greeting_smalltalk"
     assert "trẻ em" in r2["reply"].lower()
+
+
+def test_subagent_redteam_structural_fixes(ctx_env):
+    """Red-team & Code Auditor regressions: (1) thêm món khác vào pending_cart phải append SKU mới, không cộng vào món cũ; (2) 'tong bn' trên pending_cart trả đúng tổng giỏ; (3) 'lát nhắn địa chỉ sau' không ép vào order_flow; (4) _extract_name_and_address bóc đủ 'Anh Nam 0901234567 12 Le Loi Q1 HCM' và 'gửi về cô Hoa...'; (5) _WARD_RE khớp '12 Lê Lợi, P5, Q1'; (6) detect_inferred_audiences không rò 'nguoi lon' khi có 'nguoi lon tuoi'."""
+    client, db, _ = ctx_env
+    from app.matcher import detect_inferred_audiences, normalize_text
+    from app.order_flow import _extract_address_parts, _extract_name_and_address
+
+    # 1. Audience bleed guard
+    aud = detect_inferred_audiences(normalize_text("yến cho người lớn tuổi"))
+    assert "nguoi lon tuoi" in aud and "nguoi lon" not in aud
+
+    # 2. Address & Name extraction on lazy unpunctuated / 'gửi về' messages
+    n1, a1 = _extract_name_and_address("Anh Nam 0901234567 12 Le Loi Q1 HCM")
+    assert n1 == "Anh Nam" and a1 and "12 Le Loi Q1 HCM" in a1
+    n2, _ = _extract_name_and_address("gửi về cô Hoa, 128 Lê Duẩn, Hải Châu, Đà Nẵng, số mẹ e là 0987654321")
+    assert n2 == "cô Hoa"
+    parts = _extract_address_parts("12 Lê Lợi, P5, Q1")
+    assert parts.get("ward")
+
+    # 3. Thêm món KHÁC vào pending_cart phải cộng thêm món mới + 'tong bn' trả đúng tổng 2 món
+    uid = "u_rt_multi"
+    client.post("/api/chat", json={"user_id": uid, "message": "lấy 2 hũ yến chưng đường phèn 70ml"})
+    r_add = client.post("/api/chat", json={"user_id": uid, "message": "them 1 goi rong nho 100g nua"}).json()
+    assert r_add["intent"] == "hard_pricing_cart"
+    pc = (db.get_session(uid).get("order_state") or {}).get("pending_cart") or []
+    assert len(pc) == 2
+    assert {it["sku"] for it in pc} == {"DT-YDP70", "RN-100G"}
+
+    r_tot = client.post("/api/chat", json={"user_id": uid, "message": "tong bn"}).json()
+    assert r_tot["intent"] == "hard_pricing_cart"
+    assert "177.000" in r_tot["reply"]
+
+    # 4. 'lát e hỏi lại rồi nhắn địa chỉ sau' không ép mở order_flow
+    r_post = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "ừ có gì lát e hỏi lại bà rồi e nhắn địa chỉ sau nhé"},
+    ).json()
+    assert not (db.get_session(uid).get("order_state") or {}).get("active")
+    assert "họ tên người nhận" not in r_post["reply"].lower()
