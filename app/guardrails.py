@@ -1387,17 +1387,18 @@ def extract_policy_excerpt(
     picked: list[str] = []
     total_len = 0
     for score, _, sec in scored:
-        if picked and score == 0:
+        if picked and score == 0 and not picked[0].rstrip().endswith(":"):
             break
         if not picked:
             picked.append(sec[:max_chars])
             total_len = len(picked[0])
-        elif len(picked) < 2 and total_len + 2 + len(sec) <= max_chars:
+        elif len(picked) < 4 and total_len + 2 + len(sec) <= max_chars:
             picked.append(sec)
             total_len += 2 + len(sec)
 
     excerpt = "\n\n".join(picked)
-    raw_lines = [ln.strip() for ln in picked[0].splitlines() if ln.strip()]
+    source_for_draft = "\n".join(picked) if (len(picked) > 1 and picked[0].rstrip().endswith(":")) else picked[0]
+    raw_lines = [ln.strip() for ln in source_for_draft.splitlines() if ln.strip()]
     if raw_lines:
         head_clean = re.sub(r"^(?:[a-zA-Z0-9]+[.)]\s+)", "", raw_lines[0]).strip()
         if len(raw_lines) > 1:
@@ -1414,7 +1415,13 @@ def extract_policy_excerpt(
         draft_body = first_clean
     else:
         draft_body = first_clean[: reply_max_chars - 12].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
-    draft = draft_body if draft_body.startswith("Dạ") else f"Dạ về {draft_body}"
+    if re.search(r"\b(?:ma qr|qr|quet ma)\b", query_norm) and "thanh toan" in normalize_text(full_text):
+        draft = (
+            "Dạ hiện trên khung chat bên em chưa xuất mã QR tự động ạ, nhưng anh/chị có thể thanh toán theo các hình thức sau:\n"
+            + draft_body
+        )
+    else:
+        draft = draft_body if draft_body.startswith("Dạ") else f"Dạ về {draft_body}"
     return excerpt, draft
 
 

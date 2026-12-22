@@ -921,3 +921,17 @@ def test_case_31_skin_benefit_honest_disclaimer_and_no_robotic_repeat(ctx_env):
     assert r2["intent"] == "product_price_recommend"
     assert "không bán mỹ phẩm" in r2["reply"].lower()
     assert r2["reply"] != r1["reply"]
+
+
+def test_case_33_qr_payment_policy_draft_not_truncated_at_colon(ctx_env):
+    """Case #33: Hỏi 'bên mình có thanh toán bằng mã QR kh e' không bị cắt cụt sau dấu ':' mà trả lời rõ chưa xuất QR tự động + các hình thức thanh toán."""
+    client, _db, _ = ctx_env
+    r = client.post(
+        "/api/chat",
+        json={"user_id": "case33_qr", "message": "bên mình có thanh toán bằng mã QR kh e"},
+    ).json()
+    assert r["intent"] == "policy_thanh_toan"
+    low = r["reply"].lower()
+    assert "qr" in low
+    assert "cách 1" in low or "cod" in low or "chuyển khoản" in low
+    assert not r["reply"].rstrip().endswith(":")
