@@ -1756,10 +1756,16 @@ class ChatEngine:
                     norm_pc = normalize_text(text)
                     show_sku_pc = customer_wants_sku(text, norm_pc, products)
                     pending_upsell = order_state.get("pending_upsell")
+                    is_pc_upsell_decline = bool(
+                        pending_upsell and is_upsell_decline(norm_pc, pending_upsell)
+                    )
                     if (
-                        norm_pc in CANCEL_WORDS
-                        or any(w in norm_pc for w in CANCEL_SUBSTRINGS)
-                        or re.match(r"^(?:thoi\s+)?huy\b", norm_pc)
+                        not is_pc_upsell_decline
+                        and (
+                            norm_pc in CANCEL_WORDS
+                            or any(w in norm_pc for w in CANCEL_SUBSTRINGS)
+                            or re.match(r"^(?:thoi\s+)?huy\b", norm_pc)
+                        )
                     ):
                         order_state = {}
                         reply = "Dạ em đã hủy giỏ hàng tạm ạ. Anh/chị cần xem thêm sản phẩm nào cứ nhắn em nhé!"
@@ -1767,9 +1773,9 @@ class ChatEngine:
                         matched_level = "exact"
                         mode_used = "deterministic_state_machine"
                         pending_handled = True
-                    # Hỏi tổng tiền giỏ tạm ("tong bn", "tong cong bao nhieu") -> trả đúng giỏ đang có, không rơi QA/fallback.
+                    # Hỏi tổng tiền giỏ tạm ("tong bn", "tong bn v e", "tong cong bao nhieu") -> trả đúng giỏ đang có, không rơi QA/fallback.
                     if not pending_handled and re.search(
-                        r"^(?:ua\s+)?(?:tong|tong cong|tong tien|het)\s*(?:bn|bao nhieu|nhieu)(?:\s+(?:roi|e|em|shop|a))?$",
+                        r"^(?:ua\s+)?(?:tong|tong cong|tong tien|het)\s*(?:bn|bao nhieu|nhieu)(?:\s+(?:roi|v|vay|the|z|nhi|e|em|shop|a|ad|b|ban)){0,4}$",
                         norm_pc,
                     ):
                         cart_calc = calculate_cart(

@@ -305,7 +305,13 @@ def parse_cart_items(
     by_sku = {p["sku"].upper(): p for p in products}
     sku_keys_desc = sorted(by_sku.keys(), key=len, reverse=True)
 
-    segments = re.split(r"\+|,|(?:\bva\b)|(?:\bvoi\b)|(?:\bcung\b)", norm)
+    # Tách theo '+' và ',' TRƯỚC normalize_text (vì normalize_text xóa dấu câu '+' và ',')
+    segments: list[str] = []
+    for raw_part in re.split(r"\+|,", text):
+        part_norm = normalize_text(raw_part)
+        if not part_norm:
+            continue
+        segments.extend(re.split(r"(?:\bva\b)|(?:\bvoi\b)|(?:\bcung\b)", part_norm))
     found: list[dict[str, Any]] = []
     seen_skus: set[str] = set()
 

@@ -1061,3 +1061,39 @@ def test_golden_r2_structural_fixes_all_assertion_specs(ctx_env):
     assert r_vat2["intent"] == "policy_thanh_toan"
     assert "thuế suất" in r_vat2["reply"].lower()
     assert "3 ha" not in r_vat2["reply"].lower()
+
+
+def test_golden_r3_structural_fixes_all_assertion_specs(ctx_env):
+    """Golden-Reply Red-Team R3 (R3-E1..E5): tách dấu '+' trong parse_cart_items, 'tổng bn v e' giữ pending_cart, chặn 'ok tks e nha' làm tên, xác nhận 'ok chốt giúp a nha'."""
+    from app.pricing import parse_cart_items
+
+    client, db, _ = ctx_env
+    prods = db.get_all_products()
+
+    # R3-E1: '+' tách đúng 2 món thay vì bị normalize_text nuốt
+    cart = parse_cart_items("lấy 5 hũ DTNest yến chưng đường phèn + 2 gói rong nho tách nước Okinawa 100g", prods)
+    assert len(cart) == 2
+    qtys = {it["product"]["sku"]: it["qty"] for it in cart}
+    assert qtys.get("DT-YDP70") == 5
+    assert qtys.get("RN-100G") == 2
+
+    # R3-E2 & R3-E3: 'tổng bn v e' trả đúng tổng giỏ đang có, không rơi QA nhà máy 3 ha
+    uid = "r3_multi_total"
+    r1 = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "lấy 5 hũ DTNest yến chưng đường phèn + 2 gói rong nho tách nước Okinawa 100g"},
+    ).json()
+    assert "404.000đ" in r1["reply"]
+    r2 = client.post("/api/chat", json={"user_id": uid, "message": "tổng bn v e"}).json()
+    assert "404.000đ" in r2["reply"]
+    assert "3 ha" not in r2["reply"].lower()
+
+    # R3-E4: 'ok tks e nha' không bao giờ được coi là họ tên
+    assert _looks_like_name("ok tks e nha") is False
+
+    # R3-E5: 'ok chốt giúp a nha' xác nhận chốt đơn thành công ở step=confirm
+    uid_cf = "r3_confirm_giup"
+    client.post("/api/chat", json={"user_id": uid_cf, "message": "đặt 1 gói rong nho tách nước Okinawa 100g"})
+    client.post("/api/chat", json={"user_id": uid_cf, "message": "Tuấn 0933445566 88 lê lợi đà nẵng"})
+    r_cf = client.post("/api/chat", json={"user_id": uid_cf, "message": "ok chốt giúp a nha"}).json()
+    assert "đã tiếp nhận đơn hàng" in r_cf["reply"].lower()

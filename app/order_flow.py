@@ -942,7 +942,7 @@ def _looks_like_name(text: str) -> bool:
     if re.search(r"(?:^|\s)(?:khong|ko|chua|ha|nhi|nao)\s*$", norm):
         return False
     if re.search(
-        r"\b(?:suy nghi|de minh|de anh|de chi|cam on|cam on em|chua can|khong can|hoi dat|dat qua|de sau|chua mua|khong mua|thoi nhe|khong sao)\b",
+        r"\b(?:suy nghi|de minh|de anh|de chi|cam on|cam on em|tks|thanks|thank you|ok|oke|okay|chua can|khong can|hoi dat|dat qua|de sau|chua mua|khong mua|thoi nhe|khong sao)\b",
         norm,
     ):
         return False
@@ -2024,7 +2024,7 @@ def handle_order_step(
         has_negative_or_edit = bool(re.search(r"\b(?:khong|ko|chua|sua|doi|nham|sai|them|bot)\b", norm))
         is_confirmed = not has_negative_or_edit and (
             norm in STRICT_CONFIRM_EXACT
-            or bool(re.search(r"\b(?:xac nhan|dong y|chot don|dat luon)\b", norm))
+            or bool(re.search(r"\b(?:xac nhan|dong y|chot\s+(?:don|giup|gium|dum|luon|di|nha|nhe)|dat luon)\b", norm))
         )
         if is_confirmed:
             items = state.get("items") or []
