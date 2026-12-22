@@ -141,6 +141,13 @@ OFF_TOPIC_KEYWORDS = [
     "co don",
     "rot mon",
     "truot mon",
+    "viet tho",
+    "lam tho",
+    "viet van",
+    "giai toan",
+    "lam bai tap",
+    "ke chuyen cuoi",
+    "viet code",
 ]
 
 ORDER_TRIGGER_KEYWORDS = [
@@ -927,7 +934,10 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             }
 
     # 4. Bẫy ngoài lề đời thường (quét toàn bộ qa_list để khớp cả nhóm Tán gẫu không gắn is_trap)
-    if kw := _has_any(norm, OFF_TOPIC_KEYWORDS):
+    kw = _has_any(norm, OFF_TOPIC_KEYWORDS)
+    if not kw and re.search(r"\b(?:viet|lam|sang tac)\b(?:\s+\w+){0,4}\s+\b(?:tho|bai tho|bai van|code|van)\b", norm):
+        kw = "creative_off_topic"
+    if kw:
         qa_match, qa_level, _ = match_qa_3_levels(text, qa_list)
         return {
             "branch": "trap_off_topic",

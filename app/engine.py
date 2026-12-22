@@ -108,11 +108,18 @@ _EXPLICIT_PROMO_CLAIM_RE = re.compile(
 )
 _FACTUAL_OR_BUSINESS_FALLBACK_RE = re.compile(
     r"\b(?:la gi|o dau|bao nhieu|khi nao|nhu the nao|tai sao|vi sao|co ban|co ship|"
-    r"co giao|loai nao|mau nao|san pham nao|giay to|thu tuc|dieu khoan|hop dong|"
+    r"co giao|loai nao|mau nao|san pham nao|cai nao|mon nao|vi nao|cho nao|"
+    r"may gio|may ngay|may tuoi|may loai|bao lau|"
+    r"duoc khong|duoc kh|duoc k|dc khong|dc kh|dc k|an duoc|uong duoc|dung duoc|"
+    r"xuat xu|thanh phan|nguon goc|han su dung|bao quan|cach dung|cach an|cach nau|"
+    r"tuyen dung|ung tuyen|xin viec|ke toan|nhan su|"
+    r"giay to|thu tuc|dieu khoan|hop dong|"
     r"chung chi|chung nhan|xuat khau|nhap khau|bao hanh|doi tra|hoa don|vat|"
     r"thanh toan|chuyen khoan|cong ty|ben minh|shop co|cua hang|chi nhanh|dai ly|"
     r"khong khop|blabla|asdf|qwerty)\b"
 )
+_SOCIAL_YESNO_RE = re.compile(r"\b(?:ranh|khoe|ban|vui|met)\s+(?:khong|kh|ko|k)\b")
+_GENERIC_YESNO_Q_RE = re.compile(r"\bco\b.+\b(?:khong|kh|ko|k)\b")
 _CONVERSATIONAL_MARKER_RE = re.compile(
     r"\b(?:oi|nha|nhe|ne|ghe|the|qua|vay|haha|hihi|keke|ok|oke|okay|vang|da|"
     r"xiu|chut|cam on|xin loi|chuc|em|e|ranh|anh|chi|co|chu|bac|minh|bot|"
@@ -131,7 +138,12 @@ def _is_casual_smalltalk_turn(text: str, norm: str) -> bool:
         return False
     if has_commerce_or_domain_intent(raw, n):
         return False
+    if _is_benefit_or_suitability_question(n):
+        return False
     if _FACTUAL_OR_BUSINESS_FALLBACK_RE.search(n):
+        return False
+    # Chặn câu hỏi có/không kiểu "có ... kh em" (trừ hỏi thăm xã giao như "rảnh k", "khỏe không").
+    if _GENERIC_YESNO_Q_RE.search(n) and not _SOCIAL_YESNO_RE.search(n):
         return False
     return bool(_CONVERSATIONAL_MARKER_RE.search(n))
 
@@ -2634,12 +2646,14 @@ class ChatEngine:
                             wants_spec
                             or bool(unknown_attr)
                             or _has_price_inquiry(text, norm)
+                            or _is_benefit_or_suitability_question(norm)
                             or any(
                                 cue in norm
                                 for cue in (
                                     "re hon", "thap hon", "it tien hon", "gia mem",
                                     "chi tiet", "loai nay", "cai nay", "nhung loai tren",
-                                    "mau nao", "san pham tren", "cac mau tren",
+                                    "mau nao", "cai nao", "mon nao", "vi nao",
+                                    "san pham tren", "cac mau tren",
                                     "may loai tren", "phu hop", "co loi",
                                     "cong dung", "tac dung",
                                 )
@@ -2947,7 +2961,49 @@ class ChatEngine:
                             mode_used = "deterministic_fallback"
                         else:
                             consult_mode = _detect_consultative_intent(norm, bool(last_products))
-                            if consult_mode:
+                            if not consult_mode and _is_benefit_or_suitability_question(norm) and products:
+                                consult_mode = "benefit_discovery"
+                            if consult_mode == "benefit_discovery":
+                                seen_cats: set[str] = set()
+                                sample_prods: list[dict[str, Any]] = []
+                                for cand in products:
+                                    cat_k = (cand.get("category") or "").strip().lower()
+                                    if cat_k and cat_k in seen_cats:
+                                        continue
+                                    if cat_k:
+                                        seen_cats.add(cat_k)
+                                    sample_prods.append(cand)
+                                    if len(sample_prods) >= 3:
+                                        break
+                                if not sample_prods:
+                                    sample_prods = products[:3]
+                                draft = _build_grounded_suitability_draft(
+                                    sample_prods, text, norm, identity, show_sku
+                                )
+                                intent = "product_price_recommend"
+                                matched_level = "related"
+                                if sample_prods:
+                                    last_products = [p["sku"] for p in sample_prods[:6]]
+                                    cards = self._build_product_cards(sample_prods)
+                                ctx_blk = (
+                                    self._build_context_block(
+                                        sample_prods, None, identity, company_profile,
+                                        scope="product", show_sku=show_sku,
+                                    )
+                                    + "\nLưu ý QUAN TRỌNG: Khách đang hỏi công dụng / gợi ý sản phẩm theo nhu cầu. "
+                                    "CHỈ giải thích dựa đúng trên đặc điểm thật trong dữ liệu; nêu rõ sản phẩm là thực phẩm bồi bổ tự nhiên (không thay thế thuốc hay mỹ phẩm) và không bịa công dụng chữa bệnh."
+                                )
+                                reply, mode_used = await generate_llm_reply(
+                                    text,
+                                    ctx_blk,
+                                    history,
+                                    draft,
+                                    session_summary=session_summary,
+                                    customer_pronoun=customer_pronoun,
+                                    customer_region=customer_region,
+                                    show_sku=show_sku,
+                                )
+                            elif consult_mode:
                                 draft, advised_prods = _build_consultative_advice(
                                     consult_mode,
                                     last_products,
@@ -3017,6 +3073,14 @@ class ChatEngine:
                                         draft = (
                                             f"Dạ nghe cũng thương anh/chị ghê, mình nghỉ ngơi chút cho đỡ mệt nhé! "
                                             f"Khi nào cần xem sản phẩm của {brand_lbl} bồi bổ thì nhắn em nha."
+                                        )
+                                    elif re.search(
+                                        r"\b(?:cam on|chuc shop|de thuong|gioi|hay qua|tuyet voi|nhanh|nhiet tinh|chu dao)\b",
+                                        norm,
+                                    ):
+                                        draft = (
+                                            f"Dạ em cảm ơn anh/chị nhiều ạ! "
+                                            f"Khi nào cần xem sản phẩm hay đặt hàng của {brand_lbl}, anh/chị cứ nhắn em hỗ trợ ngay nhé!"
                                         )
                                     else:
                                         draft = (

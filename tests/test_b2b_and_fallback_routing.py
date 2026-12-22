@@ -127,3 +127,32 @@ def test_case_18_ngay_mai_e_ranh_k_handles_b2b_continuity_and_standalone_smallta
     r_solo = asyncio.run(engine.chat("u_c18_solo", "ngày mai e rảnh k"))
     assert r_solo["intent"] == "greeting_smalltalk", r_solo
     assert "chưa có thông tin khớp" not in r_solo["reply"].lower(), r_solo["reply"]
+
+
+def test_case_20_benefit_and_unmarked_questions_never_hijacked_by_smalltalk(tmp_path, monkeypatch):
+    engine, _ = _setup_env(tmp_path, monkeypatch)
+
+    # Case 20A: After featured list, "có cái nào ăn tốt cho da kh em" -> product consultation, NOT smalltalk
+    r1 = asyncio.run(engine.chat("u_c20_a", "em liệt kê cho anh 1 vài sản phẩm nổi bật nhé"))
+    assert r1["intent"] == "product_price_recommend"
+    r2 = asyncio.run(engine.chat("u_c20_a", "có cái nào ăn tốt cho da kh em"))
+    assert r2["intent"] == "product_price_recommend", r2
+    assert r2["intent"] != "greeting_smalltalk", r2
+    assert "trợ lý ai" not in r2["reply"].lower(), r2["reply"]
+
+    # Case 20B: Turn 1 benefit question with empty last_products -> grounded product discovery, NOT smalltalk
+    r_turn1 = asyncio.run(engine.chat("u_c20_b", "có cái nào ăn tốt cho da kh em"))
+    assert r_turn1["intent"] == "product_price_recommend", r_turn1
+    assert "trợ lý ai" not in r_turn1["reply"].lower(), r_turn1["reply"]
+
+    # Case 20C: Unmarked no-'?' factual/capability questions must NOT be hijacked by smalltalk
+    for idx, q in enumerate(
+        (
+            "có chứng nhận xuất khẩu sang Mỹ kh em",
+            "giao hàng mất mấy ngày em",
+            "người ăn chay dùng được kh em",
+        )
+    ):
+        rq = asyncio.run(engine.chat(f"u_c20_q_{idx}", q))
+        assert rq["intent"] != "greeting_smalltalk", (q, rq)
+

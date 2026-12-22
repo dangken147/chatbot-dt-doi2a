@@ -949,7 +949,7 @@ def detect_price_override_and_bulk(
     text: str, norm: str, matched_prods: list[dict[str, Any]]
 ) -> dict[str, Any] | None:
     """Phát hiện khách tự áp giá bất thường (<50% min hoặc >200% max hoặc >=10 chữ số) + số lượng lớn."""
-    if not matched_prods or "+" in text or "tong" in norm:
+    if not matched_prods or "+" in text or any(k in norm for k in ("tinh tong", "tong tien", "tong bao nhieu", "tong la bao nhieu")):
         return None
     m_price = re.search(
         r"(?:muc\s+gia|gia\s+ban|gia\s+le|voi\s+gia|\bgia)\s*[:=]?\s*(\d+(?:[.,]\d+)*)\s*(trieu|tr|ty|ti|k|nghin|ngan|d|dong|vnd)?\b(?!\s*%)",
