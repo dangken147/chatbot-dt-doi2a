@@ -39,6 +39,7 @@ ALLOWED_ENV_KEYS = {
     "VISION_BASE_URL",
     "VISION_API_KEY",
     "LLM_TIMEOUT_SEC",
+    "LLM_CACHE_TTL_SEC",
     "COMPACT_AFTER_MESSAGES",
     "COMPACT_KEEP_RECENT",
     "META_VERIFY_TOKEN",
@@ -178,6 +179,7 @@ class Settings:
         self.vision_base_url: str = os.getenv("VISION_BASE_URL", "").strip().rstrip("/")
         self.vision_api_key: str = os.getenv("VISION_API_KEY", "").strip()
         self.llm_timeout_sec: float = _safe_float_env("LLM_TIMEOUT_SEC", 8.0, 1.0, 60.0)
+        self.llm_cache_ttl_sec: int = _safe_int_env("LLM_CACHE_TTL_SEC", 300, 0, 3600)
         self.compact_after_messages: int = _safe_int_env("COMPACT_AFTER_MESSAGES", 6, 0, 100)
         self.compact_keep_recent: int = _safe_int_env("COMPACT_KEEP_RECENT", 4, 2, 50)
 
@@ -208,6 +210,14 @@ class Settings:
         )
         prompt_env = os.getenv("PROMPT_VERSION_FILE", "").strip()
         self.prompt_version_file: Path | None = (BASE_DIR / prompt_env) if prompt_env else None
+        # Xóa mtime cache và L2 cache trong RAM khi reload cấu hình nóng
+        global _BOT_IDENTITY_CACHE, _SYSTEM_PROMPT_CACHE
+        _BOT_IDENTITY_CACHE = None
+        _SYSTEM_PROMPT_CACHE = None
+        import sys
+        llm_mod = sys.modules.get("app.llm_client")
+        if llm_mod is not None and hasattr(llm_mod, "clear_llm_cache"):
+            llm_mod.clear_llm_cache()
 
     @property
     def has_openai_config(self) -> bool:
@@ -317,6 +327,7 @@ class Settings:
             "VISION_API_KEY_SET": bool(self.vision_api_key),
             "EFFECTIVE_VISION_MODEL": self.effective_vision_model,
             "LLM_TIMEOUT_SEC": self.llm_timeout_sec,
+            "LLM_CACHE_TTL_SEC": self.llm_cache_ttl_sec,
             "COMPACT_AFTER_MESSAGES": self.compact_after_messages,
             "COMPACT_KEEP_RECENT": self.compact_keep_recent,
             "META_VERIFY_TOKEN": self.meta_verify_token,
@@ -386,6 +397,13 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError("LLM_TIMEOUT_SEC phải là số thực hợp lệ (1–60 giây).") from exc
             if not (1.0 <= timeout_v <= 60.0):
                 raise ValueError("LLM_TIMEOUT_SEC phải nằm trong khoảng 1 đến 60 giây.")
+        elif k == "LLM_CACHE_TTL_SEC" and val_str:
+            try:
+                cache_ttl_v = int(val_str)
+            except ValueError as exc:
+                raise ValueError("LLM_CACHE_TTL_SEC phải là số nguyên (0–3600 giây).") from exc
+            if not (0 <= cache_ttl_v <= 3600):
+                raise ValueError("LLM_CACHE_TTL_SEC phải nằm trong khoảng 0 đến 3600 giây.")
         elif k == "COMPACT_AFTER_MESSAGES" and val_str:
             try:
                 c_after = int(val_str)
@@ -452,8 +470,13 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
     return settings.to_safe_dict()
 
 
+_BOT_IDENTITY_CACHE: tuple[str, int, int, dict[str, Any]] | None = None
+_SYSTEM_PROMPT_CACHE: tuple[str, int, int, str, str] | None = None
+
+
 def load_bot_identity() -> dict[str, Any]:
-    """Đọc danh xưng thương hiệu và văn phong cấu hình nóng từ tab Context (mặc định trống)."""
+    """Đọc danh xưng thương hiệu và văn phong cấu hình nóng từ tab Context (cache theo mtime)."""
+    global _BOT_IDENTITY_CACHE
     path = DATA_DIR / "bot_identity.json"
     default_data = {
         "brand_name": "",
@@ -464,16 +487,31 @@ def load_bot_identity() -> dict[str, Any]:
         "persona_rules": "",
         "greeting_text": "",
     }
-    if not path.exists():
-        return default_data
+    try:
+        st = path.stat()
+    except OSError:
+        _BOT_IDENTITY_CACHE = None
+        return dict(default_data)
+    path_key = str(path)
+    if (
+        _BOT_IDENTITY_CACHE is not None
+        and _BOT_IDENTITY_CACHE[0] == path_key
+        and _BOT_IDENTITY_CACHE[1] == st.st_mtime_ns
+        and _BOT_IDENTITY_CACHE[2] == st.st_size
+    ):
+        return dict(_BOT_IDENTITY_CACHE[3])
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
-        return {**default_data, **loaded}
+        merged = {**default_data, **(loaded if isinstance(loaded, dict) else {})}
+        _BOT_IDENTITY_CACHE = (path_key, st.st_mtime_ns, st.st_size, merged)
+        return dict(merged)
     except Exception:
-        return default_data
+        _BOT_IDENTITY_CACHE = None
+        return dict(default_data)
 
 
 def save_bot_identity(data: dict[str, Any]) -> dict[str, Any]:
+    global _BOT_IDENTITY_CACHE, _SYSTEM_PROMPT_CACHE
     current = load_bot_identity()
     allowed = {
         "brand_name",
@@ -489,18 +527,43 @@ def save_bot_identity(data: dict[str, Any]) -> dict[str, Any]:
             current[k] = str(data[k]).strip()
     path = DATA_DIR / "bot_identity.json"
     _atomic_write_text(path, json.dumps(current, ensure_ascii=False, indent=2) + "\n")
+    _BOT_IDENTITY_CACHE = None
+    _SYSTEM_PROMPT_CACHE = None
     return current
 
 
 def load_system_prompt() -> str:
-    """Đọc nội dung System Prompt theo phiên bản đang kích hoạt (trống nếu chưa tạo)."""
+    """Đọc nội dung System Prompt theo phiên bản đang kích hoạt (cache theo mtime)."""
+    global _SYSTEM_PROMPT_CACHE
     identity = load_bot_identity()
-    if settings.prompt_version_file and settings.prompt_version_file.exists():
-        raw = settings.prompt_version_file.read_text(encoding="utf-8").strip()
-        if identity["brand_name"]:
-            raw = raw.replace("{brand_name}", identity["brand_name"])
-        return raw
-    return ""
+    brand_name = str(identity.get("brand_name") or "")
+    prompt_path = settings.prompt_version_file
+    if not prompt_path:
+        _SYSTEM_PROMPT_CACHE = None
+        return ""
+    try:
+        st = prompt_path.stat()
+    except OSError:
+        _SYSTEM_PROMPT_CACHE = None
+        return ""
+    path_key = str(prompt_path)
+    if (
+        _SYSTEM_PROMPT_CACHE is not None
+        and _SYSTEM_PROMPT_CACHE[0] == path_key
+        and _SYSTEM_PROMPT_CACHE[1] == st.st_mtime_ns
+        and _SYSTEM_PROMPT_CACHE[2] == st.st_size
+        and _SYSTEM_PROMPT_CACHE[3] == brand_name
+    ):
+        return _SYSTEM_PROMPT_CACHE[4]
+    try:
+        raw = prompt_path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        _SYSTEM_PROMPT_CACHE = None
+        return ""
+    if brand_name:
+        raw = raw.replace("{brand_name}", brand_name)
+    _SYSTEM_PROMPT_CACHE = (path_key, st.st_mtime_ns, st.st_size, brand_name, raw)
+    return raw
 
 
 def list_prompt_versions() -> list[dict[str, Any]]:
@@ -528,7 +591,7 @@ def save_prompt_version(content: str, label: str = "") -> dict[str, Any]:
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", (label or "v").strip()).strip("_")[:24] or "v"
     filename = f"system_prompt_{slug}_{stamp}.txt"
     target = PROMPTS_DIR / filename
-    target.write_text(content.strip() + "\n", encoding="utf-8")
+    _atomic_write_text(target, content.strip() + "\n")
     rel = f"data/prompts/{filename}"
     save_env_settings({"PROMPT_VERSION_FILE": rel})
     return {"filename": filename, "rel_path": rel, "active": True}

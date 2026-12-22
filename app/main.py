@@ -10,6 +10,7 @@ import json
 import re
 import sys
 import time
+from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlparse
 
@@ -48,7 +49,10 @@ from app.engine import ChatEngine, format_compact_summary
 from app.llm_client import (
     MAX_LLM_REPLY_CHARS,
     build_llm_payload,
+    clear_llm_cache,
+    close_llm_http_clients,
     extract_upbase_reply,
+    get_llm_cache_stats,
     is_reasoning_model,
 )
 from app.pricing import VALID_SALES_CHANNELS, is_online_product
@@ -82,10 +86,19 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        await close_llm_http_clients()
+
+
 app = FastAPI(
     title="Chatbot Fanpage Admin — Đội 2A",
     version="2.1.0",
     description="Hệ thống Chatbot Facebook Fanpage (Meta Webhook) + Trang Quản Trị Dữ Liệu 5 Phân Hệ + API POST /api/chat.",
+    lifespan=_lifespan,
 )
 
 # Bật CORS mở để Website bán hàng của Nhóm 1 gọi POST /api/chat khi tích hợp ngày 29/12
@@ -309,6 +322,7 @@ class SettingsUpdate(BaseModel):
     VISION_BASE_URL: str | None = None
     VISION_API_KEY: str | None = None
     LLM_TIMEOUT_SEC: str | float | None = None
+    LLM_CACHE_TTL_SEC: str | int | None = None
     COMPACT_AFTER_MESSAGES: str | int | None = None
     COMPACT_KEEP_RECENT: str | int | None = None
     META_VERIFY_TOKEN: str | None = None
@@ -1109,6 +1123,17 @@ async def api_update_settings(body: SettingsUpdate) -> dict[str, Any]:
         return save_env_settings(body.model_dump(exclude_none=True))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/llm-cache/stats")
+async def api_llm_cache_stats() -> dict[str, Any]:
+    return get_llm_cache_stats()
+
+
+@app.post("/api/llm-cache/clear")
+async def api_llm_cache_clear() -> dict[str, Any]:
+    clear_llm_cache()
+    return {"ok": True, "stats": get_llm_cache_stats()}
 
 
 async def _probe_openai_conn() -> dict[str, Any]:
