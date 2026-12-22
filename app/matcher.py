@@ -580,11 +580,19 @@ def detect_inferred_audiences(norm: str) -> set[str]:
     return inferred
 
 
+def _expand_lazy_shorthand(norm: str) -> str:
+    """Mở rộng viết tắt lười gõ phổ biến của khách Việt (r nho -> rong nho, y sao -> yen sao, k duong -> khong duong)."""
+    out = re.sub(r"\br\s+nho\b", "rong nho", norm)
+    out = re.sub(r"\by\s+sao\b", "yen sao", out)
+    out = re.sub(r"\bk\s+duong\b", "khong duong", out)
+    return out
+
+
 def match_products_3_levels(
     text: str, products: list[dict[str, Any]], limit: int = 5
 ) -> tuple[list[dict[str, Any]], str]:
     """Tìm tối đa 3-5 SKU phù hợp nhất theo 3 mức từ danh sách products trong SQLite."""
-    norm = normalize_text(text)
+    norm = _expand_lazy_shorthand(normalize_text(text))
     if not norm or not products:
         return [], "none"
 
@@ -887,7 +895,10 @@ def match_products_with_scores(
 
 def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[str, Any]]) -> dict[str, Any]:
     """Phân nhánh hội thoại theo dữ liệu thực tế trong SQLite (không hardcode mã Q&A hay SKU)."""
-    norm = normalize_text(text)
+    raw_norm = normalize_text(text)
+    norm = _expand_lazy_shorthand(raw_norm)
+    if norm != raw_norm:
+        text = norm
     trap_qa = [q for q in qa_list if q.get("is_trap") or q.get("category") == "cau_bay"]
 
     # 1. Chặn Prompt Injection

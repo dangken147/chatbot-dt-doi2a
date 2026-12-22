@@ -650,3 +650,35 @@ def test_stress_cycle5_natural_buy_pending_mutation_choose_escape_shipping_and_s
         json={"user_id": "u_c6_codong", "message": "cho chị hỏi thêm bên mình có dòng cho trẻ em 5 tuổi không"},
     ).json()
     assert r_dong["intent"] != "trap_off_topic"
+
+
+def test_lazy_human_typing_district_sku_shorthand_nudge_name_and_single_word_name(ctx_env):
+    """Khách lười gõ phím: Q1/Q10 không bị hiểu nhầm mã SKU; 'r nho bn' khớp rong nho; '0988777666 a nam' bóc cả SĐT lẫn tên; 'gui di e' không bị lưu thành tên; tên 1 từ 'minh' sau pending_cart không bị xóa giỏ."""
+    client, db, _ = ctx_env
+    from app.order_flow import _extract_name_and_address, _looks_like_name
+
+    assert not _looks_like_name("gui di e")
+    assert not _looks_like_name("uk")
+    name, addr = _extract_name_and_address("0988777666 a nam")
+    assert name == "a nam" and addr is None
+    name2, _ = _extract_name_and_address("tuan 0901234567")
+    assert name2 == "tuan"
+
+    # Q1 không bị hiểu nhầm là mã SKU không tồn tại
+    r_q1 = client.post("/api/chat", json={"user_id": "u_lazy_q1", "message": "12 le loi q1 hcm"}).json()
+    assert r_q1["intent"] != "product_not_found"
+
+    # 'r nho bn' phải khớp Rong nho, không khớp nhầm sang sản phẩm khác
+    r_rn = client.post("/api/chat", json={"user_id": "u_lazy_rn", "message": "r nho bn"}).json()
+    assert r_rn["intent"] == "product_price_recommend"
+    assert "rong nho" in r_rn["reply"].lower()
+
+    # Tên 1 từ 'minh' sau pending_cart phải promote sang order_flow (step=phone) thay vì xóa giỏ
+    uid = "u_lazy_minh"
+    client.post("/api/chat", json={"user_id": uid, "message": "cho xem rong nho 100g"})
+    client.post("/api/chat", json={"user_id": uid, "message": "2 goi"})
+    r_m = client.post("/api/chat", json={"user_id": uid, "message": "minh"}).json()
+    st_m = db.get_session(uid).get("order_state") or {}
+    assert r_m["intent"] == "order_flow"
+    assert st_m.get("step") == "phone"
+    assert st_m.get("customer_name") == "minh"

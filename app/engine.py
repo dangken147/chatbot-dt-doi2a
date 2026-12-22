@@ -485,7 +485,9 @@ class ChatEngine:
         return "\n".join(out)
 
     def _extract_sku_codes(self, text: str) -> list[str]:
-        return [m.group(0).upper() for m in SKU_CODE_RE.finditer((text or "").upper())]
+        # Loại trừ ký hiệu quận/phường/tháng/tầng viết tắt (Q1-Q12, P1-P28, T1-T12) để địa chỉ không bị hiểu nhầm là mã SKU.
+        codes = [m.group(0).upper() for m in SKU_CODE_RE.finditer((text or "").upper())]
+        return [c for c in codes if not re.fullmatch(r"(?:Q|P|T)\d{1,2}", c)]
 
     def _has_pronoun_ref(self, norm: str) -> bool:
         return bool(
@@ -1737,10 +1739,24 @@ class ChatEngine:
                             last_products = [it["product"]["sku"] for it in pending_items[:6]]
                             pending_handled = True
                     is_standalone_name_for_pending = False
+                    _single_word_non_names = {
+                        "anh", "chi", "em", "shop", "admin", "bot", "alo", "hello", "hi", "bye",
+                        "ok", "oke", "okie", "uk", "uh", "uhm", "vang", "da", "khong", "ko",
+                        "thoi", "huy", "gia", "ship", "tien", "don", "xem", "hoi", "mua", "dat",
+                    }
+                    _name_words = text.strip().split()
+                    _plausible_pending_name = (
+                        len(_name_words) >= 2
+                        or (
+                            len(_name_words) == 1
+                            and len(norm_pc) >= 3
+                            and norm_pc not in _single_word_non_names
+                        )
+                    )
                     if (
                         not pending_handled
                         and _looks_like_name(text)
-                        and len(text.strip().split()) >= 2
+                        and _plausible_pending_name
                         and not is_side_question(text, norm_pc)
                         and not detect_policy_query(text, norm_pc, policies_cfg, identity)
                     ):
@@ -1787,7 +1803,7 @@ class ChatEngine:
                     elif is_standalone_name_for_pending or has_contact_payload(text) or (
                         re.search(r"\d", norm_pc)
                         and re.search(
-                            r"\b(?:phuong|quan|huyen|tinh|thanh pho|duong|ngo|hem|thon|xa|ap|kcn|so nha)\b",
+                            r"\b(?:phuong|quan|huyen|tinh|thanh pho|duong|ngo|hem|thon|xa|ap|kcn|so nha|q\d{1,2}|p\d{1,2}|hcm|tphcm|sg|hn)\b",
                             norm_pc,
                         )
                     ):
@@ -3289,8 +3305,8 @@ class ChatEngine:
                                 )
                                 is_polite_closing = bool(
                                     re.fullmatch(
-                                        r"(?:ok|vang|da|u|uh|thoi|duoc roi|dc roi|khong sao|ko sao|cam on|cam on em|cam on shop|cam on ad|bye|tam biet)"
-                                        r"(?:\s+(?:ok|vang|da|em|shop|ad|nha|nhe|nhieu|a|dau|duoc|roi|cam on|khong sao|ko sao))*",
+                                        r"(?:ok|oke|okie|uk|uh|uhm|vang|da|u|thoi|duoc roi|dc roi|khong sao|ko sao|cam on|cam on em|cam on shop|cam on ad|bye|tam biet)"
+                                        r"(?:\s+(?:ok|vang|da|em|e|shop|ad|nha|nhe|nhieu|a|dau|duoc|roi|cam on|khong sao|ko sao))*",
                                         norm,
                                     )
                                     or (

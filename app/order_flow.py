@@ -49,6 +49,17 @@ STRICT_CONFIRM_EXACT = {
     "xac nhan",
     "dong y",
     "dat luon",
+    "uk",
+    "uh",
+    "uhm",
+    "gui di",
+    "gui di e",
+    "gui di em",
+    "giao di",
+    "giao di e",
+    "giao di em",
+    "trien di",
+    "trien di e",
 }
 
 PENDING_CART_CONFIRM_EXACT = STRICT_CONFIRM_EXACT | {
@@ -850,12 +861,27 @@ def _merge_address_input(
 
 _CONFIRM_AS_NAME_BLOCK = {
     "ok",
+    "oke",
+    "okie",
+    "uk",
+    "uh",
+    "uhm",
     "yes",
     "chot",
     "chot don",
     "xac nhan",
     "dong y",
     "dat luon",
+    "gui di",
+    "gui di e",
+    "gui di em",
+    "giao di",
+    "giao di e",
+    "giao di em",
+    "trien di",
+    "trien di e",
+    "nhanh nha",
+    "nhanh nhe",
     "huy",
     "huy don",
     "thoi",
@@ -916,6 +942,8 @@ def _looks_like_name(text: str) -> bool:
     if re.search(r"\b(?:sao|vay|the)\s+(?:em|e|shop|ad)\b", norm):
         return False
     if re.search(r"\b(xac nhan|dong y|dat luon|chot don|dat hang|dia chi|huy don)\b", norm):
+        return False
+    if re.search(r"\b(?:gui|giao|chuyen|trien)\s+(?:di|luon|nhanh)\b", norm):
         return False
     if re.search(r"\bmua\b", norm):
         return False
@@ -1214,6 +1242,15 @@ def _extract_name_and_address(text: str) -> tuple[str | None, str | None]:
         ).strip(" ,.-")
         if _looks_like_name(first) and len(first.split()) >= 2:
             name = first
+    # Khách gõ lười kiểu "0988777666 a nam" hoặc "tuan 0901234567" (SĐT kèm tên ngắn 1-3 từ, không có dấu phẩy)
+    if not name and phone and "?" not in raw:
+        stripped_phone = re.sub(r"(?<!\d)" + re.escape(phone) + r"(?!\d)", " ", raw)
+        stripped_phone = re.sub(r"\b(?:sđt|sdt|phone|điện\s*thoại|dien\s*thoai)\b\s*[:\-]?", " ", stripped_phone, flags=re.IGNORECASE)
+        if addr:
+            stripped_phone = stripped_phone.replace(addr, " ")
+        cand_short = re.sub(r"\s+", " ", stripped_phone).strip(" ,.-:")
+        if cand_short and 1 <= len(cand_short.split()) <= 3 and _looks_like_name(cand_short):
+            name = cand_short
     # if no explicit addr marker but there is a comma-separated chunk that looks like address
     if not addr:
         # try to take text after phone as address
@@ -1221,7 +1258,7 @@ def _extract_name_and_address(text: str) -> tuple[str | None, str | None]:
             after = raw
             after = re.sub(r".*?" + re.escape(phone), "", after, count=1, flags=re.IGNORECASE).strip(" ,.-")
             after = re.sub(r"^(?:địa\s*chỉ|dia\s*chi|dc|đ/c)\s*[:\-]?\s*", "", after, flags=re.IGNORECASE).strip(" ,.-")
-            if len(after) >= 8:
+            if len(after) >= 8 and after != name:
                 addr = after
     return name, addr
 
