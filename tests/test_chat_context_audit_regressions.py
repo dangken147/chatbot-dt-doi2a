@@ -352,3 +352,27 @@ def test_c6_pronoun_homonyms_proxy_giup_and_em_be_guard(ctx_env):
         json={"user_id": uid, "message": "Trần Văn Nam, 0901234567, 123 Nguyễn Huệ, Bến Nghé, Quận 1, TP.HCM"},
     ).json()
     assert "người nhận (Trần Văn Nam)" not in r_self["reply"]
+
+
+def test_case_23_shipping_location_price_followup_stays_in_shipping_context(ctx_env):
+    client, _, _ = ctx_env
+    uid = "u_case_23_ship"
+
+    # Turn 1: nạp last_products
+    r1 = client.post("/api/chat", json={"user_id": uid, "message": "mình cần tư vấn sản phẩm"}).json()
+    assert "50.000đ" in r1["reply"] or "77.000đ" in r1["reply"]
+
+    # Turn 2: hỏi phí ship Sài Gòn
+    r2 = client.post("/api/chat", json={"user_id": uid, "message": "ship sài gòn bn?"}).json()
+    assert r2["intent"] == "giao_hang_doi_tra"
+
+    # Turn 3: gặng hỏi ngắn "sài gòn giá bn" -> giữ ngữ cảnh ship, KHÔNG xả lại bảng giá SP
+    r3 = client.post("/api/chat", json={"user_id": uid, "message": "sài gòn giá bn"}).json()
+    assert r3["intent"] == "giao_hang_doi_tra"
+    assert r3["mode_used"] == "deterministic_guardrail"
+    assert "50.000đ" not in r3["reply"] and "77.000đ" not in r3["reply"]
+    assert "phí ship" in r3["reply"].lower() or "vận chuyển" in r3["reply"].lower()
+
+    # Turn 4 (guard): hỏi đích danh SP mới -> vẫn quay về báo giá SP bình thường
+    r4 = client.post("/api/chat", json={"user_id": uid, "message": "giá rong nho bao nhiêu?"}).json()
+    assert "77.000đ" in r4["reply"]

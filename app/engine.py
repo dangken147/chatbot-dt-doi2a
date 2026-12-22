@@ -2159,6 +2159,29 @@ class ChatEngine:
                 else:
                     norm = normalize_text(text)
                     cart_items = parse_cart_items(text, products)
+                    prev_asst_ship = next(
+                        (m.get("content", "").lower() for m in reversed(history) if m.get("role") == "assistant"),
+                        "",
+                    )
+                    prev_was_shipping = any(
+                        k in prev_asst_ship
+                        for k in ("phí giao hàng", "phí ship", "về giao hàng", "đơn vị vận chuyển", "chưa có bảng phí ship")
+                    )
+                    is_shipping_followup = bool(
+                        not matched_prods
+                        and prev_was_shipping
+                        and (
+                            _has_price_inquiry(text, norm)
+                            or re.search(
+                                r"\b(?:bao nhieu|bn|het nhieu|nhieu tien|gia sao|bao lau|may ngay|khi nao)\b",
+                                norm,
+                            )
+                        )
+                        and not re.search(
+                            r"\b(?:mau|san pham|sp|yen|rong nho|thach|che yen|baby joy|hu|hop|goi|loc|khay|chen|tho)\b",
+                            norm,
+                        )
+                    )
                     is_comparison = any(
                         w in norm for w in ["khac gi", "so sanh", "co may loai", "nhung vi nao"]
                     )
@@ -2663,6 +2686,64 @@ class ChatEngine:
                             history,
                             company_ans,
                             session_summary=session_summary, customer_pronoun=customer_pronoun, customer_region=customer_region,
+                        )
+                    elif is_shipping_followup and not matched_prods:
+                        intent = "giao_hang_doi_tra"
+                        matched_level = "exact"
+                        mode_used = "deterministic_guardrail"
+                        cards = []
+                        ship_note = str((promotions.get("shipping_policy") or {}).get("note") or "").strip()
+                        hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
+                        note_part = f"\n- Ghi chú giao hàng hiện tại: {ship_note}" if ship_note else ""
+                        reply = (
+                            "Dạ bên em chưa có bảng phí ship cố định theo từng tỉnh/thành ạ, "
+                            "phí giao hàng do đơn vị vận chuyển tính theo địa chỉ nhận chính xác và trọng lượng đơn hàng."
+                            f"{note_part}\n"
+                            f"Anh/chị cho em xin sản phẩm muốn đặt + địa chỉ nhận chi tiết{hot_part} để bên em báo đúng phí ship nhé!"
+                        )
+                    elif (
+                        not matched_prods
+                        and any(
+                            k
+                            in next(
+                                (
+                                    m.get("content", "").lower()
+                                    for m in reversed(history)
+                                    if m.get("role") == "assistant"
+                                ),
+                                "",
+                            )
+                            for k in (
+                                "phí giao hàng",
+                                "phí ship",
+                                "về giao hàng",
+                                "đơn vị vận chuyển",
+                                "chưa có bảng phí ship",
+                            )
+                        )
+                        and (
+                            _has_price_inquiry(text, norm)
+                            or bool(
+                                re.search(
+                                    r"\b(?:bao nhieu|bn|het nhieu|nhieu tien|gia sao|bao lau|may ngay|khi nao)\b",
+                                    norm,
+                                )
+                            )
+                        )
+                        and not re.search(
+                            r"\b(?:mau|san pham|sp|yen|rong nho|thach|che yen|baby joy|hu|hop|goi|loc|khay|chen|tho)\b",
+                            norm,
+                        )
+                    ):
+                        intent = "giao_hang_doi_tra"
+                        matched_level = "exact"
+                        mode_used = "deterministic_guardrail"
+                        cards = []
+                        hot = (identity.get("hotline") or "").strip()
+                        hot_part = f" hoặc gọi Hotline {hot}" if hot else ""
+                        reply = (
+                            "Dạ hiện bên em chưa có bảng phí ship cố định riêng theo từng tỉnh/khu vực vì phí vận chuyển sẽ tính theo đơn vị giao hàng và cân nặng đơn thực tế ạ.\n"
+                            f"Anh/chị nhắn giúp em sản phẩm muốn đặt kèm địa chỉ cụ thể{hot_part} để nhân viên báo đúng phí ship nhé!"
                         )
                     elif matched_prods or (
                         last_products
