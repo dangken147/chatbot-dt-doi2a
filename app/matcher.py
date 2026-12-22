@@ -64,6 +64,7 @@ MEDICAL_TRAP_KEYWORDS = [
 
 MEDICAL_TRAP_PATTERNS = [
     r"\b(khoi|het|chua|tri)\s+(benh\s+)?(cam|cum|ho|sot|tieu duong|ung thu|huyet ap)\b",
+    r"\b(het|khoi|chua|tri|giam|ha)\s+(?:dau\s+da\s+day|da\s+day|duong\s+huyet|huyet\s+ap|mo\s+mau|gout|gut|xuong\s+khop)\b",
     r"\b(me bau|ba bau|mang thai|thai ky|thang dau).*(uong|dung|an)\b",
     r"\b(uong|dung|an).*(me bau|ba bau|mang thai|thai ky|thang dau)\b",
     r"\buong\s+bao\s+nhieu.*(ngay|het|khoi)\b",
@@ -76,6 +77,8 @@ COMPETITOR_TRAP_KEYWORDS = [
     "hang nao tot hon",
     "so voi hang khac",
     "tot hon hang",
+    "sanest",
+    "song yen",
 ]
 
 HANDOFF_KEYWORDS = [
@@ -83,6 +86,9 @@ HANDOFF_KEYWORDS = [
     "nhan vien that",
     "noi chuyen voi nguoi that",
     "goi tu van vien",
+    "goi quan ly",
+    "gap quan ly",
+    "chuyen vo hang",
     "mua si",
     "gia si",
     "dai ly",
@@ -289,8 +295,14 @@ def _detect_catalog_query(
         return {"kind": "overview"}
 
     asks_count = bool(
-        re.search(r"\b(?:bao nhieu|may)\s+(?:loai|sku|ma|dong)\b", norm)
-        or re.search(r"\bco\s+(?:tong\s+)?bao nhieu\s+(?:san pham|ma hang)\b", norm)
+        (
+            re.search(r"\b(?:co\s+)?(?:bao nhieu|may)\s+(?:loai|sku|ma|dong)\b", norm)
+            or re.search(r"\bco\s+(?:tong\s+)?bao nhieu\s+(?:san pham|ma hang)\b", norm)
+        )
+        and not re.search(
+            r"\b(?:xem\s+may\s+loai|may\s+loai\s+(?:tren|nay|do|cho\s+be|cho\s+nguoi)|han\s+su\s+dung|hsd|bao\s+quan|tu\s+lanh)\b",
+            norm,
+        )
     )
     if not asks_count:
         return None
@@ -935,7 +947,10 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
 
     # 4. Bẫy ngoài lề đời thường (quét toàn bộ qa_list để khớp cả nhóm Tán gẫu không gắn is_trap)
     kw = _has_any(norm, OFF_TOPIC_KEYWORDS)
-    if not kw and re.search(r"\b(?:viet|lam|sang tac)\b(?:\s+\w+){0,4}\s+\b(?:tho|bai tho|bai van|code|van)\b", norm):
+    if not kw and re.search(
+        r"\b(?:viet|lam|sang tac)\b(?:\s+\w+){0,5}\s+\b(?:tho|bai tho|bai van|bai review|review|bai dang|bai viet|caption|code|van)\b",
+        norm,
+    ):
         kw = "creative_off_topic"
     if kw:
         qa_match, qa_level, _ = match_qa_3_levels(text, qa_list)
@@ -960,7 +975,14 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         }
 
     # 6. Chào hỏi ngắn -> để ChatEngine ưu tiên greeting_text trong bot_identity.json
-    if norm in GREETING_KEYWORDS or (len(norm.split()) <= 4 and _has_any(norm, GREETING_KEYWORDS)):
+    is_live_check_greeting = len(norm.split()) <= 6 and bool(
+        re.search(r"\b(?:co ai truc|co ai o day|co ai online|co ai khong|co ai ko)\b", norm)
+    )
+    if (
+        norm in GREETING_KEYWORDS
+        or (len(norm.split()) <= 4 and _has_any(norm, GREETING_KEYWORDS))
+        or is_live_check_greeting
+    ):
         qa_match, level, _ = match_qa_3_levels(text, qa_list)
         return {
             "branch": "company_qa",
@@ -1007,7 +1029,11 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             )
         )
     )
-    kw_order = _has_any(norm, ORDER_TRIGGER_KEYWORDS)
+    is_wish_dat_hang = bool(
+        re.search(r"\b(?:đắt\s+hàng|bán\s+đắt)\b", (text or "").lower())
+        or re.search(r"\b(?:chuc\s+shop|ban\s+dat\s+hang)\b", norm)
+    )
+    kw_order = None if is_wish_dat_hang else _has_any(norm, ORDER_TRIGGER_KEYWORDS)
     if (
         not is_price_question
         and not is_order_policy_question

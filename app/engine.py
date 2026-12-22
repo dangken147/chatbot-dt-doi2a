@@ -500,14 +500,25 @@ class ChatEngine:
 
     def _resolve_pronoun_query(self, text: str, norm: str, last_products: list[str], products: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
         by_sku = {p.get("sku", ""): p for p in products}
-        # "mẫu số 2 / mẫu thứ 2 / loại thứ 2 / cái đầu / cái cuối" -> chọn đúng SKU trong last_products.
+        # "mẫu số 2 / mẫu thứ 2 / loại thứ 2 / cái đầu / cái cuối" -> thay thế trực tiếp tại chỗ
+        # để câu ghép nhiều món ("2 hộp mẫu 2 với 1 gói rong nho 100g") giữ nguyên vị trí số lượng.
         if last_products:
             m_pick = re.search(r"\b(?:mau|loai|mon|san pham)\s*(?:so|thu)?\s*([1-9])\b", norm)
             if m_pick:
                 idx = int(m_pick.group(1)) - 1
                 if 0 <= idx < len(last_products) and last_products[idx] in by_sku:
                     p = by_sku[last_products[idx]]
-                    return f"{text} {p.get('name', '')} {p.get('sku', '')}".strip(), [p]
+                    repl_str = f"{p.get('name', '')} {p.get('sku', '')}".strip()
+                    replaced = re.sub(
+                        r"\b(?:mẫu|mau|loại|loai|món|mon|sản phẩm|san pham)\s*(?:số|so|thứ|thu)?\s*" + m_pick.group(1) + r"\b",
+                        repl_str,
+                        text,
+                        count=1,
+                        flags=re.IGNORECASE,
+                    )
+                    if replaced == text:
+                        replaced = f"{text} {repl_str}".strip()
+                    return replaced, [p]
             if re.search(r"\b(?:cai dau|mau dau|loai dau)\b", norm) and last_products[0] in by_sku:
                 p = by_sku[last_products[0]]
                 return f"{text} {p.get('name', '')} {p.get('sku', '')}".strip(), [p]
@@ -2745,6 +2756,27 @@ class ChatEngine:
                             "Dạ hiện bên em chưa có bảng phí ship cố định riêng theo từng tỉnh/khu vực vì phí vận chuyển sẽ tính theo đơn vị giao hàng và cân nặng đơn thực tế ạ.\n"
                             f"Anh/chị nhắn giúp em sản phẩm muốn đặt kèm địa chỉ cụ thể{hot_part} để nhân viên báo đúng phí ship nhé!"
                         )
+                    elif re.search(r"\b(?:re nhat|gia re nhat|gia thap nhat|it tien nhat)\b", norm) and products:
+                        pool_cheap = [
+                            p for p in products if int(p.get("retail_price") or 0) > 0
+                        ]
+                        pool_cheap.sort(key=lambda x: (int(x["retail_price"]), x.get("stt", 0)))
+                        top_cheap = pool_cheap[:3]
+                        matched_prods = top_cheap
+                        numbered_list_skus = [p["sku"] for p in top_cheap]
+                        cards = self._build_product_cards(top_cheap)
+                        intent = "product_price_recommend"
+                        matched_level = "exact"
+                        mode_used = "deterministic_pricing"
+                        lines = [
+                            f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
+                            for i, p in enumerate(top_cheap, 1)
+                        ]
+                        reply = (
+                            "Dạ các mẫu có mức giá tốt nhất bên em hiện tại ạ:\n"
+                            + "\n".join(lines)
+                            + "\n\nAnh/chị nhắn số (1, 2, 3) hoặc tên mẫu muốn xem kỹ / đặt giao nhé!"
+                        )
                     elif matched_prods or (
                         last_products
                         and (
@@ -3151,15 +3183,20 @@ class ChatEngine:
                                         "đã chuyển nhân viên hỗ trợ",
                                         "đã được chuyển cho nhân viên hỗ trợ",
                                         "chuyển thông tin sang phòng kinh doanh",
-                                        "phòng kinh doanh (pkd)",
+                                        "phòng kinh doanh",
                                     )
                                 )
                                 is_polite_closing = bool(
                                     re.fullmatch(
-                                        r"(?:ok|vang|da|u|uh|thoi|khong sao|ko sao|cam on|cam on em|cam on shop|cam on ad|bye|tam biet)"
-                                        r"(?:\s+(?:ok|vang|da|em|shop|ad|nha|nhe|nhieu|a|dau|cam on|khong sao|ko sao))*",
+                                        r"(?:ok|vang|da|u|uh|thoi|duoc roi|dc roi|khong sao|ko sao|cam on|cam on em|cam on shop|cam on ad|bye|tam biet)"
+                                        r"(?:\s+(?:ok|vang|da|em|shop|ad|nha|nhe|nhieu|a|dau|duoc|roi|cam on|khong sao|ko sao))*",
                                         norm,
                                     )
+                                )
+                                callback_phone_m = re.search(r"0[35789]\d{8}", re.sub(r"[\s\.\-]", "", text))
+                                wants_direct_callback = bool(
+                                    callback_phone_m
+                                    and re.search(r"\b(?:goi ngay|goi lai|goi cho|lien he|goi dien)\b", norm)
                                 )
                                 is_meaningful_uncertain_followup = bool(
                                     prev_was_fallback
@@ -3240,6 +3277,29 @@ class ChatEngine:
                                             background_tasks, self._run_support_sheet_sync, ticket
                                         )
                                         support_saved = ticket
+                                elif wants_direct_callback and callback_phone_m:
+                                    cb_phone = callback_phone_m.group(0)
+                                    hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
+                                    draft = (
+                                        f"Dạ em đã ghi nhận SĐT {cb_phone} và chuyển ngay cho nhân viên hỗ trợ ạ.\n"
+                                        f"Nhân viên sẽ liên hệ anh/chị trong thời gian sớm nhất{hot_part} nhé!"
+                                    )
+                                    intent = "handoff"
+                                    mode_used = "deterministic_handoff"
+                                    if not dry_run:
+                                        ticket = self.db.create_support_ticket(
+                                            {
+                                                "user_id": user_id,
+                                                "reason": "Khách để lại SĐT yêu cầu gọi lại",
+                                                "original_message": text,
+                                                "phone": cb_phone,
+                                                "status": "Chờ xử lý",
+                                            }
+                                        )
+                                        await self._schedule_sheet_sync(
+                                            background_tasks, self._run_support_sheet_sync, ticket
+                                        )
+                                        support_saved = ticket
                                 elif prev_was_handoff:
                                     phone_m = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", text))
                                     hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
@@ -3311,7 +3371,16 @@ class ChatEngine:
                                 reply = draft
 
                 if matched_prods:
-                    last_products = numbered_list_skus or [p["sku"] for p in matched_prods[:6]]
+                    # Nếu khách chỉ hỏi chi tiết 1 mẫu theo số thứ tự ("mẫu thứ 2 có vị gì?") từ danh sách cũ,
+                    # giữ nguyên danh sách last_products cũ để lượt sau ("lấy 5 hộp mẫu 2") không bị lệch chỉ số.
+                    is_ordinal_inspect = bool(
+                        len(last_products) >= 2
+                        and len(matched_prods) == 1
+                        and re.search(r"\b(?:mau|loai|mon|san pham)\s*(?:so|thu)?\s*[1-9]\b", norm_query_raw)
+                        and intent == "product_price_recommend"
+                    )
+                    if not is_ordinal_inspect:
+                        last_products = numbered_list_skus or [p["sku"] for p in matched_prods[:6]]
 
         # 8. Xóa giỏ chờ nếu khách rẽ sang chủ đề khác / handoff / bẫy / hủy để "ok" sau đó không hồi sinh giỏ cũ.
         # Giữ lại pending_cart khi khách chỉ hỏi nhanh phí ship/chính sách trước khi chốt.
@@ -3323,7 +3392,7 @@ class ChatEngine:
             or any(w in end_norm for w in CANCEL_SUBSTRINGS)
             or (
                 had_pending_cart_before
-                and intent not in {"hard_pricing_cart", "order_flow", "shipping_policy"}
+                and intent not in {"hard_pricing_cart", "order_flow", "shipping_policy", "giao_hang_doi_tra"}
                 and not intent.startswith("policy_")
             )
         ):

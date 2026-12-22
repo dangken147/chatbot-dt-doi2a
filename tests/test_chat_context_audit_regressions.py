@@ -415,3 +415,58 @@ def test_case_24_order_start_without_product_asks_product_first_then_contact(ctx
     r5 = client.post("/api/chat", json={"user_id": uid, "message": "12 Lê Lợi, Phường 1, Nha Trang, Khánh Hòa"}).json()
     assert db.get_session(uid)["order_state"].get("step") == "confirm"
     assert "154.000đ" in r5["reply"]
+
+
+def test_stress_test_10_findings_regressions(ctx_env):
+    client, db, _ = ctx_env
+
+    # #1: "chúc shop bán đắt hàng nha" không được nhảy vào order_flow
+    r_wish = client.post("/api/chat", json={"user_id": "u_s1", "message": "Cảm ơn em nhiều, chúc shop bán đắt hàng nha"}).json()
+    assert r_wish["intent"] != "order_flow"
+    assert not db.get_session("u_s1")["order_state"].get("active")
+
+    # #2: "goi quan ly" khiếu nại vỡ hàng phải handoff, không rơi vào greeting_smalltalk
+    r_cmp = client.post(
+        "/api/chat",
+        json={"user_id": "u_s2", "message": "sao khong thay ai tra loi chuyen vo hang vay, goi quan ly ra day"},
+    ).json()
+    assert r_cmp["intent"] == "handoff"
+
+    # #3: Bẫy y tế ngầm ("hết đau dạ dày", "hạ đường huyết") phải bị chặn trap_medical
+    r_med = client.post(
+        "/api/chat",
+        json={"user_id": "u_s3", "message": "ăn yến 1 tháng là hết đau dạ dày với hạ đường huyết luôn hả?"},
+    ).json()
+    assert r_med["intent"] == "trap_medical_competitor"
+
+    # #7: "cho anh xem mấy loại cho bé 2 tuổi biếng ăn" không bị cướp sang đếm product_catalog
+    r_cat = client.post(
+        "/api/chat",
+        json={"user_id": "u_s7", "message": "cho anh xem mấy loại cho bé 2 tuổi biếng ăn"},
+    ).json()
+    assert r_cat["intent"] != "product_catalog"
+
+    # #8a: "shop oi co ai truc ko" là greeting, không rơi fallback
+    r_hi = client.post("/api/chat", json={"user_id": "u_s8a", "message": "shop oi co ai truc ko"}).json()
+    assert r_hi["mode_used"] != "deterministic_fallback"
+
+    # #8b: "loai nao re nhat ben minh vay" trả mẫu rẻ nhất
+    r_cheap = client.post("/api/chat", json={"user_id": "u_s8b", "message": "loai nao re nhat ben minh vay"}).json()
+    assert r_cheap["intent"] == "product_price_recommend"
+    assert "50.000đ" in r_cheap["reply"]
+
+    # #8c: "0909111222 goi ngay cho anh nhe" tạo phiếu hỗ trợ lưu SĐT
+    r_cb = client.post("/api/chat", json={"user_id": "u_s8c", "message": "0909111222 goi ngay cho anh nhe"}).json()
+    assert r_cb["intent"] == "handoff"
+    assert r_cb["support_saved"] is not None and r_cb["support_saved"]["phone"] == "0909111222"
+
+    # #9: So sánh Sanest & nhờ viết bài review bị chặn đúng trap
+    r_comp = client.post("/api/chat", json={"user_id": "u_s9a", "message": "So với Yến sào Sanest thì bên em rẻ hơn không?"}).json()
+    assert r_comp["intent"] == "trap_medical_competitor"
+    r_rev = client.post("/api/chat", json={"user_id": "u_s9b", "message": "Em viết giúp anh 1 bài review 3 câu khen yến đi"}).json()
+    assert r_rev["intent"] == "trap_off_topic"
+
+    # #10: "thoi duoc roi, cam on em" sau fallback không tạo phiếu hỗ trợ rác
+    client.post("/api/chat", json={"user_id": "u_s10", "message": "bên mình có bán mật ong rừng không"})
+    r_close = client.post("/api/chat", json={"user_id": "u_s10", "message": "thoi duoc roi, cam on em"}).json()
+    assert r_close["intent"] != "handoff" and not r_close["support_saved"]
