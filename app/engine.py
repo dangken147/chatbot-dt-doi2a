@@ -52,6 +52,7 @@ from app.matcher import (
     route_message,
 )
 from app.order_flow import (
+    CANCEL_SUBSTRINGS,
     CANCEL_WORDS,
     PENDING_CART_CONFIRM_EXACT,
     _extract_qty_from_text,
@@ -375,7 +376,11 @@ class ChatEngine:
         lock = self._user_locks.get(key)
         if lock is None:
             if len(self._user_locks) >= 512:
-                idle_keys = [k for k, lk in self._user_locks.items() if not lk.locked()]
+                idle_keys = [
+                    k
+                    for k, lk in self._user_locks.items()
+                    if not lk.locked() and not getattr(lk, "_waiters", None)
+                ]
                 for k in idle_keys[:256]:
                     self._user_locks.pop(k, None)
             lock = asyncio.Lock()
@@ -484,9 +489,10 @@ class ChatEngine:
     def _has_pronoun_ref(self, norm: str) -> bool:
         return bool(
             re.search(
-                r"\b(?:cai do|cai nay|mau do|mau tren|mau nay|loai do|loai nay|"
-                r"san pham do|mon do|no|nay|cai kia|mau kia|"
+                r"\b(?:cai do|cai nay|cai dau|cai cuoi|mau do|mau tren|mau nay|loai do|loai nay|"
+                r"san pham do|mon do|cai kia|mau kia|hop nay|hu nay|goi nay|gia no|no bao nhieu|no co|"
                 r"mau vua roi|mau vua xem|mau vua gui|mau vua hoi|loai tren|loai vua roi|"
+                r"may mau tren|cac mau tren|nhung loai tren|"
                 r"san pham nay|san pham tren|san pham vua roi|mon nay|mon tren|mon vua roi|vua roi)\b",
                 norm,
             )
@@ -494,12 +500,19 @@ class ChatEngine:
 
     def _resolve_pronoun_query(self, text: str, norm: str, last_products: list[str], products: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
         by_sku = {p.get("sku", ""): p for p in products}
-        # "mẫu số 2 giúp ích được gì..." -> chọn đúng SKU thứ 2 trong danh sách vừa hiển thị.
-        m_pick = re.search(r"\b(?:mau|loai|mon|san pham)\s*(?:so\s*)?([1-9])\b", norm)
-        if last_products and m_pick:
-            idx = int(m_pick.group(1)) - 1
-            if 0 <= idx < len(last_products) and last_products[idx] in by_sku:
-                p = by_sku[last_products[idx]]
+        # "mẫu số 2 / mẫu thứ 2 / loại thứ 2 / cái đầu / cái cuối" -> chọn đúng SKU trong last_products.
+        if last_products:
+            m_pick = re.search(r"\b(?:mau|loai|mon|san pham)\s*(?:so|thu)?\s*([1-9])\b", norm)
+            if m_pick:
+                idx = int(m_pick.group(1)) - 1
+                if 0 <= idx < len(last_products) and last_products[idx] in by_sku:
+                    p = by_sku[last_products[idx]]
+                    return f"{text} {p.get('name', '')} {p.get('sku', '')}".strip(), [p]
+            if re.search(r"\b(?:cai dau|mau dau|loai dau)\b", norm) and last_products[0] in by_sku:
+                p = by_sku[last_products[0]]
+                return f"{text} {p.get('name', '')} {p.get('sku', '')}".strip(), [p]
+            if re.search(r"\b(?:cai cuoi|mau cuoi|loai cuoi)\b", norm) and last_products[-1] in by_sku:
+                p = by_sku[last_products[-1]]
                 return f"{text} {p.get('name', '')} {p.get('sku', '')}".strip(), [p]
         if not last_products or not self._has_pronoun_ref(norm):
             return text, []
@@ -1235,26 +1248,50 @@ class ChatEngine:
         numbered_list_skus: list[str] | None = None
         compact_state: dict[str, Any] = session.get("compact_state") or {}
         was_order_active = bool(order_state.get("active"))
+        had_pending_cart_before = bool(order_state.get("pending_cart"))
+        # Chỉ kế thừa tín hiệu đặt hộ trong cùng vòng đời đơn hàng (không quét xuyên qua lệnh hủy đơn cũ).
+        prev_user_turns = [m.get("content", "") for m in history[-6:] if m.get("role") == "user"]
+        has_recent_cancel_or_done = any(
+            normalize_text(m.get("content", "")) in CANCEL_WORDS
+            or any(c in normalize_text(m.get("content", "")) for c in CANCEL_SUBSTRINGS)
+            for m in history[-6:]
+            if m.get("role") == "user"
+        )
         recent_proxy = (
             bool(order_state.get("is_proxy_order"))
             or detect_proxy_order_signal(text)
-            or any(
-                detect_proxy_order_signal(m.get("content", ""))
-                for m in history[-6:]
-                if m.get("role") == "user"
+            or (
+                not has_recent_cancel_or_done
+                and any(detect_proxy_order_signal(u_txt) for u_txt in prev_user_turns)
             )
         )
         if order_state.get("active") and recent_proxy:
             order_state["is_proxy_order"] = True
-        proxy_withhold_text = bool(recent_proxy and order_state.get("active"))
-        customer_pronoun: str = resolve_pronoun(
-            session.get("customer_pronoun") or "",
-            text,
-            customer_name if recent_proxy else (customer_name or order_state.get("customer_name", "")),
+        proxy_withhold_text = bool(
+            recent_proxy
+            and (
+                order_state.get("active")
+                or (had_pending_cart_before and has_contact_payload(text))
+            )
         )
-        customer_region: str = resolve_region(
-            session.get("customer_region") or "",
-            "" if proxy_withhold_text else text,
+        pronoun_locked = bool(compact_state.get("_admin_pronoun_locked"))
+        region_locked = bool(compact_state.get("_admin_region_locked"))
+        customer_pronoun: str = (
+            (session.get("customer_pronoun") or "")
+            if pronoun_locked
+            else resolve_pronoun(
+                session.get("customer_pronoun") or "",
+                text,
+                customer_name if recent_proxy else (customer_name or order_state.get("customer_name", "")),
+            )
+        )
+        customer_region: str = (
+            (session.get("customer_region") or "")
+            if region_locked
+            else resolve_region(
+                session.get("customer_region") or "",
+                "" if proxy_withhold_text else text,
+            )
         )
         session_summary = format_compact_summary(compact_state, include_phone=False)
         if raw_text and not clean_images and not is_sticker and not order_state.get("active"):
@@ -1393,40 +1430,13 @@ class ChatEngine:
         # 1. Nếu khách đang điền dở đơn hàng 6 bước -> ưu tiên máy trạng thái
         elif order_state.get("active"):
             norm_order = normalize_text(text)
-            cancel_now = norm_order in {"huy", "huy don", "thoi", "cancel"} or any(w in norm_order for w in ("huy don", "khong dat nua", "khong mua nua", "thoi khong dat", "huy nha"))
+            cancel_now = norm_order in CANCEL_WORDS or any(w in norm_order for w in CANCEL_SUBSTRINGS)
             if order_state.get("pending_upsell") and is_upsell_decline(
                 norm_order, order_state["pending_upsell"]
             ):
                 cancel_now = False
-            # Detect explicit product-change intent while keeping collected info
-            cart_change = parse_product_change(text, products)
-            change_kw = bool(re.search(r"\b(doi y|doi san pham|doi lai|thoi lay|lay|chon|doi qua|doi thanh|thay bang)\b", norm_order))
-            same_sku_rel_add = bool(
-                cart_change
-                and str(cart_change[0]["product"].get("sku") or "")
-                == str(order_state.get("product_sku") or "")
-                and re.search(r"\b(?:lay\s+)?them\s+\d{1,3}\b", norm_order)
-            )
+            # Detect explicit product-change or add-item intent while keeping collected info
             if cancel_now:
-                new_state, reply, order_saved = handle_order_step(
-                    user_id, text, order_state, products, self.db, dry_run=dry_run, defer_sheet_sync=True, promotions=promotions
-                )
-                order_state = new_state
-            elif order_state.get("step") == "choose_product":
-                # Selection is restricted to the exact candidates shown to the customer.
-                new_state, reply, order_saved = handle_order_step(
-                    user_id, text, order_state, products, self.db, dry_run=dry_run, defer_sheet_sync=True, promotions=promotions
-                )
-                order_state = new_state
-            elif cart_change and change_kw and not same_sku_rel_add:
-                # Keep collected info and switch product
-                p = cart_change[0]["product"]
-                order_state["product_sku"] = p["sku"]
-                order_state["product_name"] = p["name"]
-                order_state["unit_price"] = int(p["retail_price"])
-                if cart_change[0].get("qty"):
-                    order_state["quantity"] = int(cart_change[0]["qty"])
-                # Also capture any contact fields present in same message
                 new_state, reply, order_saved = handle_order_step(
                     user_id, text, order_state, products, self.db, dry_run=dry_run, defer_sheet_sync=True, promotions=promotions
                 )
@@ -1440,8 +1450,8 @@ class ChatEngine:
             elif (
                 is_side_question(text, norm_order) or is_shipping_query(norm_order)
             ) and not has_contact_payload(text):
-                # Hỏi ngang/rẽ nhánh khi đơn đang dở: trả lời câu hỏi, giữ nguyên order_state,
-                # rồi nhắc quay lại đúng bước đang dở — không ghi câu hỏi vào name/phone.
+                # Hỏi ngang/rẽ nhánh (kể cả ở choose_product hoặc câu giả định "nếu lấy... thì bao nhiêu"):
+                # trả lời câu hỏi, giữ nguyên order_state, rồi nhắc quay lại đúng bước đang dở.
                 reply = self._answer_side_question(
                     text,
                     norm_order,
@@ -1457,6 +1467,7 @@ class ChatEngine:
                 matched_level = "related"
                 mode_used = "deterministic_guardrail"
             else:
+                # handle_order_step là nguồn sự thật duy nhất cho chọn SP, thêm/đổi món, cập nhật SL và điền liên hệ.
                 new_state, reply, order_saved = handle_order_step(
                     user_id, text, order_state, products, self.db, dry_run=dry_run, defer_sheet_sync=True, promotions=promotions
                 )
@@ -1468,15 +1479,17 @@ class ChatEngine:
             if recent_proxy and order_state.get("active"):
                 order_state["is_proxy_order"] = True
             if not order_state.get("is_proxy_order"):
-                customer_pronoun = resolve_pronoun(
-                    customer_pronoun,
-                    "",
-                    order_state.get("customer_name", ""),
-                )
-                customer_region = resolve_region(
-                    customer_region,
-                    order_state.get("address", ""),
-                )
+                if not pronoun_locked:
+                    customer_pronoun = resolve_pronoun(
+                        customer_pronoun,
+                        "",
+                        order_state.get("customer_name", ""),
+                    )
+                if not region_locked:
+                    customer_region = resolve_region(
+                        customer_region,
+                        order_state.get("address", ""),
+                    )
             intent = "order_flow"
             if matched_level == "none":
                 matched_level = "exact"
@@ -1507,7 +1520,12 @@ class ChatEngine:
                     reply = self._format_cart_reply(
                         cart_calc, show_sku=show_sku, pronoun=customer_pronoun
                     )
+                    order_state = {
+                        "active": False,
+                        "pending_cart": [{"sku": chosen_pq["sku"], "qty": pq_qty}],
+                    }
                     matched_prods = [chosen_pq]
+                    last_products = [chosen_pq["sku"]]
                     cards = self._build_product_cards(matched_prods)
                     intent = "hard_pricing_cart"
                     matched_level = "exact"
@@ -1644,7 +1662,13 @@ class ChatEngine:
                             is_standalone_name_for_pending = True
                     if pending_handled:
                         pass
-                    elif norm_pc in PENDING_CART_CONFIRM_EXACT:
+                    elif norm_pc in PENDING_CART_CONFIRM_EXACT or bool(
+                        re.fullmatch(
+                            r"(?:ok\s+)?(?:len don|dat don|chot don|dat hang|dat giup|len don giup|chot giup)"
+                            r"(?:\s+(?:nay|luon|di|giup|cho))?(?:\s+(?:anh|chi|minh|em|nhe|nha|di|a))*",
+                            norm_pc,
+                        )
+                    ):
                         order_state, reply = start_order_from_cart(
                             pending_items, show_sku=show_sku_pc, promotions=promotions
                         )
@@ -1676,6 +1700,7 @@ class ChatEngine:
                         )
                         if (
                             not order_state.get("is_proxy_order")
+                            and not pronoun_locked
                             and order_state.get("customer_name")
                         ):
                             customer_pronoun = resolve_pronoun(
@@ -1692,10 +1717,9 @@ class ChatEngine:
                         mode_used = "deterministic_state_machine"
                         last_products = [c["product"]["sku"] for c in pending_items[:6]]
                         pending_handled = True
-                    elif norm_pc in {
-                        "huy", "huy don", "thoi", "khong dat nua", "khong mua nua",
-                    }:
+                    elif norm_pc in CANCEL_WORDS or any(w in norm_pc for w in CANCEL_SUBSTRINGS):
                         order_state.pop("pending_cart", None)
+                        order_state.pop("pending_upsell", None)
                         reply = (
                             "Dạ không sao ạ, khi nào cần đặt hàng anh/chị cứ nhắn em nhé!"
                         )
@@ -3044,17 +3068,27 @@ class ChatEngine:
                                     for k in (
                                         "đã chuyển cho nhân viên hỗ trợ",
                                         "đã chuyển nhân viên hỗ trợ",
+                                        "đã được chuyển cho nhân viên hỗ trợ",
                                         "chuyển thông tin sang phòng kinh doanh",
+                                        "phòng kinh doanh (pkd)",
+                                    )
+                                )
+                                is_polite_closing = bool(
+                                    re.fullmatch(
+                                        r"(?:ok|vang|da|u|uh|thoi|khong sao|ko sao|cam on|cam on em|cam on shop|cam on ad|bye|tam biet)"
+                                        r"(?:\s+(?:ok|vang|da|em|shop|ad|nha|nhe|nhieu|a|dau|cam on|khong sao|ko sao))*",
+                                        norm,
                                     )
                                 )
                                 is_meaningful_uncertain_followup = bool(
                                     prev_was_fallback
                                     and not confusion_hit
+                                    and not is_polite_closing
                                     and len(re.findall(r"[a-z]{2,}", norm)) >= 2
                                 )
                                 if (
                                     not confusion_hit
-                                    and not prev_was_fallback
+                                    and (not prev_was_fallback or is_polite_closing)
                                     and not prev_was_handoff
                                     and _is_casual_smalltalk_turn(text, norm)
                                 ):
@@ -3090,7 +3124,7 @@ class ChatEngine:
                                     reply, mode_used = await generate_llm_reply(
                                         text,
                                         smalltalk_ctx,
-                                        history,
+                                        [],
                                         draft,
                                         session_summary="",
                                         customer_pronoun=customer_pronoun,
@@ -3129,6 +3163,10 @@ class ChatEngine:
                                     phone_m = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", text))
                                     hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
                                     if phone_m:
+                                        if not dry_run:
+                                            self.db.update_latest_support_ticket_phone(
+                                                user_id, phone_m.group(0)
+                                            )
                                         draft = (
                                             f"Dạ em đã ghi nhận SĐT {phone_m.group(0)} và chuyển kèm yêu cầu trước đó cho nhân viên hỗ trợ rồi ạ.\n"
                                             f"Nhân viên sẽ liên hệ anh/chị trong thời gian sớm nhất{hot_part} nhé!"
@@ -3194,10 +3232,22 @@ class ChatEngine:
                 if matched_prods:
                     last_products = numbered_list_skus or [p["sku"] for p in matched_prods[:6]]
 
-        # 8. Xóa giỏ chờ nếu khách rẽ sang handoff/bẫy/hủy để "ok" sau đó không hồi sinh giỏ cũ.
+        # 8. Xóa giỏ chờ nếu khách rẽ sang chủ đề khác / handoff / bẫy / hủy để "ok" sau đó không hồi sinh giỏ cũ.
+        # Giữ lại pending_cart khi khách chỉ hỏi nhanh phí ship/chính sách trước khi chốt.
         end_norm = normalize_text(text)
-        if intent == "handoff" or intent.startswith("trap_") or end_norm in CANCEL_WORDS:
+        if (
+            intent == "handoff"
+            or intent.startswith("trap_")
+            or end_norm in CANCEL_WORDS
+            or any(w in end_norm for w in CANCEL_SUBSTRINGS)
+            or (
+                had_pending_cart_before
+                and intent not in {"hard_pricing_cart", "order_flow", "shipping_policy"}
+                and not intent.startswith("policy_")
+            )
+        ):
             order_state.pop("pending_cart", None)
+            order_state.pop("pending_upsell", None)
 
         reply = strip_markdown(reply)
         soften_checkout_turn = bool(
@@ -3230,6 +3280,7 @@ class ChatEngine:
                 products=products,
                 threshold=settings.compact_after_messages,
                 keep_recent=settings.compact_keep_recent,
+                known_skus=last_products,
             )
             self.db.save_session(
                 user_id,

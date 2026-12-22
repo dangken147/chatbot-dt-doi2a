@@ -792,7 +792,8 @@ async def api_chat_image(
 
 @app.post("/api/reset")
 async def api_reset(req: ResetRequest) -> dict[str, Any]:
-    db.reset_session(req.user_id)
+    async with engine._get_user_lock(req.user_id):
+        db.reset_session(req.user_id)
     return {"status": "reset", "user_id": req.user_id}
 
 
@@ -1420,11 +1421,13 @@ def _build_context_meter(session: dict[str, Any]) -> dict[str, Any]:
 @app.get("/api/conversations/{user_id}")
 async def api_conversation_detail(user_id: str) -> dict[str, Any]:
     messages = db.get_conversation_messages(user_id)
+    total = db.count_conversation_messages(user_id)
     session = db.get_session(user_id)
     compact_state = session.get("compact_state") or {}
+    last_id = int(messages[-1]["id"]) if messages else db.get_last_message_id(user_id)
     return {
         "user_id": user_id,
-        "total": len(messages),
+        "total": total,
         "order_active": bool(session.get("order_state", {}).get("active")),
         "customer_pronoun": session.get("customer_pronoun") or "anh/chị",
         "customer_region": session.get("customer_region") or "neutral",
@@ -1432,7 +1435,7 @@ async def api_conversation_detail(user_id: str) -> dict[str, Any]:
         "compact_summary": format_compact_summary(compact_state),
         "context_meter": _build_context_meter(session),
         "messages": messages,
-        "last_id": db.get_last_message_id(user_id),
+        "last_id": last_id,
         "reported_messages": {
             str(k): v for k, v in db.get_reported_message_map(user_id).items()
         },
@@ -1445,12 +1448,18 @@ async def api_conversation_updates(user_id: str, after_id: int = 0) -> dict[str,
     if after_id < 0:
         raise HTTPException(status_code=400, detail="after_id phải >= 0")
     messages = db.get_conversation_messages_after(user_id, after_id)
+    total = db.count_conversation_messages(user_id)
     session = db.get_session(user_id)
+    last_id = (
+        int(messages[-1]["id"])
+        if messages
+        else (0 if total == 0 else db.get_last_message_id(user_id))
+    )
     return {
         "user_id": user_id,
         "messages": messages,
-        "last_id": db.get_last_message_id(user_id),
-        "total": len(db.get_conversation_messages(user_id)),
+        "last_id": last_id,
+        "total": total,
         "order_active": bool(session.get("order_state", {}).get("active")),
         "customer_pronoun": session.get("customer_pronoun") or "anh/chị",
         "customer_region": session.get("customer_region") or "neutral",
@@ -1484,7 +1493,8 @@ async def api_update_conversation_profile(user_id: str, body: SessionProfileUpda
         else:
             raise HTTPException(status_code=400, detail="Vùng miền không hợp lệ.")
 
-    return db.update_session_profile(user_id, customer_pronoun=pronoun, customer_region=region)
+    async with engine._get_user_lock(user_id):
+        return db.update_session_profile(user_id, customer_pronoun=pronoun, customer_region=region)
 
 
 @app.get("/api/regions")
@@ -1528,7 +1538,8 @@ async def api_test_region_signals(req: RegionTestRequest) -> dict[str, Any]:
 
 @app.delete("/api/conversations/{user_id}")
 async def api_delete_conversation(user_id: str) -> dict[str, Any]:
-    removed = db.delete_conversation(user_id)
+    async with engine._get_user_lock(user_id):
+        removed = db.delete_conversation(user_id)
     return {"status": "deleted", "user_id": user_id, "removed_messages": removed}
 
 

@@ -81,16 +81,29 @@ UNSAFE_MEDICAL_PHRASES = (
     "tri benh",
     "tri dut diem",
     "khoi benh",
+    "het benh",
     "dac tri",
     "thay the thuoc",
     "phong chong ung thu",
+    "ngan ngua ung thu",
+    "chua ung thu",
+    "tri ung thu",
+    "chua tieu duong",
+    "tri tieu duong",
+    "chua huyet ap",
+    "tri huyet ap",
 )
 
 PROMO_CLAIM_PHRASES = (
     "freeship",
+    "free ship",
+    "mien ship",
     "mien phi ship",
     "mien phi giao",
+    "mien phi van chuyen",
     "tang kem",
+    "tang them",
+    "tang qua",
     "mua 1 tang 1",
     "mua 2 tang 1",
     "giam gia",
@@ -99,21 +112,36 @@ PROMO_CLAIM_PHRASES = (
     "tang hu",
 )
 
+_PROMO_BUY_GET_RE = re.compile(
+    r"\bmua\s+\d+\s+(?:[a-z]+\s+){0,2}tang\s+(?:ngay\s+|them\s+)?\d+\b",
+    re.IGNORECASE,
+)
+_PRODUCT_ATTR_KHONG_RE = re.compile(
+    r"\b(?:không|khong)\s+(?:đường|duong|chất\s+bảo\s+quản|chat\s+bao\s+quan|pha|hương\s+liệu|huong\s+lieu|phẩm\s+màu|pham\s+mau|hàn|han|mùi|mui|tanh)\b",
+    re.IGNORECASE,
+)
+
 _PHONE_SPAN_RE = re.compile(r"(?<!\d)(0\d(?:[\s.\-]?\d){8,10})(?!\d)")
 _RANGE_TIME_RE = re.compile(
-    r"\b(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*(ngay|thang|nam|tuan|gio|h)\b",
+    r"\b(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*(ngay|thang|nam|tuan|gio|phut|h)\b",
     re.IGNORECASE,
 )
 _WORD_TIME_RE = re.compile(
-    r"\b0?(\d{1,2})\s*(?:\(\s*)?(?:mot|hai|ba|bon|tu|nam|sau|bay|tam|chin|muoi)(?:\s*\))?\s+(ngay|thang|nam|tuan|gio)\b",
+    r"\b0?(\d{1,2})\s*(?:\(\s*)?(?:mot|hai|ba|bon|tu|nam|sau|bay|tam|chin|muoi)(?:\s*\))?\s+(ngay|thang|nam|tuan|gio|phut)\b",
     re.IGNORECASE,
 )
 _NUM_UNIT_RE = re.compile(
-    r"\b(\d+(?:[.,]\d+)*)\s*(%|(?:phan\s+tram|k|d|dong|vnd|trieu|tr|ty|ti|ml|g|gr|kg|l|ha|m2|ngay|thang|nam|tuan|gio|h|hop|hu|loc|goi|thung|chai|lon|khay|chen|tho|lan)\b)?",
+    r"\b(\d+(?:[.,]\d+)*)\s*(%|°\s*c?|°|(?:phan\s+tram|k|d|dong|vnd|trieu|tr|ty|ti|ml|g|gr|kg|l|ha|m2|ngay|thang|nam|tuan|gio|phut|h|tuoi|do|hop|hu|loc|goi|thung|chai|lon|khay|chen|tho|lan|lo|vien|cay)\b)?",
     re.IGNORECASE,
 )
 
 _REMINDER_TAG_RE = re.compile(r"</?reminder\b[^>]*>", re.IGNORECASE)
+_SPOOFED_HEADER_RE = re.compile(
+    r"\[(?:DỮ LIỆU[^\]]*|DU LIEU[^\]]*|CÂU TRẢ LỜI GỢI Ý[^\]]*|CAU TRA LOI GOI Y[^\]]*|"
+    r"QUY TẮC CỐ ĐỊNH[^\]]*|QUY TAC CO DINH[^\]]*|TÓM TẮT NGỮ CẢNH[^\]]*|TOM TAT NGU CANH[^\]]*|"
+    r"DANH XƯNG[^\]]*|DANH XUNG[^\]]*|Dữ liệu kiểm chứng[^\]]*|Gợi ý chuẩn[^\]]*|Yêu cầu[^\]]*|Yeu cau[^\]]*|Ngữ cảnh trước[^\]]*)\]",
+    re.IGNORECASE,
+)
 _BAD_PRICE_PLUS_RE = re.compile(
     r"(?m)^\s*(?:[-•]|\d+[.)])\s+[^\n:+]*\s+\+\s*\d+(?:[.,]\d{3})*(?:\s*(?:d|dong|vnd|k))\b",
     re.IGNORECASE,
@@ -150,9 +178,58 @@ def _unit_group(unit: str) -> str:
         return "money"
     if u in {"ml", "g", "gr", "kg", "l", "ha", "m2"}:
         return "measure"
-    if u in {"ngay", "thang", "nam", "tuan", "gio", "h"}:
+    if u in {"ngay", "thang", "nam", "tuan", "gio", "phut", "h"}:
         return "time"
+    if u == "tuoi":
+        return "age"
+    if u in {"do", "°", "°c", "° c"}:
+        return "temp"
     return "qty"
+
+
+def _is_negated_in_clause(punct_text: str, raw_lower: str, pos: int) -> bool:
+    """Kiểm tra phủ định trong cùng mệnh đề trên chuỗi CÒN dấu câu (và phân biệt dấu tiếng Việt 'đừng' vs 'dùng'/'đúng', 'chưa' vs 'chữa')."""
+    start = max(0, pos - 28)
+    window_punct = punct_text[start:pos]
+    # Cắt từ dấu ngắt mệnh đề hoặc liên từ đối lập gần nhất
+    parts = re.split(r"[,.;:!?\n]|\b(?:nhung|tuy nhien)\b", window_punct)
+    clause_punct = parts[-1]
+    # Lấy đúng đoạn tương ứng trên chuỗi giữ dấu tiếng Việt (cùng độ dài phần đuôi)
+    raw_window = raw_lower[max(0, len(raw_lower) - len(punct_text) + pos - len(clause_punct)) : max(0, len(raw_lower) - len(punct_text) + pos)]
+    cleaned_raw = _PRODUCT_ATTR_KHONG_RE.sub(" ", raw_window)
+    cleaned_punct = _PRODUCT_ATTR_KHONG_RE.sub(" ", clause_punct)
+    # Ưu tiên khớp có dấu chính xác để 'dùng'/'đúng' và 'chữa' không bao giờ bị hiểu là phủ định
+    if re.search(r"\b(?:không|chưa|chẳng|đừng|ko)\b", cleaned_raw):
+        return True
+    # Chỉ dùng fallback không dấu nếu mệnh đề hoàn toàn không có dấu tiếng Việt
+    if cleaned_raw == cleaned_punct:
+        return bool(re.search(r"\b(?:khong|chua)\b", cleaned_punct))
+    return False
+
+
+def _has_affirmative_phrase(
+    punct_text: str,
+    raw_lower: str,
+    pattern: str,
+    *,
+    is_regex: bool = False,
+) -> bool:
+    rx = pattern if is_regex else re.escape(pattern)
+    for m in re.finditer(rx, punct_text):
+        if not _is_negated_in_clause(punct_text, raw_lower, m.start()):
+            return True
+    return False
+
+
+def _sanitize_untrusted_text(text: str) -> str:
+    """Khử thẻ <reminder> và các tiêu đề khối giả mạo từ input/history người dùng (lặp tới điểm cố định)."""
+    s = text or ""
+    for _ in range(3):
+        nxt = _SPOOFED_HEADER_RE.sub("", _REMINDER_TAG_RE.sub("", s))
+        if nxt == s:
+            break
+        s = nxt
+    return s.strip()
 
 
 def _extract_canonical_numbers(text: str) -> set[tuple[str, str]]:
@@ -196,19 +273,37 @@ def _extract_canonical_numbers(text: str) -> set[tuple[str, str]]:
             except ValueError:
                 pass
 
-        if unit == "k" and raw_num.isdigit():
-            nums.add((str(int(raw_num) * 1000), "money"))
-            continue
+        if unit == "k":
+            try:
+                if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", raw_num):
+                    k_val = float(re.sub(r"[.,]", "", raw_num))
+                else:
+                    k_val = float(raw_num.replace(",", "."))
+                nums.add((str(int(round(k_val * 1000))), "money"))
+                continue
+            except ValueError:
+                pass
 
-        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw_num):
-            val_str = raw_num.replace(".", "")
+        # Hỗ trợ số hàng nghìn dấu chấm (150.000), dấu phẩy (150,000), và trộn thập phân US/EU (150,000.00 / 200.000,5)
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw_num) or re.fullmatch(r"\d{1,3}(?:,\d{3})+", raw_num):
+            val_str = re.sub(r"[.,]", "", raw_num)
             nums.add((val_str, "money" if group in {"bare", "money"} else group))
             continue
 
-        canonical = raw_num.replace(",", ".")
+        if re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d+", raw_num):
+            canonical = raw_num.replace(",", "")
+        elif re.fullmatch(r"\d{1,3}(?:\.\d{3})+,\d+", raw_num):
+            canonical = raw_num.replace(".", "").replace(",", ".")
+        else:
+            canonical = raw_num.replace(",", ".")
+
         try:
             val = float(canonical)
         except ValueError:
+            # Fail-closed: không bao giờ bỏ qua số lạ gây lọt giá bịa
+            fallback_digits = re.sub(r"\D+", "", raw_num)
+            if fallback_digits:
+                nums.add((fallback_digits, "money" if group in {"bare", "money"} else group))
             continue
 
         # Chỉ bỏ qua số đếm nhỏ 0-9 khi KHÔNG gắn đơn vị định lượng/thời gian/tiền/phần trăm
@@ -255,21 +350,49 @@ def verify_llm_output(
     ):
         return False, "unverified_ingredient:nho"
 
+    raw_cand_low = text.lower()
+    raw_src_low = (allowed_source or "").lower()
+
     for phrase in UNSAFE_MEDICAL_PHRASES:
-        for m in re.finditer(re.escape(phrase), norm_cand):
-            prefix = norm_cand[max(0, m.start() - 28) : m.start()]
-            if not re.search(r"\bkhong\b", prefix):
-                return False, f"unsafe_medical:{phrase}"
+        if _has_affirmative_phrase(cand_norm, raw_cand_low, phrase):
+            return False, f"unsafe_medical:{phrase}"
 
     for promo in PROMO_CLAIM_PHRASES:
-        if promo in norm_src:
+        if _has_affirmative_phrase(src_norm, raw_src_low, promo):
             continue
-        for m in re.finditer(re.escape(promo), norm_cand):
-            prefix = norm_cand[max(0, m.start() - 24) : m.start()]
-            if not re.search(r"\b(?:khong|chua)\b", prefix):
-                return False, f"hallucinated_promo:{promo}"
+        if _has_affirmative_phrase(cand_norm, raw_cand_low, promo):
+            return False, f"hallucinated_promo:{promo}"
 
-    cand_nums = _extract_canonical_numbers(text)
+    for m_bg in _PROMO_BUY_GET_RE.finditer(cand_norm):
+        bg_phrase = m_bg.group(0)
+        if not _has_affirmative_phrase(src_norm, raw_src_low, bg_phrase) and not _is_negated_in_clause(
+            cand_norm, raw_cand_low, m_bg.start()
+        ):
+            return False, f"hallucinated_promo:{bg_phrase}"
+
+    # Tách riêng số ngân sách theo đúng vị trí xuất hiện (per-occurrence) thay vì whitelist toàn câu
+    budget_money_nums: set[str] = set()
+    if budget_source:
+        for m_b in re.finditer(r"ngan\s+sach\s*:\s*([^\n|]+)", _strip_accents_keep_punct(budget_source)):
+            for b_val, b_grp in _extract_canonical_numbers(m_b.group(1)):
+                if b_grp == "money":
+                    budget_money_nums.add(b_val)
+
+    cand_for_nums = text
+    if budget_money_nums:
+        def _mask_verified_budget_span(match: re.Match[str]) -> str:
+            span_nums = _extract_canonical_numbers(match.group(0))
+            if span_nums and all(g == "money" and v in budget_money_nums for v, g in span_nums):
+                return "ngan sach "
+            return match.group(0)
+
+        cand_for_nums = re.sub(
+            r"\bngan\s+sach\s+(?:tam\s+|khoang\s+|duoi\s+)?(\d+(?:[.,]\d+)*)\s*(k|d|dong|vnd|trieu|tr)?\b",
+            _mask_verified_budget_span,
+            _strip_accents_keep_punct(text),
+        )
+
+    cand_nums = _extract_canonical_numbers(cand_for_nums)
     if cand_nums:
         src_nums = _extract_canonical_numbers(allowed_source)
         src_vals = {v for v, _ in src_nums}
@@ -280,27 +403,10 @@ def verify_llm_output(
             re.sub(r"[.\-\s]", "", m)
             for m in re.findall(r"\d[\d.\-\s]{5,}\d", _strip_accents_keep_punct(allowed_source))
         }
-        budget_money_nums: set[str] = set()
-        if budget_source:
-            for m_b in re.finditer(r"ngan\s+sach\s*:\s*([^\n|]+)", _strip_accents_keep_punct(budget_source)):
-                for b_val, b_grp in _extract_canonical_numbers(m_b.group(1)):
-                    if b_grp == "money":
-                        budget_money_nums.add(b_val)
-        cand_budget_money_nums: set[str] = set()
-        if budget_money_nums:
-            for m_cb in re.finditer(
-                r"\bngan\s+sach\s+(?:tam\s+|khoang\s+|duoi\s+)?(\d+(?:[.,]\d+)*)\s*(k|d|dong|vnd|trieu|tr)?\b",
-                _strip_accents_keep_punct(text),
-            ):
-                for cb_val, cb_grp in _extract_canonical_numbers(m_cb.group(0)):
-                    if cb_grp == "money":
-                        cand_budget_money_nums.add(cb_val)
         for num, group in cand_nums:
             if (num, group) in src_nums:
                 continue
             if group == "money" and num in src_money_or_big_bare:
-                continue
-            if group == "money" and num in budget_money_nums and num in cand_budget_money_nums:
                 continue
             if group == "bare":
                 in_long = len(num) >= 6 and any(num == tok or num in tok for tok in src_long_tokens)
@@ -423,7 +529,7 @@ def build_upbase_question(
         rules.append(region_rule)
 
     # Bảo toàn ngân sách cố định cho [Dữ liệu kiểm chứng] và [Yêu cầu], chống tin nhắn khách quá dài đẩy mất luật an toàn
-    user_part = f"Câu hỏi khách: {user_message.strip()[:450]}"
+    user_part = f"Câu hỏi khách: {_sanitize_untrusted_text(user_message)[:450]}"
     req_part = "[Yêu cầu]: " + " ".join(rules)
     budget = max(200, 2000 - len(user_part) - len(req_part) - 6)
 
@@ -551,6 +657,7 @@ def _make_l2_cache_key(
 ) -> str:
     # Giữ nguyên dấu tiếng Việt (chỉ gom khoảng trắng & hạ chữ thường) để tránh đụng độ đồng âm như 'có'/'cô'
     norm_user = " ".join((user_message or "").strip().lower().split())
+    region_style_txt = build_region_style_rule(customer_region, customer_pronoun) or ""
     payload = [
         prefix_hash,
         settings.llm_model,
@@ -562,6 +669,7 @@ def _make_l2_cache_key(
         session_summary or "",
         customer_pronoun or "",
         customer_region or "",
+        region_style_txt,
         "1" if show_sku else "0",
     ]
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -757,10 +865,25 @@ async def generate_llm_reply(
         openai_messages = [
             {"role": "system", "content": "\n\n".join([static_prefix, *dynamic_sys_parts])}
         ]
-        # Chỉ giữ số tin gần nhất theo cấu hình compact_keep_recent để chống dính giá cũ ở model nhỏ
+        # Giữ đủ lịch sử chưa nén (tránh "lỗ đen ngữ cảnh" trước khi Auto-Compact chạy)
+        # và không bao giờ mở đầu bằng tin assistant mồ côi khi compact_keep_recent là số lẻ.
         keep_n = max(2, int(settings.compact_keep_recent or 4))
-        for msg in history[-keep_n:]:
-            openai_messages.append({"role": msg["role"], "content": msg["content"]})
+        threshold_n = int(getattr(settings, "compact_after_messages", 6) or 0)
+        if not session_summary:
+            window_n = max(keep_n, threshold_n) if threshold_n > 0 else max(keep_n, 20)
+        else:
+            window_n = keep_n
+        sliced_hist = list(history[-window_n:])
+        while sliced_hist and sliced_hist[0].get("role") == "assistant":
+            sliced_hist = sliced_hist[1:]
+        for msg in sliced_hist:
+            role = msg.get("role") or "user"
+            content = (
+                _sanitize_untrusted_text(msg.get("content") or "")
+                if role == "user"
+                else (msg.get("content") or "")
+            )
+            openai_messages.append({"role": role, "content": content})
 
         # Ghim <reminder> gọn ở đáy prompt (chỉ giữ phần động theo lượt; quy tắc bất biến đã nằm ở static prefix)
         extra_rules: list[str] = []
@@ -802,7 +925,7 @@ async def generate_llm_reply(
             f"{extra_block}"
             "</reminder>"
         )
-        safe_user_msg = _REMINDER_TAG_RE.sub("", user_message or "").strip()
+        safe_user_msg = _sanitize_untrusted_text(user_message)
         openai_messages.append({"role": "user", "content": f"{safe_user_msg}{reminder}"})
 
     # Không đưa session_summary vào allowed_source để chặn khách đầu độc số giá/SĐT qua bộ nhớ nén

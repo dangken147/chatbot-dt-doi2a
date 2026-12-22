@@ -629,12 +629,20 @@ class Database:
                 "customer_pronoun": "",
                 "customer_region": "",
             }
+
+        def _safe_json(raw: Any, expected: type, default: Any) -> Any:
+            try:
+                val = json.loads(raw) if raw else default
+                return val if isinstance(val, expected) else default
+            except (ValueError, TypeError):
+                return default
+
         return {
             "user_id": user_id,
-            "history": json.loads(row["history_json"] or "[]"),
-            "order_state": json.loads(row["order_state_json"] or "{}"),
-            "last_products": json.loads(row["last_products_json"] or "[]"),
-            "compact_state": json.loads(row["compact_state_json"] or "{}"),
+            "history": _safe_json(row["history_json"], list, []),
+            "order_state": _safe_json(row["order_state_json"], dict, {}),
+            "last_products": _safe_json(row["last_products_json"], list, []),
+            "compact_state": _safe_json(row["compact_state_json"], dict, {}),
             "customer_pronoun": (row["customer_pronoun"] or "").strip(),
             "customer_region": (row["customer_region"] or "").strip(),
         }
@@ -762,17 +770,29 @@ class Database:
         return items
 
     def get_conversation_messages(self, user_id: str, limit: int = 200) -> list[dict[str, Any]]:
+        """Lấy tối đa `limit` tin nhắn MỚI NHẤT của khách theo thứ tự tăng dần id (không ẩn tin >200)."""
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT * FROM chat_messages
-                WHERE user_id = ?
+                SELECT * FROM (
+                    SELECT * FROM chat_messages
+                    WHERE user_id = ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                )
                 ORDER BY id ASC
-                LIMIT ?
                 """,
                 (user_id, limit),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def count_conversation_messages(self, user_id: str) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM chat_messages WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+        return int(row["cnt"] if row else 0)
 
     def get_conversation_messages_after(
         self, user_id: str, after_id: int, limit: int = 200
@@ -805,19 +825,58 @@ class Database:
         customer_pronoun: str | None = None,
         customer_region: str | None = None,
     ) -> dict[str, Any]:
-        """Cho phép Quản trị viên chỉnh tay xưng hô / vùng giọng của khách hàng."""
-        sess = self.get_session(user_id)
-        pronoun = sess["customer_pronoun"] if customer_pronoun is None else customer_pronoun.strip().lower()
-        region = sess["customer_region"] if customer_region is None else customer_region.strip().lower()
-        self.save_session(
-            user_id=user_id,
-            history=sess["history"],
-            order_state=sess["order_state"],
-            last_products=sess["last_products"],
-            compact_state=sess["compact_state"],
-            customer_pronoun=pronoun,
-            customer_region=region,
-        )
+        """Cho phép Quản trị viên chỉnh tay xưng hô / vùng giọng của khách hàng (cập nhật nguyên tử, không ghi đè history/order_state)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT customer_pronoun, customer_region, compact_state_json FROM sessions WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if row:
+                pronoun = (
+                    (row["customer_pronoun"] or "").strip()
+                    if customer_pronoun is None
+                    else customer_pronoun.strip().lower()
+                )
+                region = (
+                    (row["customer_region"] or "").strip()
+                    if customer_region is None
+                    else customer_region.strip().lower()
+                )
+                try:
+                    c_state = json.loads(row["compact_state_json"] or "{}")
+                    if not isinstance(c_state, dict):
+                        c_state = {}
+                except (ValueError, TypeError):
+                    c_state = {}
+                if customer_pronoun is not None:
+                    c_state["_admin_pronoun_locked"] = True
+                if customer_region is not None:
+                    c_state["_admin_region_locked"] = True
+                conn.execute(
+                    """
+                    UPDATE sessions
+                    SET customer_pronoun = ?, customer_region = ?, compact_state_json = ?, updated_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (pronoun, region, json.dumps(c_state, ensure_ascii=False), now_iso(), user_id),
+                )
+            else:
+                pronoun = "" if customer_pronoun is None else customer_pronoun.strip().lower()
+                region = "" if customer_region is None else customer_region.strip().lower()
+                c_state: dict[str, Any] = {}
+                if customer_pronoun is not None:
+                    c_state["_admin_pronoun_locked"] = True
+                if customer_region is not None:
+                    c_state["_admin_region_locked"] = True
+                conn.execute(
+                    """
+                    INSERT INTO sessions (
+                        user_id, history_json, order_state_json, last_products_json,
+                        compact_state_json, customer_pronoun, customer_region, updated_at
+                    ) VALUES (?, '[]', '{}', '[]', ?, ?, ?, ?)
+                    """,
+                    (user_id, json.dumps(c_state, ensure_ascii=False), pronoun, region, now_iso()),
+                )
         return {
             "user_id": user_id,
             "customer_pronoun": pronoun or "anh/chị",
@@ -928,6 +987,25 @@ class Database:
                 "UPDATE support_tickets SET status = ? WHERE id = ?", (status.strip(), ticket_id)
             )
             return cur.rowcount > 0
+
+    def update_latest_support_ticket_phone(self, user_id: str, phone: str) -> int | None:
+        """Cập nhật SĐT vào phiếu hỗ trợ gần nhất của khách (khi khách bổ sung SĐT ở lượt sau handoff)."""
+        clean_phone = (phone or "").strip()
+        if not clean_phone:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM support_tickets WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            if not row:
+                return None
+            tid = int(row["id"])
+            conn.execute(
+                "UPDATE support_tickets SET phone = ?, sheet_synced = 0 WHERE id = ?",
+                (clean_phone, tid),
+            )
+            return tid
 
     def mark_ticket_synced(self, ticket_id: int) -> None:
         with self._connect() as conn:

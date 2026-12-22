@@ -92,9 +92,10 @@ def flatten_company_profile(profile: dict[str, Any]) -> list[tuple[str, str]]:
 def compact_session_history(
     history: list[dict[str, str]],
     compact_state: dict[str, Any] | None,
-    products: list[dict[str, Any]],
-    threshold: int,
-    keep_recent: int,
+    products: list[dict[str, Any]] | None = None,
+    threshold: int = 6,
+    keep_recent: int = 4,
+    known_skus: list[str] | None = None,
 ) -> tuple[list[dict[str, str]], dict[str, Any], bool]:
     """Deterministic Auto-Compact (0ms, 0 token LLM): nén tin cũ thành thẻ trạng thái cố định."""
     state = dict(compact_state or {})
@@ -119,12 +120,24 @@ def compact_session_history(
         # Không để hội thoại giữ lại mở đầu bằng lượt assistant mồ côi.
         evicted.append(kept.pop(0))
     skus: list[str] = list(state.get("skus") or [])
-    known_skus = [p["sku"].upper() for p in products]
+    catalog_skus = [p["sku"].upper() for p in (products or []) if isinstance(p, dict) and p.get("sku")]
+
+    # Giữ lại SKU đã thảo luận từ session.last_products ngay cả khi show_sku=False
+    for k_sku in (known_skus or []):
+        sku_u = str(k_sku or "").strip().upper()
+        if sku_u:
+            if sku_u in skus:
+                skus.remove(sku_u)
+            skus.append(sku_u)
+
+    audiences: list[str] = [
+        a.strip() for a in str(state.get("audience") or "").split(",") if a.strip()
+    ]
 
     for msg in evicted:
         raw = msg.get("content") or ""
         norm = normalize_text(raw)
-        for sku_u in known_skus:
+        for sku_u in catalog_skus:
             if re.search(rf"\b{re.escape(sku_u.lower())}\b", norm):
                 if sku_u in skus:
                     skus.remove(sku_u)
@@ -136,35 +149,58 @@ def compact_session_history(
             budget_norm = "".join(
                 ch for ch in budget_norm if unicodedata.category(ch) != "Mn"
             ).replace("đ", "d")
-            m_k = re.search(r"(?:duoi|tam|khoang|ngan sach)\s*(\d{2,4})\s*(?:k|nghin|ngan)\b", budget_norm)
+            # Loại bỏ đoạn nói về phí ship để tránh "phí ship tầm 30k" ghi đè ngân sách mua hàng
+            budget_clean = re.sub(
+                r"(?:phi\s+ship|tien\s+ship|cuoc\s+ship|giao\s+hang)\s*(?:tam|khoang|duoi)?\s*\d+(?:[.,]\d+)?\s*(?:k|nghin|ngan|d|dong|vnd)?",
+                " ",
+                budget_norm,
+            )
+            budget_prefix = r"(?:duoi|tam\s+gia|tam|khoang|ngan\s+sach|tai\s+chinh)"
+            parsed_budget: int | None = None
+            m_k = re.search(rf"{budget_prefix}\s*(\d{{2,4}})\s*(?:k|nghin|ngan)\b", budget_clean)
             if m_k:
-                state["budget"] = format_vnd(int(m_k.group(1)) * 1000)
+                parsed_budget = int(m_k.group(1)) * 1000
             else:
                 m_tr = re.search(
-                    r"(?:duoi|tam|khoang|ngan sach)\s*(\d+(?:[.,]\d{1,2})?)\s*(?:tr|trieu)\b",
-                    budget_norm,
+                    rf"{budget_prefix}\s*(\d+(?:[.,]\d{{1,2}})?)\s*(?:tr|trieu)\b",
+                    budget_clean,
                 )
                 if m_tr:
-                    state["budget"] = format_vnd(
-                        int(round(float(m_tr.group(1).replace(",", ".")) * 1_000_000))
-                    )
+                    parsed_budget = int(round(float(m_tr.group(1).replace(",", ".")) * 1_000_000))
                 else:
                     m_vnd = re.search(
-                        r"(?:duoi|tam|khoang|ngan sach)\s*(\d{1,3}(?:[.,]\d{3})+)\s*(?:d|dong|vnd)?\b",
-                        budget_norm,
+                        rf"{budget_prefix}\s*(\d{{1,3}}(?:[.,]\d{{3}})+|\d{{5,9}})\s*(?:d|dong|vnd)?\b",
+                        budget_clean,
                     )
                     if m_vnd:
-                        state["budget"] = format_vnd(int(re.sub(r"[.,]", "", m_vnd.group(1))))
+                        parsed_budget = int(re.sub(r"[.,]", "", m_vnd.group(1)))
+            if parsed_budget is not None and parsed_budget >= 20_000:
+                state["budget"] = format_vnd(parsed_budget)
+
             for label, hints in _AUDIENCE_HINTS:
-                if any(re.search(rf"(?<!\w){re.escape(h)}(?!\w)", norm) for h in hints):
-                    state["audience"] = label
-                    break
-            m_phone = re.search(r"(?<!\d)(0(?:[\s.\-]?\d){9})(?!\d)", raw)
+                matched_aud = any(re.search(rf"(?<!\w){re.escape(h)}(?!\w)", norm) for h in hints)
+                if not matched_aud and label == "trẻ em":
+                    matched_aud = bool(re.search(r"\bbe\s+\d{1,2}\s+tuoi\b", norm))
+                if matched_aud and label not in audiences:
+                    audiences.append(label)
+
+            # Loại bỏ cụm MST / mã số thuế (trên chuỗi đã bỏ dấu giữ dấu câu) trước khi quét SĐT di động Việt Nam
+            phone_src = re.sub(
+                r"(?:mst|ma\s+so\s+thue|ma\s+thue|vat)\s*[:#\-]?\s*\d(?:[\s.\-]?\d){8,12}",
+                " ",
+                budget_norm,
+                flags=re.IGNORECASE,
+            )
+            m_phone = re.search(r"(?<!\d)((?:\+?84|0)(?:[\s.\-]?\d){9})(?!\d)", phone_src)
             if m_phone:
-                digits = re.sub(r"[\s.\-]", "", m_phone.group(1))
-                if len(digits) == 10:
+                digits = re.sub(r"[\s.\-+]", "", m_phone.group(1))
+                if digits.startswith("84") and len(digits) == 11:
+                    digits = "0" + digits[2:]
+                if len(digits) == 10 and digits[1] in {"3", "5", "7", "8", "9"}:
                     state["phone"] = digits
 
+    if audiences:
+        state["audience"] = ", ".join(audiences)
     if skus:
         state["skus"] = skus[-3:]
     state["compacted_count"] = int(state.get("compacted_count") or 0) + len(evicted)

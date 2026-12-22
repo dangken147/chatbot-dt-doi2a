@@ -1,0 +1,354 @@
+"""Regression tests cho 6 cụm lỗ hổng ngữ cảnh chat AI (Vòng 1–2 Subagent Audit)."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import app.config as cfg
+import app.database as db_mod
+import app.engine as eng_mod
+import app.llm_client as llm_client
+import app.main as main_mod
+from app.guardrails import compact_session_history
+from app.order_flow import has_contact_payload, _looks_like_name
+from app.pronoun import apply_pronoun, detect_pronoun_from_text, detect_proxy_order_signal
+
+
+@pytest.fixture()
+def ctx_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    db_path = tmp_path / "audit_ctx.db"
+    test_db = db_mod.Database(db_path)
+    test_db.upsert_product(
+        {
+            "sku": "DT-YDP70",
+            "name": "DTNest - Yến chưng đường phèn 70ml",
+            "category": "Yến sào",
+            "retail_price": 50000,
+            "wholesale_price": 40000,
+            "unit": "hũ",
+            "pack_spec": "70ml",
+            "target_users": "Mọi đối tượng, người lớn tuổi",
+            "sales_channel": "online",
+        }
+    )
+    test_db.upsert_product(
+        {
+            "sku": "DT-YKD70",
+            "name": "DTNest - Yến chưng không đường 70ml",
+            "category": "Yến sào",
+            "retail_price": 50000,
+            "wholesale_price": 40000,
+            "unit": "hũ",
+            "pack_spec": "70ml",
+            "target_users": "Người già, người tiểu đường",
+            "sales_channel": "online",
+        }
+    )
+    test_db.upsert_product(
+        {
+            "sku": "RN-100G",
+            "name": "Okinawa - Rong nho tách nước (Gói zip 100g)",
+            "category": "Rong nho",
+            "retail_price": 77000,
+            "wholesale_price": 60000,
+            "unit": "gói",
+            "pack_spec": "100g",
+            "target_users": "Mọi đối tượng",
+            "sales_channel": "online",
+        }
+    )
+    test_engine = eng_mod.ChatEngine(test_db)
+    monkeypatch.setattr(main_mod, "db", test_db)
+    monkeypatch.setattr(main_mod, "engine", test_engine)
+    monkeypatch.setattr(cfg.settings, "llm_mode", "offline")
+    monkeypatch.setattr(cfg.settings, "admin_password", "")
+    monkeypatch.setattr(cfg.settings, "chat_api_key", "")
+    llm_client.clear_llm_cache()
+    client = TestClient(main_mod.app)
+    return client, test_db, test_engine
+
+
+# =========================================================================
+# CLUSTER 1: Output Verifier, Injection Sanitization & L2 Cache Coherence
+# =========================================================================
+def test_c1_verifier_blocks_comma_million_negated_promo_and_khong_duong_medical():
+    src = "DTNest - Yến chưng không đường 70ml | Giá lẻ: 50.000đ"
+    # G1: Giá bịa hàng triệu phân tách dấu phẩy
+    ok1, _ = llm_client.verify_llm_output("Dạ Yến chưng không đường 70ml giá 9,999,999đ ạ.", src)
+    assert not ok1
+
+    # G2: "không đường" không được vô hiệu hóa bộ lọc chữa bệnh / freeship
+    ok2, _ = llm_client.verify_llm_output("Dạ yến không đường giúp chữa bệnh tiểu đường rất tốt ạ.", src)
+    assert not ok2
+    ok3, _ = llm_client.verify_llm_output("Dạ yến không đường được freeship toàn quốc ạ.", src)
+    assert not ok3
+
+    # G4/X3: Nguồn ghi "chưa áp dụng freeship" không được cho phép LLM bịa "được freeship"
+    ship_src = "Chính sách vận chuyển: phí ship theo đơn vị vận chuyển (chưa áp dụng freeship toàn quốc mặc định)."
+    ok4, _ = llm_client.verify_llm_output("Dạ đơn của anh được freeship toàn quốc ạ!", ship_src)
+    assert not ok4
+
+    # G3/X4: Ngân sách nén không được dùng làm giá bán bịa ngoài cụm "ngân sách ..."
+    budget_src = "Đã nén 6 tin cũ | Ngân sách: 10.000đ"
+    ok5, _ = llm_client.verify_llm_output(
+        "Dạ với ngân sách 10.000đ, Yến chưng 70ml giá 10.000đ ạ.",
+        src,
+        budget_source=budget_src,
+    )
+    assert not ok5
+
+    # G9: "12 gói" không được phép hợp thức hóa "12 tuổi"
+    ok6, _ = llm_client.verify_llm_output(
+        "Dạ sản phẩm dùng cho bé từ 12 tuổi ạ.",
+        "Rong nho hộp 12 gói | Giá lẻ: 209.000đ",
+    )
+    assert not ok6
+
+    # G10: Giá hợp lệ phân tách dấu phẩy 50,000đ vẫn được chấp nhận
+    ok7, _ = llm_client.verify_llm_output("Dạ Yến chưng không đường 70ml giá 50,000đ ạ.", src)
+    assert ok7
+
+    # Cycle-2 re-audit checks: tách mệnh đề qua dấu chấm, không nhầm "dùng"/"đúng" với "đừng", và số thập phân trộn
+    ok8, _ = llm_client.verify_llm_output("Shop không có mẫu 100g. Hôm nay freeship toàn quốc!", src)
+    assert not ok8
+    ok9, _ = llm_client.verify_llm_output("Sản phẩm này dùng chữa bệnh rất tốt ạ.", src)
+    assert not ok9
+    ok10, _ = llm_client.verify_llm_output("Dạ Yến chưng giá chỉ 150,000.00đ ạ.", src)
+    assert not ok10
+
+
+def test_c1_region_rules_edit_clears_l2_cache(monkeypatch, tmp_path: Path):
+    # K1/X5: Sửa region_rules phải xóa L2 cache
+    monkeypatch.setattr(cfg, "DATA_DIR", tmp_path)
+    llm_client._L2_CACHE["dummy_key"] = (9999999999.0, "old reply", "live_llm")
+    assert len(llm_client._L2_CACHE) == 1
+    cfg.save_region_rules(cfg.DEFAULT_REGION_RULES)
+    assert len(llm_client._L2_CACHE) == 0
+
+
+# =========================================================================
+# CLUSTER 2: Order State Machine (Cart Merge, Relative Qty, Side-Q, Contact)
+# =========================================================================
+def test_c2_mid_checkout_add_other_sku_and_relative_qty(ctx_env):
+    client, db, _ = ctx_env
+    uid = "u_ord_merge"
+    client.post("/api/chat", json={"user_id": uid, "message": "đặt 2 hũ yến chưng đường phèn 70ml"}).json()
+    assert db.get_session(uid)["order_state"].get("step") == "name"
+
+    # O1: "thêm 2 gói rong nho" khi đang đặt yến -> phải gộp thêm đúng 2 gói rong nho (không double-merge thành 4!)
+    r2 = client.post("/api/chat", json={"user_id": uid, "message": "thêm 2 gói rong nho"}).json()
+    assert "Rong nho" in r2["reply"]
+    assert "Yến chưng đường phèn" in r2["reply"]
+    assert "2 × Okinawa" in r2["reply"] and "254.000đ" in r2["reply"]
+    assert "4 hũ" not in r2["reply"] and "4 × Okinawa" not in r2["reply"]
+
+    # O2: "bớt 1 hũ" trên đơn 3 hũ -> còn 2 hũ (không ghi đè về 1)
+    uid2 = "u_ord_sub"
+    client.post("/api/chat", json={"user_id": uid2, "message": "đặt 3 hũ yến chưng đường phèn 70ml"})
+    r_sub = client.post("/api/chat", json={"user_id": uid2, "message": "bớt 1 hũ"}).json()
+    assert "2" in r_sub["reply"] and "100.000đ" in r_sub["reply"]
+
+
+def test_c2_side_questions_and_dia_chi_shop_never_corrupt_order(ctx_env):
+    client, db, _ = ctx_env
+    # O5: "địa chỉ shop ở đâu?" không phải contact payload
+    assert not has_contact_payload("địa chỉ shop ở đâu?")
+
+    uid = "u_ord_side"
+    client.post("/api/chat", json={"user_id": uid, "message": "đặt 2 hũ yến chưng đường phèn 70ml"})
+
+    # O3: Câu hỏi giả định chứa "lấy" không được ghi đè đơn đang đặt
+    r_hyp = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "nếu lấy thêm rong nho thì giá bao nhiêu?"},
+    ).json()
+    assert db.get_session(uid)["order_state"].get("step") == "name"
+    assert db.get_session(uid)["order_state"].get("product_sku") == "DT-YDP70"
+    assert "Yến chưng đường phèn" in r_hyp["reply"]
+
+    # O5: "địa chỉ shop ở đâu?" giữa lúc đặt đơn không được lưu thành địa chỉ khách
+    r_addr_q = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "địa chỉ shop ở đâu?"},
+    ).json()
+    assert "ghi nhận shop ở đâu" not in r_addr_q["reply"].lower()
+    assert db.get_session(uid)["order_state"].get("step") == "name"
+
+    # O6: "để mình suy nghĩ" / "cảm ơn em" không được coi là tên khách để chốt pending_cart
+    assert not _looks_like_name("để mình suy nghĩ")
+    assert not _looks_like_name("cảm ơn em")
+    assert not _looks_like_name("yến chưng cho bé có loại nào")
+
+    uid3 = "u_pending_think"
+    client.post("/api/chat", json={"user_id": uid3, "message": "2 hũ yến chưng đường phèn 70ml giá bao nhiêu?"})
+    r_think = client.post("/api/chat", json={"user_id": uid3, "message": "để mình suy nghĩ"}).json()
+    assert "ghi nhận tên" not in r_think["reply"].lower()
+    assert not db.get_session(uid3)["order_state"].get("active")
+
+
+# =========================================================================
+# CLUSTER 3: Multi-turn Recall, pending_cart Cleanup & Handoff Continuity
+# =========================================================================
+def test_c3_hom_nay_does_not_hijack_to_stale_last_products(ctx_env):
+    client, _, _ = ctx_env
+    uid = "u_hom_nay"
+    # Turn 1: nạp last_products = Yến chưng
+    r1 = client.post("/api/chat", json={"user_id": uid, "message": "Yến chưng đường phèn 70ml bao nhiêu?"}).json()
+    assert "50.000đ" in r1["reply"]
+
+    # R1: "Hôm nay mình mệt quá em ơi" phải đi smalltalk đồng cảm, KHÔNG bị dính Yến chưng
+    r2 = client.post("/api/chat", json={"user_id": uid, "message": "Hôm nay mình mệt quá em ơi"}).json()
+    assert r2["intent"] == "greeting_smalltalk"
+    assert "50.000đ" not in r2["reply"]
+
+    # R1: "Hôm nay shop có giao hàng không?" phải trả chính sách vận chuyển
+    r3 = client.post("/api/chat", json={"user_id": uid, "message": "Hôm nay có giao hàng không?"}).json()
+    assert "50.000đ" not in r3["reply"]
+
+
+def test_c3_pending_cart_clears_on_topic_switch_and_natural_cancel(ctx_env):
+    client, db, _ = ctx_env
+    uid = "u_pending_clear"
+    client.post("/api/chat", json={"user_id": uid, "message": "3 hũ yến chưng đường phèn 70ml bao nhiêu?"})
+    # Đổi sang hỏi sản phẩm khác -> pending_cart cũ phải được dọn
+    client.post("/api/chat", json={"user_id": uid, "message": "Cho xem rong nho"})
+    client.post("/api/chat", json={"user_id": uid, "message": "ok em"}).json()
+    assert not db.get_session(uid)["order_state"].get("active")
+
+    # R7: "Ok cảm ơn em nhé" sau fallback không được tạo phiếu hỗ trợ rác
+    uid2 = "u_fb_thanks"
+    client.post("/api/chat", json={"user_id": uid2, "message": "bên mình có bán mật ong rừng nguyên chất không"})
+    r_thx = client.post("/api/chat", json={"user_id": uid2, "message": "Ok cảm ơn em nhé"}).json()
+    assert r_thx["intent"] != "handoff"
+    assert not r_thx["support_saved"]
+
+
+def test_c3_handoff_phone_followup_persists_to_ticket(ctx_env):
+    client, db, _ = ctx_env
+    uid = "u_handoff_phone"
+    r1 = client.post("/api/chat", json={"user_id": uid, "message": "Cho gặp nhân viên hỗ trợ"}).json()
+    assert r1["intent"] == "handoff"
+    assert r1["support_saved"] is not None
+
+    r2 = client.post("/api/chat", json={"user_id": uid, "message": "0912345678"}).json()
+    assert r2["intent"] == "handoff"
+    tickets = db.list_support_tickets()
+    assert any(t["user_id"] == uid and t["phone"] == "0912345678" for t in tickets)
+
+
+# =========================================================================
+# CLUSTER 4 & 5: Compaction Integrity, Odd keep_recent & >200 Messages UI
+# =========================================================================
+def test_c5_compaction_preserves_products_multi_audience_and_ignores_ship_mst():
+    history = [
+        {"role": "user", "content": "Mua quà biếu ông bà bị tiểu đường, tài chính 500000đ"},
+        {"role": "assistant", "content": "Dạ em gửi mẫu yến chưng không đường phù hợp ạ."},
+        {"role": "user", "content": "Phí ship tầm 30k hả em? Xuất VAT mã số thuế 0312345678, SĐT anh 0901234567"},
+        {"role": "assistant", "content": "Dạ phí ship theo đơn vị vận chuyển ạ."},
+        {"role": "user", "content": "Cho bé 3 tuổi ăn được không?"},
+        {"role": "assistant", "content": "Dạ được ạ."},
+        {"role": "user", "content": "Cảm ơn em"},
+        {"role": "assistant", "content": "Dạ không có gì ạ."},
+    ]
+    _, state, did_compact = compact_session_history(
+        history,
+        {},
+        threshold=6,
+        keep_recent=4,
+        known_skus=["DT-YKD70"],
+    )
+    assert did_compact
+    assert "DT-YKD70" in state["skus"]
+    assert state["budget"] == "500.000đ"
+    assert state["phone"] == "0901234567"
+    assert "kiêng đường" in state["audience"]
+
+
+def test_c5_llm_history_strips_orphan_assistant_on_odd_keep_recent(monkeypatch):
+    monkeypatch.setattr(cfg.settings, "llm_mode", "live")
+    monkeypatch.setattr(cfg.settings, "llm_primary_provider", "openai")
+    monkeypatch.setattr(cfg.settings, "llm_fallback_enabled", False)
+    monkeypatch.setattr(cfg.settings, "llm_base_url", "http://mock.local/v1")
+    monkeypatch.setattr(cfg.settings, "llm_api_key", "k")
+    monkeypatch.setattr(cfg.settings, "llm_model", "m")
+    monkeypatch.setattr(cfg.settings, "compact_keep_recent", 3)
+    monkeypatch.setattr(cfg.settings, "compact_after_messages", 6)
+
+    captured: list[dict] = []
+
+    async def fake_post(self, url, headers=None, json=None):
+        captured.append(json or {})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Dạ yến giá 50.000đ ạ."}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    hist = [
+        {"role": "user", "content": "u1"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "u2"},
+        {"role": "assistant", "content": "a2"},
+    ]
+    asyncio.run(
+        llm_client.generate_llm_reply(
+            "u3",
+            "SKU DT-YDP70 | Giá lẻ: 50.000đ",
+            hist,
+            "Dạ yến giá 50.000đ ạ.",
+            session_summary="Đã nén 2 tin cũ",
+        )
+    )
+    msgs = captured[-1]["messages"]
+    assert msgs[0]["role"] == "system"
+    assert msgs[1]["role"] == "user"  # Không được là assistant mồ côi
+
+
+def test_c4_conversation_over_200_messages_returns_latest_window(ctx_env):
+    client, db, _ = ctx_env
+    uid = "u_250_msgs"
+    for i in range(1, 221):
+        db.append_chat_message(uid, "web", "user", f"tin {i}")
+    res = client.get(f"/api/conversations/{uid}").json()
+    assert res["total"] == 220
+    assert res["messages"][-1]["message"] == "tin 220"
+    assert res["last_id"] == res["messages"][-1]["id"]
+
+
+# =========================================================================
+# CLUSTER 6: Pronoun, Proxy-Order & Region Hygiene
+# =========================================================================
+def test_c6_pronoun_homonyms_proxy_giup_and_em_be_guard(ctx_env):
+    # P1: Đồng âm không dấu không được đoán sai giới tính
+    assert detect_pronoun_from_text("em chi muon hoi gia yen") == ""
+    assert detect_pronoun_from_text("cho chi tiet san pham nay") == ""
+    assert detect_pronoun_from_text("cho anh san pham di shop") == ""
+    assert detect_pronoun_from_text("anh chi muon hoi gia") == ""
+
+    # P2: Proxy detector bắt được "giúp", "lấy cho", "cho chị mình"
+    assert detect_proxy_order_signal("đặt giúp chị mình 2 hộp yến")
+    assert detect_proxy_order_signal("lấy cho mẹ 1 hộp yến")
+    assert detect_proxy_order_signal("mua giúp mẹ 1 hộp")
+
+    # P6: "cho em bé" không bị đổi thành "cho con bé" / "cho cháu bé"
+    assert "cho em bé" in apply_pronoun("Sản phẩm phù hợp cho em bé từ 1 tuổi ạ.", "cô", "nam")
+    assert "cho em bé" in apply_pronoun("Sản phẩm phù hợp cho em bé từ 1 tuổi ạ.", "cô", "bac")
+
+    # O9/X1: Hủy đơn đặt hộ không được làm bẩn đơn tự mua tiếp theo
+    client, _, _ = ctx_env
+    uid = "u_proxy_reset"
+    client.post("/api/chat", json={"user_id": uid, "message": "đặt hộ mẹ anh 1 hũ yến chưng đường phèn 70ml"})
+    client.post("/api/chat", json={"user_id": uid, "message": "hủy đơn"})
+    client.post("/api/chat", json={"user_id": uid, "message": "đặt 1 gói rong nho"})
+    r_self = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "Trần Văn Nam, 0901234567, 123 Nguyễn Huệ, Bến Nghé, Quận 1, TP.HCM"},
+    ).json()
+    assert "người nhận (Trần Văn Nam)" not in r_self["reply"]

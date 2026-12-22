@@ -16,6 +16,10 @@ VALID_REGIONS = {"bac", "trung", "nam"}
 _NOISE_PHRASES_RE = re.compile(
     r"\b(?:"
     r"anh\s*/\s*chị|anh\s+chị\s+em|anh\s+chị|anh\s+em|"
+    r"anh\s*/\s*chi|anh\s+chi\s+em|anh\s+chi(?=\s+(?:muon|can|hoi|xem|tim|dat|lay|mua|co|khong|oi|a)\b|$)|"
+    r"chi\s+tiet|"
+    r"(?:em|minh|toi)\s+chi\s+(?:muon|can|hoi|xem|tim|dat|lay|mua)|"
+    r"(?:cho|gui)\s+anh\s+(?:san\s+pham|sp|mau|hinh|that|chup|xem)|"
     r"anh\s+(?:trai|ấy|ta|kia|chồng|rể|cả|hai|ba|tư|hưởng|sáng)|"
     r"chị\s+(?:gái|ấy|ta|kia|dâu|vợ|cả|hai|ba|em)|"
     r"cô\s+(?:giáo|gái|bé|dâu|ấy|ta|bác|chú|bầu|độc)|"
@@ -39,11 +43,12 @@ _NOISE_PHRASES_RE = re.compile(
 _PROXY_ORDER_RE = re.compile(
     r"(?:"
     r"\b(?:đặt|mua|nhận|giao|lấy|gửi|ship)\s+(?:hộ|giùm|dùm)\b"
+    r"|\b(?:đặt|mua|nhận|giao|lấy|gửi|ship)\s+giúp\s+(?:cho\s+)?(?:mẹ|má|bố|ba|ông|bà|vợ|chồng|con|bạn|sếp|người\s+thân|người\s+nhà|(?:anh|chị|cô|chú|bác)\s+(?:mình|tôi|tui|em|tớ|ruột|họ|gái|trai))\b"
     r"|\b(?:mua|đặt|gửi)\s+(?:làm\s+)?(?:quà\s+)?(?:tặng|biếu)\b"
     r"|\b(?:quà\s+(?:tặng|biếu)|biếu\s+(?:tặng|mẹ|má|bố|ba|ông|bà|cô|chú|bác|sếp|người\s+thân))\b"
     r"|\b(?:tặng|biếu)\s+(?:cho\s+)?(?:mẹ|má|bố|ba|ông|bà|cô|chú|bác|vợ|chồng|con|bạn|sếp|người\s+thân|người\s+nhà)\b"
-    r"|\b(?:giao|ship|gửi|đặt|mua)\s+(?:hàng\s+|đơn\s+|quà\s+)?(?:về\s+|ra\s+|vô\s+|vào\s+)?cho\s+"
-    r"(?:mẹ|má|bố|ba|ông|bà|vợ|chồng|con|bạn|sếp|khách|người\s+thân|người\s+nhà|gia\s+đình)\b"
+    r"|\b(?:giao|ship|gửi|đặt|mua|lấy)\s+(?:hàng\s+|đơn\s+|quà\s+)?(?:về\s+|ra\s+|vô\s+|vào\s+)?cho\s+"
+    r"(?:mẹ|má|bố|ba|ông|bà|vợ|chồng|con|bạn|sếp|khách|người\s+thân|người\s+nhà|gia\s+đình|(?:anh|chị|cô|chú|bác)\s+(?:mình|tôi|tui|em|tớ|ruột|họ|gái|trai))\b"
     r"|^\s*(?:người\s+nhận\s*[:\-]?\s*)?(?:cô|chú|bác|ông|bà|mẹ|má|bố|ba)\s+[a-zà-ỹđ]{2,}"
     r")",
     re.IGNORECASE,
@@ -60,11 +65,11 @@ _EXPLICIT_CALL_RE = re.compile(
     re.IGNORECASE,
 )
 _EXPLICIT_MALE_RE = re.compile(
-    r"\b(?:mình|tôi|em|tớ)\s+là\s+(?:nam|con\s+trai|đàn\s+ông)\b",
+    r"\b(?:mình|tôi|em|tớ)\s+(?:là|la)\s+(?:nam|con\s+trai|đàn\s+ông)\b",
     re.IGNORECASE,
 )
 _EXPLICIT_FEMALE_RE = re.compile(
-    r"\b(?:mình|tôi|em|tớ)\s+là\s+(?:nữ|con\s+gái|phụ\s+nữ)\b",
+    r"\b(?:mình|tôi|em|tớ)\s+(?:là|la)\s+(?:nữ|nu|con\s+gái|phụ\s+nữ)\b",
     re.IGNORECASE,
 )
 
@@ -321,12 +326,12 @@ def apply_pronoun(
             out,
         )
         out = re.sub(
-            r"(?<=\bDạ\s)em\b",
-            self_ref,
+            r"\b(Dạ|Vâng)(,?\s+)em\b(?!\s+(?:bé|nhỏ|gái|trai)\b)",
+            rf"\1\2{self_ref}",
             out,
         )
         out = re.sub(
-            r"\b(cho|giúp|bên|của|nhắn|gọi|để|với|hỏi)\s+em\b",
+            r"\b(cho|giúp|bên|của|nhắn|gọi|để|với|hỏi)\s+em\b(?!\s+(?:bé|nhỏ|gái|trai)\b)",
             rf"\1 {self_ref}",
             out,
         )

@@ -183,6 +183,42 @@ def _apply_cart_to_state(state: dict[str, Any], cart: list[dict[str, Any]]) -> N
     state["total_price"] = _state_total(state)
 
 
+def merge_cart_into_state(state: dict[str, Any], cart: list[dict[str, Any]]) -> None:
+    """Gộp thêm món mới (hoặc cộng dồn SL cùng SKU) vào đơn đang đặt thay vì xóa sạch giỏ cũ."""
+    if not cart:
+        return
+    existing: list[dict[str, Any]] = []
+    if state.get("items"):
+        existing = [dict(i) for i in state["items"]]
+    elif state.get("product_sku"):
+        existing = [
+            {
+                "sku": state["product_sku"],
+                "name": state.get("product_name", ""),
+                "unit_price": int(state.get("unit_price") or 0),
+                "quantity": int(state.get("quantity") or 1),
+            }
+        ]
+    new_items = _items_from_cart(cart)
+    by_sku = {i["sku"]: i for i in existing}
+    for ni in new_items:
+        if ni["sku"] in by_sku:
+            by_sku[ni["sku"]]["quantity"] = min(500, int(by_sku[ni["sku"]]["quantity"]) + int(ni["quantity"]))
+        else:
+            existing.append(ni)
+            by_sku[ni["sku"]] = ni
+    if len(existing) > 1:
+        state["items"] = existing
+    else:
+        state.pop("items", None)
+    first = existing[0]
+    state["product_sku"] = first["sku"]
+    state["product_name"] = first["name"]
+    state["unit_price"] = first["unit_price"]
+    state["quantity"] = first["quantity"]
+    state["total_price"] = _state_total(state)
+
+
 def cart_display_name(state: dict[str, Any]) -> str:
     """Tên hiển thị đơn hàng: giữ nguyên tên SP khi 1 món, liệt kê đủ món khi nhiều món."""
     items = state.get("items") or []
@@ -852,7 +888,12 @@ def _looks_like_name(text: str) -> bool:
         norm,
     ):
         return False
-    if re.search(r"(?:^|\s)(?:khong|ko|chua|ha|nhi)\s*$", norm):
+    if re.search(r"(?:^|\s)(?:khong|ko|chua|ha|nhi|nao)\s*$", norm):
+        return False
+    if re.search(
+        r"\b(?:suy nghi|de minh|de anh|de chi|cam on|cam on em|chua can|khong can|hoi dat|dat qua|de sau|chua mua|khong mua|thoi nhe|khong sao)\b",
+        norm,
+    ):
         return False
     if re.search(r"\b(?:sao|vay|the)\s+(?:em|e|shop|ad)\b", norm):
         return False
@@ -976,11 +1017,17 @@ def _try_edit_at_confirm(
         if re.search(r"-\s*\d", text or ""):
             qty = None
         if qty is not None and 1 <= qty <= 500:
+            cur_qty = int(state.get("quantity") or 1)
+            if re.search(r"\b(?:lay\s+)?(?:them|tang)\s+\d{1,3}\b", norm):
+                qty = min(500, cur_qty + qty)
+            elif re.search(r"\b(?:bot|giam)\s+\d{1,3}\b", norm):
+                qty = max(1, cur_qty - qty)
             state["quantity"] = qty
             items = state.get("items") or []
             if items:
                 items[0]["quantity"] = qty
                 state["items"] = items
+            state["total_price"] = _state_total(state)
             return (
                 state,
                 "Dạ em đã cập nhật số lượng mới ạ.\n\n"
@@ -1043,8 +1090,10 @@ def is_side_question(text: str, norm: str | None = None) -> bool:
     )
     policy_usage_cues = (
         r"\bbao lau\b|\bmay (?:ngay|thang|phut|gio|tien)\b|\bkhi nao\b|\bchung nao\b"
-        r"|\bthanh toan sao\b|\btra tien sao\b|\bkiem hang\b|\bkiem tra hang\b"
+        r"|\bthanh toan\b|\bchuyen khoan\b|\bcod\b|\bhoadon\b|\bhoa don\b|\bvat\b"
+        r"|\btra tien sao\b|\bkiem hang\b|\bkiem tra hang\b"
         r"|\bdoi tra\b|\bbao quan\b|\bhan su dung\b|\bhsd\b"
+        r"|\bco ban\b|\bloai nao\b|\bmau nao\b|\bneu\b[^\n]{0,30}\bthi\b"
         r"|\bcach (?:dung|ngam|an|uong|che)\b|\b(?:an|uong|dung|ngam) sao\b"
     )
     particle_cues = (
@@ -1060,11 +1109,14 @@ def has_contact_payload(text: str) -> bool:
     if _extract_phone(raw):
         return True
     norm = normalize_text(raw)
+    # Câu hỏi về địa chỉ shop/công ty ("địa chỉ shop ở đâu?") KHÔNG bao giờ là dữ liệu liên hệ khách.
+    if "?" in raw or re.search(r"\bo dau\b", norm) or re.search(
+        r"\bdia chi\s+(?:shop|cua hang|cong ty|ben em|ben minh|dt)\b", norm
+    ):
+        return False
     return any(
         k in norm
         for k in ("ho ten", "sdt", "dien thoai", "dia chi")
-    ) and not (
-        "?" in raw and not _extract_phone(raw) and "ho ten" not in norm and "dia chi" not in norm
     )
 
 
@@ -1154,9 +1206,12 @@ def _try_mid_flow_edit(
 
     # 1. Cập nhật số lượng giữa chừng (không đụng tin nhắn chứa liên hệ đầy đủ).
     qty = _extract_qty_from_text(raw)
-    if qty is not None and re.search(r"\b(?:lay\s+)?them\s+\d{1,3}\b", norm):
+    cur_qty = int(state.get("quantity") or 1)
+    if qty is not None and re.search(r"\b(?:lay\s+)?(?:them|tang)\s+\d{1,3}\b", norm):
         # "thêm 1 gói" là cộng tương đối vào số lượng hiện tại, không ghi đè thành 1.
-        qty = int(state.get("quantity") or 0) + qty
+        qty = min(500, cur_qty + qty)
+    elif qty is not None and re.search(r"\b(?:bot|giam)\s+\d{1,3}\b", norm):
+        qty = max(1, cur_qty - qty)
     if (
         state.get("product_sku")
         and qty is not None
@@ -1461,15 +1516,21 @@ def handle_order_step(
             None,
         )
 
-    # Allow changing product mid-flow while keeping collected customer info.
+    # Allow changing or adding product mid-flow while keeping collected customer info.
     # parse_product_change đã chặn cụm trơ kiểu "5 hộp"/"-5 hộp" (không token sản phẩm)
     # để khi nhập số lượng không bị tự ý đổi sang SKU khác.
     cart = parse_product_change(text, products)
-    change_intent = bool(re.search(r"\b(doi y|doi san pham|doi lai|thoi lay|lay|chon|doi qua|doi thanh|thay bang)\b", norm))
+    add_other_intent = bool(re.search(r"\b(?:lay\s+)?them\b", norm))
+    change_intent = bool(
+        re.search(r"\b(doi y|doi san pham|doi lai|thoi lay|lay|chon|doi qua|doi sang|doi thanh|thay bang)\b", norm)
+    )
     product_changed_this_turn = False
-    if cart and (change_intent or state.get("step") in {"product", "quantity", "confirm"}):
+    if cart and (add_other_intent or change_intent or state.get("step") in {"product", "quantity", "confirm"}):
         cart = pick_cart_by_brand(text, cart, products)
-        _apply_cart_to_state(state, cart)
+        if add_other_intent and state.get("product_sku"):
+            merge_cart_into_state(state, cart)
+        else:
+            _apply_cart_to_state(state, cart)
         product_changed_this_turn = True
         # if message also contains address/phone/name, capture them below by falling through
 
@@ -1477,12 +1538,30 @@ def handle_order_step(
     name_guess, addr_guess = _extract_name_and_address(text)
     phone_guess = _extract_phone(text)
 
+    if (
+        product_changed_this_turn
+        and state.get("step") in {"name", "phone", "address"}
+        and not phone_guess
+        and not addr_guess
+        and not name_guess
+    ):
+        selected = cart_display_name(state)
+        return (
+            state,
+            f"Dạ em đã cập nhật đơn hàng: {selected} (tạm tính {format_vnd(_state_total(state))}).\n\n"
+            + side_question_reminder(state),
+            None,
+        )
+
     # Quick mid-flow edits (qty / phone / name) must run before contact capture so
     # an explicit "sửa sđt ..." is never swallowed as an address fragment.
-    if (not phone_guess and not addr_guess) or (
-        phone_guess
-        and state.get("step") == "address"
-        and re.search(r"\b(?:sua|doi|cap nhat)\s+(?:sdt|so dien thoai|dien thoai|phone)\b", norm)
+    if not product_changed_this_turn and (
+        (not phone_guess and not addr_guess)
+        or (
+            phone_guess
+            and state.get("step") == "address"
+            and re.search(r"\b(?:sua|doi|cap nhat)\s+(?:sdt|so dien thoai|dien thoai|phone)\b", norm)
+        )
     ):
         edit_res = _try_mid_flow_edit(text, norm, state, promotions=promotions)
         if edit_res is not None:
