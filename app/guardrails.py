@@ -1453,6 +1453,13 @@ def detect_policy_query(
             break
     if not matched_key:
         return None
+    # "mua lẻ 2 hũ ... về ăn thử" là ý định mua hàng, không phải hỏi chính sách kiểm/đồng kiểm hàng
+    if (
+        matched_key == "kiem_hang"
+        and re.search(r"\b(?:mua|dat|lay)\b", norm)
+        and not re.search(r"\b(?:kiem hang|dong kiem|boc hop|khui hop|tu choi nhan|kiem tra hang)\b", norm)
+    ):
+        return None
 
     item = policies_map.get(matched_key) or {}
     title = str(item.get("title") or matched_key).strip()

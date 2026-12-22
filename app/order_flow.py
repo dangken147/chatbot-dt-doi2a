@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from app.config import load_bot_identity
@@ -543,7 +544,17 @@ def start_order_from_cart(
 
 
 def _extract_phone(text: str) -> str | None:
-    m = re.search(r"(?<!\d)(0\d{9})(?!\d)", re.sub(r"[\s\.\-\(\)]", "", text))
+    raw = text or ""
+    # Loại bỏ cụm MST / mã số thuế trước khi quét SĐT để không lấy nhầm MST 10 số làm SĐT nhận hàng
+    no_acc = unicodedata.normalize("NFD", raw.lower())
+    no_acc = "".join(ch for ch in no_acc if unicodedata.category(ch) != "Mn").replace("đ", "d")
+    cleaned = re.sub(
+        r"(?:mst|ma\s+so\s+thue|ma\s+thue|vat)\s*(?:cong\s+ty\s*)?(?:minh|ben\s+anh|ben\s+em|cua\s+anh)?\s*[:#\-]?\s*\d(?:[\s.\-]?\d){8,12}",
+        " ",
+        no_acc,
+        flags=re.IGNORECASE,
+    )
+    m = re.search(r"(?<!\d)(0\d{9})(?!\d)", re.sub(r"[\s\.\-\(\)]", "", cleaned))
     return m.group(1) if m else None
 
 
@@ -1185,6 +1196,12 @@ def _extract_name_and_address(text: str) -> tuple[str | None, str | None]:
         # first segment before comma/phone (chỉ khi không phải câu hỏi ngang)
         first = re.split(r"[,|\n]", raw)[0].strip()
         first = re.split(r"\b(?:sđt|sdt|phone|điện\s*thoại|dien\s*thoai)\b", first, maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,.-")
+        first = re.sub(
+            r"^(?:người\s+nhận|nguoi\s+nhan|tên\s+người\s+nhận|ten\s+nguoi\s+nhan)\s*(?:là|la|:|\-)?\s*",
+            "",
+            first,
+            flags=re.IGNORECASE,
+        ).strip(" ,.-")
         if _looks_like_name(first) and len(first.split()) >= 2:
             name = first
     # if no explicit addr marker but there is a comma-separated chunk that looks like address
@@ -1522,6 +1539,42 @@ def handle_order_step(
             f"Dạ em đã ghi nhận {selected} ạ.\n\nAnh/chị cho em xin họ tên người nhận nhé?",
             None,
         )
+
+    # Hỗ trợ bỏ/xóa 1 món cụ thể khỏi giỏ nhiều món (vd: "thôi bỏ cái thạch thanh đi")
+    if (
+        len(state.get("items") or []) >= 2
+        and re.search(r"\b(?:bo|xoa|huy|bot\s+lai|khong\s+lay)\b", norm)
+        and not re.search(r"\bhuy\s+don\b", norm)
+    ):
+        cur_items = [dict(i) for i in (state.get("items") or [])]
+        remove_targets = parse_product_change(text, products)
+        if remove_targets:
+            rm_skus = {str(c["product"]["sku"]) for c in remove_targets}
+            kept_items = [i for i in cur_items if str(i["sku"]) not in rm_skus]
+            if kept_items and len(kept_items) < len(cur_items):
+                if len(kept_items) > 1:
+                    state["items"] = kept_items
+                else:
+                    state.pop("items", None)
+                first = kept_items[0]
+                state["product_sku"] = first["sku"]
+                state["product_name"] = first["name"]
+                state["unit_price"] = first["unit_price"]
+                state["quantity"] = first["quantity"]
+                state["total_price"] = _state_total(state)
+                if state.get("step") == "confirm":
+                    return (
+                        state,
+                        "Dạ em đã bỏ món đó khỏi đơn hàng ạ.\n\n"
+                        + _format_confirm_message(state, promotions=promotions),
+                        None,
+                    )
+                return (
+                    state,
+                    f"Dạ em đã cập nhật lại đơn còn: {cart_display_name(state)} (tạm tính {format_vnd(_state_total(state))}).\n\n"
+                    + side_question_reminder(state),
+                    None,
+                )
 
     # Allow changing or adding product mid-flow while keeping collected customer info.
     # parse_product_change đã chặn cụm trơ kiểu "5 hộp"/"-5 hộp" (không token sản phẩm)

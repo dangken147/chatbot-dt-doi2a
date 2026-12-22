@@ -470,3 +470,36 @@ def test_stress_test_10_findings_regressions(ctx_env):
     client.post("/api/chat", json={"user_id": "u_s10", "message": "bên mình có bán mật ong rừng không"})
     r_close = client.post("/api/chat", json={"user_id": "u_s10", "message": "thoi duoc roi, cam on em"}).json()
     assert r_close["intent"] != "handoff" and not r_close["support_saved"]
+
+
+def test_stress_cycle2_mst_phone_an_thu_order_anger_and_ticket_dedup(ctx_env):
+    client, db, _ = ctx_env
+    from app.order_flow import _extract_phone
+
+    # MST 10 số không được nhận nhầm làm SĐT nhận hàng
+    assert _extract_phone("MST công ty mình 0312345678, SĐT anh 0901234567") == "0901234567"
+
+    # "mua lẻ 2 hũ ... về ăn thử" KHÔNG được bị policy_kiem_hang cướp tạo phiếu hỗ trợ rác
+    r_ord = client.post(
+        "/api/chat",
+        json={"user_id": "u_c2_anthu", "message": "Ok vậy anh muốn mua lẻ 2 hũ yến chưng đường phèn DTNest 70ml về ăn thử"},
+    ).json()
+    assert r_ord["intent"] != "policy_kiem_hang"
+    assert not r_ord["support_saved"]
+
+    # "Nhanh lên anh đang bực lắm đó" phải handoff, không trả "Dạ em cảm ơn anh nhiều ạ!"
+    r_ang = client.post(
+        "/api/chat",
+        json={"user_id": "u_c2_ang", "message": "Nhanh lên anh đang bực lắm đó"},
+    ).json()
+    assert r_ang["intent"] == "handoff"
+    assert "cảm ơn" not in r_ang["reply"].lower()
+
+    # Sau handoff, gửi "0909555666 gọi ngay cho anh nhé" cập nhật ticket cũ, không tạo thêm ticket trùng
+    uid_dedup = "u_c2_dedup"
+    client.post("/api/chat", json={"user_id": uid_dedup, "message": "Shop ơi đơn hôm qua anh nhận bị giao thiếu 2 hũ yến rồi"})
+    r_p = client.post("/api/chat", json={"user_id": uid_dedup, "message": "0909555666 gọi ngay cho anh nhé"}).json()
+    assert r_p["intent"] == "handoff"
+    assert r_p["support_saved"] is None
+    user_tickets = [t for t in db.list_support_tickets() if t["user_id"] == uid_dedup]
+    assert len(user_tickets) == 1 and user_tickets[0]["phone"] == "0909555666"

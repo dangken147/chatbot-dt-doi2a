@@ -89,6 +89,10 @@ HANDOFF_KEYWORDS = [
     "goi quan ly",
     "gap quan ly",
     "chuyen vo hang",
+    "dang buc",
+    "buc lam",
+    "buc minh",
+    "tuc qua",
     "mua si",
     "gia si",
     "dai ly",
@@ -300,7 +304,7 @@ def _detect_catalog_query(
             or re.search(r"\bco\s+(?:tong\s+)?bao nhieu\s+(?:san pham|ma hang)\b", norm)
         )
         and not re.search(
-            r"\b(?:xem\s+may\s+loai|may\s+loai\s+(?:tren|nay|do|cho\s+be|cho\s+nguoi)|han\s+su\s+dung|hsd|bao\s+quan|tu\s+lanh)\b",
+            r"\b(?:xem\s+may\s+(?:loai|dong|mau)|may\s+(?:loai|dong|mau)\s+(?:tren|nay|do|cho\s+be|cho\s+nguoi|yen|rong|thach)|han\s+su\s+dung|hsd|bao\s+quan|tu\s+lanh)\b",
             norm,
         )
     )

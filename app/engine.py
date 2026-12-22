@@ -1676,7 +1676,8 @@ class ChatEngine:
                     elif norm_pc in PENDING_CART_CONFIRM_EXACT or bool(
                         re.fullmatch(
                             r"(?:ok\s+)?(?:len don|dat don|chot don|dat hang|dat giup|len don giup|chot giup)"
-                            r"(?:\s+(?:nay|luon|di|giup|cho))?(?:\s+(?:anh|chi|minh|em|nhe|nha|di|a))*",
+                            r"(?:\s+(?:gio|don|mau|loai))?(?:\s+(?:vua roi|vua tinh|nay|tren|do|luon|di|giup|cho))?"
+                            r"(?:\s+(?:vua roi|vua tinh|nay|luon|di|giup|cho|anh|chi|minh|em|nhe|nha|a))*",
                             norm_pc,
                         )
                     ):
@@ -3184,6 +3185,7 @@ class ChatEngine:
                                         "đã được chuyển cho nhân viên hỗ trợ",
                                         "chuyển thông tin sang phòng kinh doanh",
                                         "phòng kinh doanh",
+                                        "xin phép chuyển nhân viên",
                                     )
                                 )
                                 is_polite_closing = bool(
@@ -3191,6 +3193,14 @@ class ChatEngine:
                                         r"(?:ok|vang|da|u|uh|thoi|duoc roi|dc roi|khong sao|ko sao|cam on|cam on em|cam on shop|cam on ad|bye|tam biet)"
                                         r"(?:\s+(?:ok|vang|da|em|shop|ad|nha|nhe|nhieu|a|dau|duoc|roi|cam on|khong sao|ko sao))*",
                                         norm,
+                                    )
+                                    or (
+                                        "?" not in text
+                                        and len(norm.split()) <= 8
+                                        and re.match(
+                                            r"^(?:ok\s+|thoi\s+)?(?:cam on|thanks|thank|tks|bye|tam biet)\b",
+                                            norm,
+                                        )
                                     )
                                 )
                                 callback_phone_m = re.search(r"0[35789]\d{8}", re.sub(r"[\s\.\-]", "", text))
@@ -3227,7 +3237,7 @@ class ChatEngine:
                                             f"Khi nào cần xem sản phẩm của {brand_lbl} bồi bổ thì nhắn em nha."
                                         )
                                     elif re.search(
-                                        r"\b(?:cam on|chuc shop|de thuong|gioi|hay qua|tuyet voi|nhanh|nhiet tinh|chu dao)\b",
+                                        r"\b(?:cam on|thanks|thank|tks|chuc shop|de thuong|gioi|hay qua|tuyet voi|tra loi nhanh|rep nhanh|nhanh the|nhanh qua|nhiet tinh|chu dao)\b",
                                         norm,
                                     ):
                                         draft = (
@@ -3277,6 +3287,25 @@ class ChatEngine:
                                             background_tasks, self._run_support_sheet_sync, ticket
                                         )
                                         support_saved = ticket
+                                elif prev_was_handoff:
+                                    phone_m = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", text))
+                                    hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
+                                    if phone_m:
+                                        if not dry_run:
+                                            self.db.update_latest_support_ticket_phone(
+                                                user_id, phone_m.group(0)
+                                            )
+                                        draft = (
+                                            f"Dạ em đã ghi nhận SĐT {phone_m.group(0)} và chuyển kèm yêu cầu trước đó cho nhân viên hỗ trợ rồi ạ.\n"
+                                            f"Nhân viên sẽ liên hệ anh/chị trong thời gian sớm nhất{hot_part} nhé!"
+                                        )
+                                    else:
+                                        draft = (
+                                            f"Dạ yêu cầu của anh/chị đã được chuyển cho nhân viên hỗ trợ rồi ạ.\n"
+                                            f"Anh/chị vui lòng để lại SĐT{hot_part} để nhân viên liên hệ phản hồi trực tiếp nhé!"
+                                        )
+                                    intent = "handoff"
+                                    mode_used = "deterministic_handoff"
                                 elif wants_direct_callback and callback_phone_m:
                                     cb_phone = callback_phone_m.group(0)
                                     hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
@@ -3300,25 +3329,6 @@ class ChatEngine:
                                             background_tasks, self._run_support_sheet_sync, ticket
                                         )
                                         support_saved = ticket
-                                elif prev_was_handoff:
-                                    phone_m = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", text))
-                                    hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
-                                    if phone_m:
-                                        if not dry_run:
-                                            self.db.update_latest_support_ticket_phone(
-                                                user_id, phone_m.group(0)
-                                            )
-                                        draft = (
-                                            f"Dạ em đã ghi nhận SĐT {phone_m.group(0)} và chuyển kèm yêu cầu trước đó cho nhân viên hỗ trợ rồi ạ.\n"
-                                            f"Nhân viên sẽ liên hệ anh/chị trong thời gian sớm nhất{hot_part} nhé!"
-                                        )
-                                    else:
-                                        draft = (
-                                            f"Dạ yêu cầu của anh/chị đã được chuyển cho nhân viên hỗ trợ rồi ạ.\n"
-                                            f"Anh/chị vui lòng để lại SĐT{hot_part} để nhân viên liên hệ phản hồi trực tiếp nhé!"
-                                        )
-                                    intent = "handoff"
-                                    mode_used = "deterministic_handoff"
                                 elif prev_was_fallback or confusion_hit:
                                     if hotline:
                                         draft = (
