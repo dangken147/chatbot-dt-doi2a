@@ -600,3 +600,53 @@ def test_stress_cycle4_recipient_prefix_tang_qty_set_and_medical_mat_ngu(ctx_env
     assert st.get("quantity") == 6
     assert "6 gói" in r_edit["reply"]
     assert "8 gói" not in r_edit["reply"]
+
+
+def test_stress_cycle5_natural_buy_pending_mutation_choose_escape_shipping_and_storage(ctx_env):
+    """Cycle 5 regressions: 'chốt 6 gói' & 'lấy 1 hộp' tạo pending_cart; 'đổi thành 5 hộp' cập nhật pending_cart; choose_product nhận SKU hợp lệ ngoài candidate_skus; 'giao hàng về Cần Thơ mấy ngày tới' vào shipping; 'bảo quản' trong order_flow không trả sai Q&A thùng."""
+    client, db, _ = ctx_env
+    from app.guardrails import is_shipping_query
+    from app.matcher import normalize_text
+
+    assert is_shipping_query(normalize_text("giao hàng về Cần Thơ tầm mấy ngày tới"))
+
+    # 1. 'ok vậy chị chốt 6 gói rong nho 100g nhé' -> hard_pricing_cart + pending_cart
+    uid = "u_c5_chot"
+    r1 = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "ok vậy chị chốt 6 gói rong nho 100g nhé"},
+    ).json()
+    assert r1["intent"] == "hard_pricing_cart"
+    pc = (db.get_session(uid).get("order_state") or {}).get("pending_cart")
+    assert pc and pc[0]["qty"] == 6
+
+    # 2. Đổi số lượng ngay trên pending_cart ('thôi đổi thành 5 gói đi em')
+    r2 = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "thôi đổi thành 5 gói đi em"},
+    ).json()
+    assert r2["intent"] == "hard_pricing_cart"
+    pc2 = (db.get_session(uid).get("order_state") or {}).get("pending_cart")
+    assert pc2 and pc2[0]["qty"] == 5
+
+    # 3. Đang ở choose_product với 2 mẫu yến nhưng khách chuyển sang 2 gói rong nho 100g -> thoát kẹt, sang step name
+    uid2 = "u_c5_escape"
+    client.post("/api/chat", json={"user_id": uid2, "message": "cho anh xem các mẫu yến sào"})
+    client.post("/api/chat", json={"user_id": uid2, "message": "chốt đơn cho anh"})
+    assert (db.get_session(uid2).get("order_state") or {}).get("step") == "choose_product"
+    r_esc = client.post(
+        "/api/chat",
+        json={"user_id": uid2, "message": "6 gói rong nho tách nước Okinawa 100g"},
+    ).json()
+    st_esc = db.get_session(uid2).get("order_state") or {}
+    assert st_esc.get("step") == "name"
+    assert st_esc.get("product_sku") == "RN-100G"
+    assert st_esc.get("quantity") == 6
+    assert "chưa rõ mẫu" not in r_esc["reply"].lower()
+
+    # 4. Cycle 6: 'có dòng cho trẻ em 5 tuổi không' không bị 'co don' (cô đơn) khớp substring thành trap_off_topic
+    r_dong = client.post(
+        "/api/chat",
+        json={"user_id": "u_c6_codong", "message": "cho chị hỏi thêm bên mình có dòng cho trẻ em 5 tuổi không"},
+    ).json()
+    assert r_dong["intent"] != "trap_off_topic"

@@ -280,7 +280,7 @@ FEATURED_QUERY_HINTS = (
 
 def _has_any(norm: str, keywords: list[str]) -> str | None:
     for kw in keywords:
-        if re.search(rf"(?:^|\s){re.escape(kw)}(?:$|\s)", norm) or (len(kw) >= 5 and kw in norm):
+        if re.search(rf"(?:^|\s){re.escape(kw)}(?:$|\s)", norm):
             return kw
     return None
 

@@ -1499,6 +1499,13 @@ def handle_order_step(
             cart = [{"product": allowed[num_idx], "qty": 1}]
         else:
             cart = pick_cart_by_brand(text, parse_cart_items(text, allowed), allowed)
+            # Nếu khách nêu đích danh một sản phẩm khác hợp lệ ngoài danh sách candidate_skus
+            # (vd đang hỏi chọn yến nhưng khách chuyển sang "6 gói rong nho tách nước Okinawa 100g"),
+            # cho phép nhận sản phẩm đó từ toàn bộ catalog thay vì kẹt vòng lặp choose_product.
+            if not cart:
+                full_cart = parse_cart_items(text, products)
+                if full_cart:
+                    cart = full_cart
             # Chỉ nêu thương hiệu (vd "okinawa") mà nhiều SKU cùng khớp -> phải hỏi lại,
             # không tự chọn thay khách. Có quy cách (zip/hộp/gói...) thu hẹp còn 1 thì đi tiếp.
             user_toks = _content_tokens(norm)

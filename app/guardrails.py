@@ -424,7 +424,7 @@ def is_shipping_query(norm: str) -> bool:
         )
     ) or (
         ("giao hang" in norm or "ship" in norm)
-        and any(k in norm for k in ("bao nhieu", "bn", "phi", "mien phi"))
+        and any(k in norm for k in ("bao nhieu", "bn", "phi", "mien phi", "may ngay", "bao lau"))
     )
 
 

@@ -860,7 +860,25 @@ class ChatEngine:
                     else policy_res.get("reply") or ""
                 )
 
-        # 5. Tri thức Q&A (khớp 3 mức, thử ghép tên sản phẩm đang đặt nếu trượt).
+        # 5. Bảo quản / hạn sử dụng: ưu tiên trả lời thẳng trước khi match Q&A tổng quát
+        # để tránh ghép tên sản phẩm rồi khớp nhầm Q&A quy cách thùng (có giá cũ).
+        if any(k in norm for k in ("bao quan", "de duoc bao lau", "han dung", "hsd")):
+            if qa_list:
+                qa_s, lv_s, _ = match_qa_3_levels(text, qa_list)
+                if qa_s and lv_s != "none":
+                    ans_s = str(qa_s.get("answer") or "").strip()
+                    if ans_s and any(
+                        w in normalize_text(ans_s)
+                        for w in ("bao quan", "han su dung", "thang", "ngan mat", "kho rao")
+                    ):
+                        return self._apply_brand(ans_s, identity)
+            prod = order_state.get("product_name") or "sản phẩm này"
+            return (
+                f"Dạ {prod} nên bảo quản nơi khô ráo, thoáng mát, tránh ánh nắng trực tiếp và nhiệt độ cao ạ. "
+                "Thời hạn sử dụng cụ thể được in trên nhãn bao bì, anh/chị xem trực tiếp giúp em nhé!"
+            )
+
+        # 6. Tri thức Q&A (khớp 3 mức, thử ghép tên sản phẩm đang đặt nếu trượt).
         if qa_list:
             qa, level, _score = match_qa_3_levels(text, qa_list)
             if (not qa or level == "none") and order_state.get("product_name"):
@@ -872,12 +890,6 @@ class ChatEngine:
                 if answer and not (qa.get("is_trap") and not answer):
                     return self._apply_brand(answer, identity)
 
-        if any(k in norm for k in ("bao quan", "de duoc bao lau", "han dung", "hsd")):
-            prod = order_state.get("product_name") or "sản phẩm này"
-            return (
-                f"Dạ {prod} nên bảo quản nơi khô ráo, thoáng mát, tránh ánh nắng trực tiếp và nhiệt độ cao ạ. "
-                "Thời hạn sử dụng cụ thể được in trên nhãn bao bì, anh/chị xem trực tiếp giúp em nhé!"
-            )
         company_ans = lookup_company_profile_answer(text, load_company_profile())
         if company_ans:
             return company_ans
@@ -1654,20 +1666,46 @@ class ChatEngine:
                     norm_pc = normalize_text(text)
                     show_sku_pc = customer_wants_sku(text, norm_pc, products)
                     pending_upsell = order_state.get("pending_upsell")
-                    if (
-                        isinstance(pending_upsell, dict)
-                        and re.search(r"\b(?:len\s+luon|len\s+\d{1,3}|them\s+\d{1,3})\b", norm_pc)
-                    ):
+                    _pc_qty_change = bool(
+                        "?" not in text
+                        and not is_promo_inquiry(text, norm_pc)
+                        and (
+                            (
+                                isinstance(pending_upsell, dict)
+                                and re.search(r"\b(?:len\s+luon|len\s+\d{1,3}|them\s+\d{1,3})\b", norm_pc)
+                            )
+                            or (
+                                len(pending_items) == 1
+                                and re.search(
+                                    r"\b(?:doi|sua|chinh)\s+(?:thanh|sang|lai|ve)\s+\d{1,3}\b"
+                                    r"|\b(?:lay\s+)?(?:them|bot|bo)\s+\d{1,3}\b",
+                                    norm_pc,
+                                )
+                            )
+                        )
+                    )
+                    if _pc_qty_change:
                         cur_qty = int(pending_items[0]["qty"])
-                        m_rel = re.search(r"\bthem\s+(\d{1,3})\b", norm_pc)
-                        m_abs = re.search(r"\blen(?:\s+luon)?\s+(\d{1,3})\b", norm_pc)
-                        if m_rel:
-                            new_qty = cur_qty + int(m_rel.group(1))
+                        m_abs = re.search(
+                            r"\b(?:(?:doi|sua|chinh)\s+(?:thanh|sang|lai|ve)|len(?:\s+luon)?)\s+(\d{1,3})\b",
+                            norm_pc,
+                        )
+                        m_con = re.search(r"\bcon\s+(\d{1,3})\b", norm_pc)
+                        m_rel_add = re.search(r"\bthem\s+(\d{1,3})\b", norm_pc)
+                        m_rel_sub = re.search(r"\b(?:bot|bo)\s+(\d{1,3})\b", norm_pc)
+                        if m_con:
+                            new_qty = int(m_con.group(1))
                         elif m_abs:
                             new_qty = int(m_abs.group(1))
-                        else:
+                        elif m_rel_add:
+                            new_qty = min(500, cur_qty + int(m_rel_add.group(1)))
+                        elif m_rel_sub:
+                            new_qty = max(1, cur_qty - int(m_rel_sub.group(1)))
+                        elif isinstance(pending_upsell, dict):
                             new_qty = int(pending_upsell.get("target_qty") or 0)
-                        if new_qty > cur_qty:
+                        else:
+                            new_qty = 0
+                        if 1 <= new_qty <= 500 and new_qty != cur_qty:
                             pending_items[0]["qty"] = new_qty
                             cart_calc = calculate_cart(
                                 pending_items, raw_text=text, promotions=promotions
@@ -2265,9 +2303,18 @@ class ChatEngine:
                         has_explicit_qty
                         and not is_explain_ask
                         and not is_usage_or_dosage
-                        and re.search(
-                            r"\b(?:cho|lay|gui|ship)\s+(?:anh|chi|em|minh|toi|tui|co|chu|bac)\s+\d{1,3}\b",
-                            norm,
+                        and "?" not in text
+                        and not is_promo_inquiry(text, norm)
+                        and not re.search(r"\b(?:bao nhieu|bn|gia sao|gia nhiu)\b", norm)
+                        and (
+                            re.search(
+                                r"\b(?:cho|lay|gui|ship)\s+(?:anh|chi|em|minh|toi|tui|co|chu|bac)\s+\d{1,3}\b",
+                                norm,
+                            )
+                            or re.search(
+                                r"\b(?:(?:anh|chi|em|minh|toi|tui|co|chu|bac)\s+)?(?:lay|chot|dat(?:\s+le)?)\s+\d{1,3}\b",
+                                norm,
+                            )
                         )
                     )
                     if (
@@ -2277,7 +2324,7 @@ class ChatEngine:
                         and not is_comparison
                         and last_products
                         and (
-                            bool(re.search(r"\b(?:mua|lay|dat|chot|cho|them|tinh)\b", norm))
+                            bool(re.search(r"\b(?:mua|lay|dat|chot|cho|them|tinh|doi|sua)\b", norm))
                             or len(norm.split()) <= 4
                         )
                         and not is_usage_or_dosage
@@ -2313,7 +2360,7 @@ class ChatEngine:
                             has_explicit_qty
                             and not is_explain_ask
                             and not is_usage_or_dosage
-                            and any(w in norm for w in ["tinh", "lay", "mua", "tong", "bao nhieu"])
+                            and any(w in norm for w in ["tinh", "lay", "mua", "chot", "dat", "tong", "bao nhieu", "doi thanh", "sua thanh"])
                         )
                         or (
                             has_explicit_qty
