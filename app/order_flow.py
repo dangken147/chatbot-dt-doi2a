@@ -893,7 +893,7 @@ def _looks_like_name(text: str) -> bool:
     if "?" in t:
         return False
     norm = normalize_text(t)
-    if not norm or norm in _CONFIRM_AS_NAME_BLOCK:
+    if not norm or norm in _CONFIRM_AS_NAME_BLOCK or norm in {"nguoi nhan", "ten nguoi nhan", "ho ten"}:
         return False
     if len(norm.split()) > 7:
         return False
@@ -1036,9 +1036,15 @@ def _try_edit_at_confirm(
             qty = None
         if qty is not None and 1 <= qty <= 500:
             cur_qty = int(state.get("quantity") or 1)
-            if re.search(r"\b(?:lay\s+)?(?:them|tang)\s+\d{1,3}\b", norm):
+            raw_low = (text or "").lower()
+            is_abs_set = bool(re.search(r"\b(?:doi|sua|chinh)\s+(?:thanh|sang|lai|ve)\s+\d{1,3}\b", norm))
+            is_gift_tang = bool(re.search(r"(?:được\s+)?tặng\s+\d{1,3}\b", raw_low) or re.search(r"\bduoc\s+tang\s+\d{1,3}\b", norm))
+            if not is_abs_set and (
+                re.search(r"\b(?:lay\s+)?them\s+\d{1,3}\b", norm)
+                or (re.search(r"\b(?:lay\s+)?tang\s+\d{1,3}\b", norm) and not is_gift_tang)
+            ):
                 qty = min(500, cur_qty + qty)
-            elif re.search(r"\b(?:bot|giam)\s+\d{1,3}\b", norm):
+            elif not is_abs_set and re.search(r"\b(?:bot|giam)\s+\d{1,3}\b", norm):
                 qty = max(1, cur_qty - qty)
             state["quantity"] = qty
             items = state.get("items") or []
@@ -1184,7 +1190,11 @@ def _extract_name_and_address(text: str) -> tuple[str | None, str | None]:
         # cut leading name fragment if glued
     # name
     name = None
-    m_name = re.search(r"(?:họ\s*tên|ho\s*ten|tên|ten)\s*[:\-]?\s*([A-Za-zÀ-ỹĐđ\s]{2,60})", raw, flags=re.IGNORECASE)
+    m_name = re.search(
+        r"(?:họ\s*tên\s*người\s*nhận|ho\s*ten\s*nguoi\s*nhan|tên\s*người\s*nhận|ten\s*nguoi\s*nhan|người\s*nhận|nguoi\s*nhan|họ\s*tên|ho\s*ten|tên|ten)\s*(?:là|la)?\s*[:\-]?\s*([A-Za-zÀ-ỹĐđ\s]{2,60})",
+        raw,
+        flags=re.IGNORECASE,
+    )
     if m_name:
         cand = m_name.group(1).strip(" ,.-")
         # stop at phone/address keywords
@@ -1231,10 +1241,16 @@ def _try_mid_flow_edit(
     # 1. Cập nhật số lượng giữa chừng (không đụng tin nhắn chứa liên hệ đầy đủ).
     qty = _extract_qty_from_text(raw)
     cur_qty = int(state.get("quantity") or 1)
-    if qty is not None and re.search(r"\b(?:lay\s+)?(?:them|tang)\s+\d{1,3}\b", norm):
-        # "thêm 1 gói" là cộng tương đối vào số lượng hiện tại, không ghi đè thành 1.
+    raw_low = raw.lower()
+    is_abs_set = bool(re.search(r"\b(?:doi|sua|chinh)\s+(?:thanh|sang|lai|ve)\s+\d{1,3}\b", norm))
+    is_gift_tang = bool(re.search(r"(?:được\s+)?tặng\s+\d{1,3}\b", raw_low) or re.search(r"\bduoc\s+tang\s+\d{1,3}\b", norm))
+    if qty is not None and not is_abs_set and (
+        re.search(r"\b(?:lay\s+)?them\s+\d{1,3}\b", norm)
+        or (re.search(r"\b(?:lay\s+)?tang\s+\d{1,3}\b", norm) and not is_gift_tang)
+    ):
+        # "thêm 1 gói" / "tăng 1 gói" là cộng tương đối, không nhầm "tặng 1" (khuyến mãi) hay "đổi thành 6".
         qty = min(500, cur_qty + qty)
-    elif qty is not None and re.search(r"\b(?:bot|giam)\s+\d{1,3}\b", norm):
+    elif qty is not None and not is_abs_set and re.search(r"\b(?:bot|giam)\s+\d{1,3}\b", norm):
         qty = max(1, cur_qty - qty)
     if (
         state.get("product_sku")

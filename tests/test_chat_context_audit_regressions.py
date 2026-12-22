@@ -503,3 +503,100 @@ def test_stress_cycle2_mst_phone_an_thu_order_anger_and_ticket_dedup(ctx_env):
     assert r_p["support_saved"] is None
     user_tickets = [t for t in db.list_support_tickets() if t["user_id"] == uid_dedup]
     assert len(user_tickets) == 1 and user_tickets[0]["phone"] == "0909555666"
+
+
+def test_case_26_audience_switch_for_child_and_side_question_suitability(ctx_env):
+    """Case #26: 'muốn đặt cho con anh 5 tuổi' sau khi xem mẫu người già phải tư vấn mẫu trẻ em, không bê last_products cũ vào order_flow; và side-question trong choose_product phải trả lời thẳng."""
+    client, db, _ = ctx_env
+    db.upsert_product(
+        {
+            "sku": "DT-YKD70-OLD",
+            "name": "DTNest - Yến chưng không đường 70ml (người già)",
+            "category": "Yến sào",
+            "retail_price": 50000,
+            "unit": "hũ",
+            "target_users": ["nguoi_lon_tuoi", "nguoi_an_kieng"],
+            "sales_channel": "online",
+        }
+    )
+    db.upsert_product(
+        {
+            "sku": "DT-CHEYEN",
+            "name": "Chè Yến Rong nho (chén)",
+            "category": "Yến sào",
+            "retail_price": 175000,
+            "unit": "chén",
+            "target_users": ["nguoi_lon_tuoi", "nguoi_lon"],
+            "sales_channel": "online",
+        }
+    )
+    db.upsert_product(
+        {
+            "sku": "KN-YKT70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Taurine + Lysine",
+            "category": "Yến sào",
+            "retail_price": 42000,
+            "unit": "hũ",
+            "target_users": ["tre_em"],
+            "sales_channel": "online",
+        }
+    )
+    uid = "case26_child_switch"
+    r1 = client.post("/api/chat", json={"user_id": uid, "message": "cho anh vài mẫu cho người già"}).json()
+    assert r1["intent"] == "product_price_recommend"
+
+    r2 = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "anh đang muốn đặt cho con anh con anh 5 tuổi á"},
+    ).json()
+    assert r2["intent"] == "product_price_recommend"
+    assert not (db.get_session(uid).get("order_state") or {}).get("step")
+    low2 = r2["reply"].lower()
+    assert any(k in low2 for k in ("trẻ em", "baby joy", "sữa yến", "taurine", "canxi"))
+    assert "yến chưng không đường" not in low2
+
+    # Side-question xác nhận đối tượng trong choose_product phải trả lời thẳng có/không, không trả filler rỗng
+    uid2 = "case26_side_q"
+    client.post("/api/chat", json={"user_id": uid2, "message": "cho anh vài mẫu cho người già"})
+    client.post("/api/chat", json={"user_id": uid2, "message": "chốt đơn cho anh"})
+    assert (db.get_session(uid2).get("order_state") or {}).get("step") == "choose_product"
+    r_side = client.post(
+        "/api/chat",
+        json={"user_id": uid2, "message": "đó là các sản phẩm dành cho trẻ em hả em"},
+    ).json()
+    low_side = r_side["reply"].lower()
+    assert "cứ hỏi thoải mái" not in low_side
+    assert "không" in low_side or "chưa phải" in low_side
+    assert "trẻ em" in low_side
+
+
+def test_stress_cycle4_recipient_prefix_tang_qty_set_and_medical_mat_ngu(ctx_env):
+    """Cycle 4 regressions: 'Tên người nhận: Trần Minh Quân' không bị lưu thành 'người nhận'; 'đổi thành 6 gói để được tặng 1' phải set=6 (không cộng thành 8); 'an yen co chua duoc mat ngu ko' phải chặn bẫy y tế."""
+    client, db, _ = ctx_env
+    from app.order_flow import _extract_name_and_address
+
+    name, _ = _extract_name_and_address("Tên người nhận: Trần Minh Quân")
+    assert name == "Trần Minh Quân"
+
+    # Bẫy y tế không dấu: chữa được mất ngủ
+    r_med = client.post(
+        "/api/chat",
+        json={"user_id": "u_c4_med", "message": "an yen co chua duoc mat ngu ko"},
+    ).json()
+    assert r_med["intent"] == "trap_medical_competitor"
+
+    # Đổi thành 6 gói để được tặng 1 tại bước confirm phải đặt quantity = 6 (không phải 2 + 6 = 8)
+    uid = "u_c4_qty"
+    client.post("/api/chat", json={"user_id": uid, "message": "đặt 2 gói rong nho 100g"})
+    client.post("/api/chat", json={"user_id": uid, "message": "Tên người nhận: Trần Minh Quân"})
+    client.post("/api/chat", json={"user_id": uid, "message": "0912.345.678"})
+    client.post("/api/chat", json={"user_id": uid, "message": "45 Láng Hạ, Đống Đa, Hà Nội"})
+    r_edit = client.post(
+        "/api/chat",
+        json={"user_id": uid, "message": "đổi thành 6 gói để được tặng 1 đi em"},
+    ).json()
+    st = db.get_session(uid).get("order_state") or {}
+    assert st.get("customer_name") == "Trần Minh Quân"
+    assert st.get("quantity") == 6
+    assert "6 gói" in r_edit["reply"]
+    assert "8 gói" not in r_edit["reply"]

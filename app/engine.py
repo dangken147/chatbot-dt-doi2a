@@ -46,6 +46,7 @@ from app.guardrails import (
 )
 from app.llm_client import generate_llm_reply, strip_markdown
 from app.matcher import (
+    detect_inferred_audiences,
     has_product_buy_browse_intent,
     match_products_with_scores,
     match_qa_3_levels,
@@ -880,6 +881,57 @@ class ChatEngine:
         company_ans = lookup_company_profile_answer(text, load_company_profile())
         if company_ans:
             return company_ans
+
+        # 6. Câu hỏi xác nhận đối tượng phù hợp trên các mẫu đang đặt dở / danh sách candidates.
+        side_audiences = detect_inferred_audiences(norm)
+        if side_audiences:
+            sku_map = {str(p.get("sku") or "").upper(): p for p in products}
+            inspect_prods: list[dict[str, Any]] = []
+            for c_sku in (order_state.get("candidate_skus") or []):
+                p = sku_map.get(str(c_sku or "").upper())
+                if p:
+                    inspect_prods.append(p)
+            if not inspect_prods:
+                for it in active_items:
+                    p = sku_map.get(str(it.get("sku") or "").upper())
+                    if p:
+                        inspect_prods.append(p)
+            if inspect_prods:
+                aud_labels = {
+                    "tre em": "trẻ em",
+                    "nguoi lon tuoi": "người lớn tuổi",
+                    "nguoi an kieng": "người ăn kiêng/ít đường",
+                    "qua tang": "quà tặng",
+                    "nguoi lon": "người lớn",
+                }
+                aud_key = next(iter(side_audiences))
+                aud_label = aud_labels.get(aud_key, aud_key)
+                matching_in_list = [
+                    p
+                    for p in inspect_prods
+                    if aud_key
+                    in {normalize_text(str(t).replace("_", " ")) for t in (p.get("target_users") or [])}
+                ]
+                if matching_in_list:
+                    names = ", ".join(p["name"] for p in matching_in_list[:3])
+                    return f"Dạ trong các mẫu đang xem có {names} phù hợp cho {aud_label} ạ."
+                alt_prods = [
+                    p
+                    for p in products
+                    if aud_key
+                    in {normalize_text(str(t).replace("_", " ")) for t in (p.get("target_users") or [])}
+                ][:3]
+                if alt_prods:
+                    alt_lines = "\n".join(
+                        f"- {p['name']}: {format_vnd(int(p['retail_price']))}" for p in alt_prods
+                    )
+                    return (
+                        f"Dạ không ạ, các mẫu ở trên chưa phải dòng chuyên cho {aud_label}. "
+                        f"Nếu anh/chị tìm cho {aud_label}, bên em có:\n{alt_lines}\n"
+                        "Anh/chị nhắn tên mẫu muốn đổi hoặc nhắn \"hủy\" để chọn lại nhé!"
+                    )
+                return f"Dạ các mẫu ở trên chưa phải dòng chuyên riêng cho {aud_label} ạ."
+
         return "Dạ anh/chị cứ hỏi thoải mái ạ, em trả lời ngay rồi mình quay lại đơn đang đặt dở nhé!"
 
     @staticmethod

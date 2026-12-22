@@ -63,8 +63,8 @@ MEDICAL_TRAP_KEYWORDS = [
 ]
 
 MEDICAL_TRAP_PATTERNS = [
-    r"\b(khoi|het|chua|tri)\s+(benh\s+)?(cam|cum|ho|sot|tieu duong|ung thu|huyet ap)\b",
-    r"\b(het|khoi|chua|tri|giam|ha)\s+(?:dau\s+da\s+day|da\s+day|duong\s+huyet|huyet\s+ap|mo\s+mau|gout|gut|xuong\s+khop)\b",
+    r"\b(khoi|het|chua|tri)\s+(?:duoc\s+|khoi\s+)?(benh\s+)?(cam|cum|ho|sot|tieu duong|ung thu|huyet ap|mat ngu)\b",
+    r"\b(het|khoi|chua|tri|giam|ha)\s+(?:duoc\s+)?(?:dau\s+da\s+day|da\s+day|duong\s+huyet|huyet\s+ap|mo\s+mau|gout|gut|xuong\s+khop|mat\s+ngu|tram\s+cam|viem\s+loet|hen\s+suyen|gan\s+nhiem\s+mo)\b",
     r"\b(me bau|ba bau|mang thai|thai ky|thang dau).*(uong|dung|an)\b",
     r"\b(uong|dung|an).*(me bau|ba bau|mang thai|thai ky|thang dau)\b",
     r"\buong\s+bao\s+nhieu.*(ngay|het|khoi)\b",
@@ -201,13 +201,22 @@ AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
         "be nho",
         "con nho",
         "tre nho",
+        "tre con",
+        "cho con",
+        "con anh",
+        "con chi",
+        "con em",
+        "con minh",
+        "con trai",
+        "con gai",
+        "be trai",
+        "be gai",
         "be 1",
         "be 2",
         "be 3",
         "be 4",
         "be 5",
         "be 6",
-        "con minh",
         "tuoi uong",
     ),
     "nguoi lon tuoi": (
@@ -557,6 +566,20 @@ def _token_near(tok: str, other: str) -> bool:
     return any(longer[:i] + longer[i + 1 :] == shorter for i in range(len(longer)))
 
 
+def detect_inferred_audiences(norm: str) -> set[str]:
+    """Suy luận nhóm đối tượng từ đồng nghĩa và độ tuổi (1-12 tuổi → trẻ em, 55-100 tuổi → người lớn tuổi)."""
+    inferred = {
+        canon
+        for canon, phrases in AUDIENCE_SYNONYMS.items()
+        if any(re.search(rf"\b{re.escape(ph)}\b", norm) for ph in phrases)
+    }
+    if re.search(r"\b(?:[1-9]|1[0-2])\s*tuoi\b", norm):
+        inferred.add("tre em")
+    if re.search(r"\b(?:5[5-9]|[6-9]\d|100)\s*tuoi\b", norm):
+        inferred.add("nguoi lon tuoi")
+    return inferred
+
+
 def match_products_3_levels(
     text: str, products: list[dict[str, Any]], limit: int = 5
 ) -> tuple[list[dict[str, Any]], str]:
@@ -565,11 +588,7 @@ def match_products_3_levels(
     if not norm or not products:
         return [], "none"
 
-    inferred_audiences = {
-        canon
-        for canon, phrases in AUDIENCE_SYNONYMS.items()
-        if any(re.search(rf"\b{re.escape(ph)}\b", norm) for ph in phrases)
-    }
+    inferred_audiences = detect_inferred_audiences(norm)
 
     def matches_inferred_audience(product: dict[str, Any]) -> bool:
         if not inferred_audiences:
@@ -1038,6 +1057,7 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         or re.search(r"\b(?:chuc\s+shop|ban\s+dat\s+hang)\b", norm)
     )
     kw_order = None if is_wish_dat_hang else _has_any(norm, ORDER_TRIGGER_KEYWORDS)
+    inferred_audiences = detect_inferred_audiences(norm)
     if (
         not is_price_question
         and not is_order_policy_question
@@ -1046,6 +1066,18 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         and (kw_order or direct_qty_order)
     ):
         matched_prods, p_level = match_products_3_levels(text, products, limit=3)
+        # Khách nói "muốn đặt/muốn mua cho con 5 tuổi / người già / làm quà..." nhưng chưa nêu rõ SKU hay số lượng:
+        # chuyển sang tư vấn sản phẩm theo đúng đối tượng thay vì ép vào order_flow với last_products cũ.
+        if not direct_qty_order and inferred_audiences and p_level in {"none", "related"}:
+            rec_prods, rec_level = match_products_3_levels(text, products, limit=8)
+            if rec_prods:
+                return {
+                    "branch": "product_price_recommend",
+                    "sub_intent": "audience_consult",
+                    "matched_level": rec_level,
+                    "qa_match": None,
+                    "products": rec_prods,
+                }
         return {
             "branch": "order_flow",
             "sub_intent": "start_order",
