@@ -625,6 +625,13 @@ def match_products_3_levels(
     norm = _expand_lazy_shorthand(normalize_text(text))
     if not norm or not products:
         return [], "none"
+    # Câu chỉ nêu số lượng + đơn vị thuần (vd "6 hũ", "lấy 6 hũ", "5 gói") không có tên sản phẩm:
+    # tránh khớp nhầm quy cách "(6 hũ)" trong tên các Lốc/Hộp quà để engine kế thừa đúng last_products.
+    if re.fullmatch(
+        r"(?:(?:cho|lay|mua|dat|chot)\s+)?(?:(?:anh|chi|em|minh|toi)\s+)?\d{1,3}\s*(?:hu|hop|goi|loc|khay|chen|tho|chai|lon|cai)(?:\s+(?:di|nha|nhe|em|e|a))?",
+        norm,
+    ):
+        return [], "none"
 
     inferred_audiences = detect_inferred_audiences(norm)
 
@@ -884,6 +891,13 @@ def match_products_with_scores(
     """Khớp sản phẩm kèm điểm số (ưu tiên cho luồng OCR ảnh: Exact Barcode/SKU -> RapidFuzz -> Tags)."""
     norm = normalize_text(text)
     if not norm or not products:
+        return [], "none"
+    # Câu chỉ nêu số lượng + đơn vị thuần (vd "6 hũ", "lấy 6 hũ", "5 gói") không có tên sản phẩm:
+    # tránh khớp nhầm quy cách "(6 hũ)" trong tên các Lốc/Hộp quà để engine kế thừa đúng last_products.
+    if re.fullmatch(
+        r"(?:(?:cho|lay|mua|dat|chot)\s+)?(?:(?:anh|chi|em|minh|toi)\s+)?\d{1,3}\s*(?:hu|hop|goi|loc|khay|chen|tho|chai|lon|cai)(?:\s+(?:di|nha|nhe|em|e|a))?",
+        norm,
+    ):
         return [], "none"
 
     exact_hits = _match_product_exact(text, norm, products)

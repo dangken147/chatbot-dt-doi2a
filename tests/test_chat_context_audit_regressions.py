@@ -850,3 +850,37 @@ def test_subagent_redteam_r2_fixes(ctx_env):
     assert r_huy["intent"] == "order_flow"
     assert not r_huy["support_saved"]
     assert not db.get_session(uid3).get("last_products")
+
+
+def test_case_29_bare_6_hu_inherits_last_product_not_loc_6_hu(ctx_env):
+    """Case #29: Sau khi đang xem 1 hũ yến lẻ, khách nhắn '6 hũ' phải tính 6 hũ của mẫu đó (không bị '(6 hũ)' khớp nhầm sang các Lốc 6 hũ)."""
+    client, db, _ = ctx_env
+    db.upsert_product(
+        {
+            "sku": "KN-YKT70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Taurine + Lysine",
+            "category": "Yến sào",
+            "retail_price": 42000,
+            "unit": "hũ",
+            "target_users": ["tre_em"],
+            "sales_channel": "online",
+        }
+    )
+    db.upsert_product(
+        {
+            "sku": "KN-YKT70L6",
+            "name": "Khanest - Lốc yến chưng dành cho trẻ em Taurine + Lysine (6 hũ)",
+            "category": "Yến sào",
+            "retail_price": 251000,
+            "unit": "lốc",
+            "target_users": ["tre_em"],
+            "sales_channel": "online",
+        }
+    )
+    uid = "case29_6hu"
+    r1 = client.post("/api/chat", json={"user_id": uid, "message": "giá Khanest Yến chưng dành cho trẻ em Taurine + Lysine"}).json()
+    assert "42.000" in r1["reply"]
+    r2 = client.post("/api/chat", json={"user_id": uid, "message": "6 hũ"}).json()
+    assert r2["intent"] == "hard_pricing_cart"
+    assert "252.000" in r2["reply"]
+    assert "6 lốc" not in r2["reply"].lower()

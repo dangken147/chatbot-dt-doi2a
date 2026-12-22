@@ -294,6 +294,13 @@ def parse_cart_items(
     norm = normalize_text(text)
     if not norm:
         return []
+    # Câu chỉ nêu số lượng + đơn vị thuần ("6 hũ", "lấy 6 hũ", "2 gói") không có tên sản phẩm:
+    # không khớp nhầm vào quy cách "(6 hũ)" của các Lốc/Hộp quà, để engine kế thừa đúng last_products.
+    if re.fullmatch(
+        r"(?:(?:cho|lay|mua|dat|chot)\s+)?(?:(?:anh|chi|em|minh|toi)\s+)?\d{1,3}\s*(?:hu|hop|goi|loc|khay|chen|tho|chai|lon|cai)(?:\s+(?:di|nha|nhe|em|e|a))?",
+        norm,
+    ):
+        return []
 
     by_sku = {p["sku"].upper(): p for p in products}
     sku_keys_desc = sorted(by_sku.keys(), key=len, reverse=True)
