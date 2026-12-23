@@ -201,9 +201,16 @@ GREETING_KEYWORDS = [
     "chao em",
     "chao ad",
     "hello",
+    "helo",
     "hi",
     "alo",
     "shop oi",
+    "em oi",
+    "oi em",
+    "e em",
+    "hu em",
+    "hu shop",
+    "hu ad",
 ]
 
 AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -725,6 +732,13 @@ def match_products_3_levels(
     content_tokens = {
         t for t in re.findall(r"[a-z0-9]+", norm) if len(t) >= 2 and not t.isdigit()
     }
+    meaningful_tokens = content_tokens - _NAME_SCORE_STOPWORDS
+    if (
+        not meaningful_tokens
+        and not inferred_audiences
+        and not re.search(r"\b(?:loc|khay|tho)\b", norm)
+    ):
+        return [], "none"
 
     # Mức 2: RapidFuzz trên tên sản phẩm & synonyms (tie-break theo token_sort_ratio để tên khớp đủ thắng tên ngắn)
     _distinctive_phrases = (
@@ -1117,6 +1131,7 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
     # 6. Chào hỏi ngắn -> để ChatEngine ưu tiên greeting_text trong bot_identity.json
     is_live_check_greeting = len(norm.split()) <= 6 and bool(
         re.search(r"\b(?:co ai truc|co ai o day|co ai online|co ai khong|co ai ko)\b", norm)
+        or re.fullmatch(r"h[uú]+(?:\s+(?:em|e|shop|ad|ơi|oi))?", (text or "").strip().lower())
     )
     if (
         norm in GREETING_KEYWORDS

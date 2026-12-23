@@ -290,3 +290,27 @@ def test_case41_taste_opinion_not_hijacked_by_qa_and_keeps_list(tmp_path, monkey
     assert "330.000đ" in r3["reply"]
     assert "300.000đ" not in r3["reply"]
 
+
+def test_case42_casual_greetings_not_matched_as_product(tmp_path, monkeypatch):
+    """Case #42: 'hú em' (bỏ dấu thành 'hu em') và lời chào ngắn ('em ơi', 'ê em') không được khớp nhầm sản phẩm 6 hũ."""
+    monkeypatch.setattr(settings, "llm_mode", "offline")
+    db = Database(db_path=tmp_path / "case42.db")
+    db.upsert_product(
+        {
+            "sku": "DT-YK70L6",
+            "name": "DTNest - Lốc yến chưng dành cho trẻ em (6 hũ)",
+            "brand": "DTNest",
+            "category": "Lốc 6 hũ",
+            "retail_price": 304000,
+            "target_users": ["trẻ em"],
+            "synonyms": ["loc yen tre em 6 hu"],
+            "sales_channel": "online",
+        }
+    )
+    eng = ChatEngine(db=db)
+    for idx, msg in enumerate(["hú em", "hú", "em ơi", "ơi em", "ê em", "hú shop"]):
+        r = asyncio.run(eng.chat(f"u_c42_{idx}", msg, dry_run=False))
+        assert r["intent"] != "product_price_recommend", f"{msg!r} bị khớp nhầm sản phẩm: {r}"
+        assert "304.000đ" not in r["reply"], f"{msg!r} phun giá 304.000đ: {r}"
+
+
