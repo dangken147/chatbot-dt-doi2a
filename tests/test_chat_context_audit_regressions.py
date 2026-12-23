@@ -1178,3 +1178,28 @@ def test_case_38_browse_products_during_order_step_product(ctx_env):
     r3 = client.post("/api/chat", json={"user_id": uid, "message": "1,2"}).json()
     assert r3["intent"] == "order_flow"
     assert "họ tên" in r3["reply"].lower()
+
+
+def test_case_39_multi_audience_side_question_updates_candidates(ctx_env):
+    """Case #39: Trong choose_product, hỏi 'có sp cho người già và trẻ e kh e' trả đủ cả 2 nhóm đối tượng (đánh số) và cập nhật candidate_skus."""
+    client, db, _ = ctx_env
+    db.upsert_product(
+        {
+            "sku": "KN-YKT70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Taurine + Lysine",
+            "category": "Yến sào",
+            "retail_price": 42000,
+            "wholesale_price": 35000,
+            "unit": "hũ",
+            "pack_spec": "70ml",
+            "target_users": ["trẻ em", "gia đình"],
+            "sales_channel": "online",
+        }
+    )
+    uid = "case39_multi_aud"
+    client.post("/api/chat", json={"user_id": uid, "message": "lên đơn"})
+    client.post("/api/chat", json={"user_id": uid, "message": "cho anh vài sp đi"})
+    r_aud = client.post("/api/chat", json={"user_id": uid, "message": "có sp cho người già và trẻ e kh e"}).json()
+    low = r_aud["reply"].lower()
+    assert "người lớn tuổi" in low and "trẻ em" in low
+    assert "1." in r_aud["reply"] and "2." in r_aud["reply"]

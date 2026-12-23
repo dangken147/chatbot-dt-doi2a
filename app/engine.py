@@ -966,7 +966,35 @@ class ChatEngine:
                     "qua tang": "quà tặng",
                     "nguoi lon": "người lớn",
                 }
-                aud_key = next(iter(side_audiences))
+                ordered_auds = sorted(side_audiences)
+                if len(ordered_auds) >= 2:
+                    combined_prods: list[dict[str, Any]] = []
+                    combined_lines: list[str] = []
+                    seen_skus_aud: set[str] = set()
+                    for ak in ordered_auds:
+                        albl = aud_labels.get(ak, ak)
+                        ak_hits = [
+                            p
+                            for p in products
+                            if ak in {normalize_text(str(t).replace("_", " ")) for t in (p.get("target_users") or [])}
+                            and p["sku"] not in seen_skus_aud
+                        ][:2]
+                        for p in ak_hits:
+                            seen_skus_aud.add(p["sku"])
+                            combined_prods.append(p)
+                            combined_lines.append(
+                                f"{len(combined_prods)}. {p['name']} ({albl}): {format_vnd(int(p['retail_price']))}"
+                            )
+                    if combined_prods:
+                        if order_state.get("step") == "choose_product":
+                            order_state["candidate_skus"] = [p["sku"] for p in combined_prods]
+                        joined_lbls = " và ".join(aud_labels.get(ak, ak) for ak in ordered_auds)
+                        return (
+                            f"Dạ bên em có các mẫu phù hợp cho {joined_lbls} ạ:\n"
+                            + "\n".join(combined_lines)
+                            + "\nAnh/chị nhắn số (1, 2...) hoặc tên mẫu muốn đặt nhé!"
+                        )
+                aud_key = ordered_auds[0]
                 aud_label = aud_labels.get(aud_key, aud_key)
                 matching_in_list = [
                     p
@@ -984,13 +1012,16 @@ class ChatEngine:
                     in {normalize_text(str(t).replace("_", " ")) for t in (p.get("target_users") or [])}
                 ][:3]
                 if alt_prods:
+                    if order_state.get("step") == "choose_product":
+                        order_state["candidate_skus"] = [p["sku"] for p in alt_prods]
                     alt_lines = "\n".join(
-                        f"- {p['name']}: {format_vnd(int(p['retail_price']))}" for p in alt_prods
+                        f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
+                        for i, p in enumerate(alt_prods, 1)
                     )
                     return (
                         f"Dạ không ạ, các mẫu ở trên chưa phải dòng chuyên cho {aud_label}. "
                         f"Nếu anh/chị tìm cho {aud_label}, bên em có:\n{alt_lines}\n"
-                        "Anh/chị nhắn tên mẫu muốn đổi hoặc nhắn \"hủy\" để chọn lại nhé!"
+                        "Anh/chị nhắn số (1, 2...), tên mẫu muốn đổi hoặc nhắn \"hủy\" để chọn lại nhé!"
                     )
                 return f"Dạ các mẫu ở trên chưa phải dòng chuyên riêng cho {aud_label} ạ."
 
