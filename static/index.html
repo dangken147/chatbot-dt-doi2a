@@ -6379,7 +6379,7 @@
       const preview = document.getElementById("bugModalPreview");
       if (preview) {
         preview.hidden = false;
-        preview.innerHTML = messages.slice(Math.max(0, idx - 5), idx + 1).map(m => {
+        preview.innerHTML = messages.slice(Math.max(0, idx - 11), idx + 1).map(m => {
           const isBot = m.role !== "user";
           const isTarget = Number(m.id) === Number(messageId);
           return `<div class="bug-tr-line ${isBot ? "is-bot" : "is-user"}${isTarget ? " is-target" : ""}">` +
