@@ -143,6 +143,11 @@ OFF_TOPIC_KEYWORDS = [
     "di choi khong",
     "hen ho",
     "lam nguoi yeu",
+    "co ny chua",
+    "co nguoi yeu chua",
+    "ct ny",
+    "chia tay ny",
+    "chia tay nguoi yeu",
     "an com chua",
     "thoi tiet hom nay",
     "chia tay",
@@ -198,6 +203,7 @@ GREETING_KEYWORDS = [
 AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
     "tre em": (
         "tre em",
+        "tre e",
         "yen cho be",
         "yen tre em",
         "cho be",

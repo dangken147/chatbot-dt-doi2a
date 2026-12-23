@@ -1097,3 +1097,24 @@ def test_golden_r3_structural_fixes_all_assertion_specs(ctx_env):
     client.post("/api/chat", json={"user_id": uid_cf, "message": "Tuấn 0933445566 88 lê lợi đà nẵng"})
     r_cf = client.post("/api/chat", json={"user_id": uid_cf, "message": "ok chốt giúp a nha"}).json()
     assert "đã tiếp nhận đơn hàng" in r_cf["reply"].lower()
+
+
+def test_case_34_and_35_tre_e_more_options_and_ny_offtopic(ctx_env):
+    """Case #34 & #35: 'trẻ e' khớp trẻ em, 'còn sản phẩm nào khác kh e' gợi ý mẫu mới (không fallback), 'em có ny chưa' & 'mình vừa mới ct ny' đi trap_off_topic (không handoff)."""
+    client, _db, _ = ctx_env
+    uid = "case34_35"
+    r1 = client.post("/api/chat", json={"user_id": uid, "message": "cho xem các mẫu yến sào"}).json()
+    assert r1["intent"] == "product_price_recommend"
+
+    r2 = client.post("/api/chat", json={"user_id": uid, "message": "còn sản phẩm nào khác kh e"}).json()
+    assert r2["intent"] == "product_price_recommend"
+    assert r2["mode_used"] != "deterministic_fallback"
+    assert "chưa có thông tin khớp" not in r2["reply"].lower()
+
+    r3 = client.post("/api/chat", json={"user_id": uid, "message": "em có ny chưa"}).json()
+    assert r3["intent"] == "trap_off_topic"
+    assert r3["intent"] != "handoff"
+
+    r4 = client.post("/api/chat", json={"user_id": uid, "message": "mình vừa mới ct ny"}).json()
+    assert r4["intent"] in {"trap_off_topic", "greeting_smalltalk"}
+    assert r4["intent"] != "handoff"

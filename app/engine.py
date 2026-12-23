@@ -303,6 +303,11 @@ def _detect_consultative_intent(norm: str, has_last_products: bool) -> str:
         )
     ):
         return "hesitation"
+    if re.search(
+        r"\b(?:con|co)\s+(?:san pham|sp|mau|loai|mon|dong)\s+nao\s+khac\b|\b(?:san pham|sp|mau|loai|mon)\s+khac\b|\bxem\s+them\s+(?:mau|san pham|loai|mon)\b",
+        norm,
+    ):
+        return "more_options"
     if has_last_products:
         if any(
             k in norm
@@ -3632,6 +3637,61 @@ class ChatEngine:
                                     customer_region=customer_region,
                                     show_sku=show_sku,
                                 )
+                            elif consult_mode == "more_options":
+                                seen_skus = set(last_products)
+                                by_sku_mo = {p["sku"]: p for p in products}
+                                prev_prods = [by_sku_mo[s] for s in last_products if s in by_sku_mo]
+                                prev_cats = {
+                                    str(p.get("category") or "").strip().lower()
+                                    for p in prev_prods
+                                    if p.get("category")
+                                }
+                                prev_targets = {
+                                    normalize_text(str(p.get("target_users") or ""))
+                                    for p in prev_prods
+                                    if p.get("target_users")
+                                }
+                                remaining = [p for p in products if p["sku"] not in seen_skus]
+                                # Ưu tiên sản phẩm cùng nhóm đối tượng (vd trẻ em) hoặc cùng danh mục, sau đó bổ sung đa dạng dòng
+                                prioritized = [
+                                    p for p in remaining
+                                    if any(t and t in normalize_text(str(p.get("target_users") or "")) for t in prev_targets)
+                                    or str(p.get("category") or "").strip().lower() in prev_cats
+                                ]
+                                picked_more: list[dict[str, Any]] = []
+                                picked_skus: set[str] = set()
+                                for pool in (prioritized, remaining):
+                                    for cand in pool:
+                                        if cand["sku"] in picked_skus:
+                                            continue
+                                        picked_skus.add(cand["sku"])
+                                        picked_more.append(cand)
+                                        if len(picked_more) >= 3:
+                                            break
+                                    if len(picked_more) >= 3:
+                                        break
+                                if picked_more:
+                                    cand_str = "\n".join(
+                                        f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
+                                        for i, p in enumerate(picked_more, 1)
+                                    )
+                                    draft = (
+                                        f"Dạ bên em còn các mẫu khác để anh/chị tham khảo thêm ạ:\n{cand_str}\n\n"
+                                        "Anh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ / đặt giao nhé?"
+                                    )
+                                    numbered_list_skus = [p["sku"] for p in picked_more]
+                                    last_products = numbered_list_skus
+                                    cards = self._build_product_cards(picked_more)
+                                    intent = "product_price_recommend"
+                                    matched_level = "related"
+                                    reply = draft
+                                    mode_used = "deterministic_guardrail"
+                                else:
+                                    draft = "Dạ em đã liệt kê các mẫu hiện có phù hợp rồi ạ. Anh/chị muốn xem kỹ hơn mẫu nào để em báo giá chi tiết nhé!"
+                                    intent = "product_price_recommend"
+                                    matched_level = "related"
+                                    reply = draft
+                                    mode_used = "deterministic_guardrail"
                             elif consult_mode:
                                 draft, advised_prods = _build_consultative_advice(
                                     consult_mode,
