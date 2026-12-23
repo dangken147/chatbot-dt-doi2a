@@ -1100,9 +1100,13 @@ def test_golden_r3_structural_fixes_all_assertion_specs(ctx_env):
 
 
 def test_case_34_and_35_tre_e_more_options_and_ny_offtopic(ctx_env):
-    """Case #34 & #35: 'trẻ e' khớp trẻ em, 'còn sản phẩm nào khác kh e' gợi ý mẫu mới (không fallback), 'em có ny chưa' & 'mình vừa mới ct ny' đi trap_off_topic (không handoff)."""
+    """Case #34 & #35: 'cho anh vài tính năng' liệt kê khả năng bot, 'trẻ e' khớp trẻ em, 'còn sản phẩm nào khác kh e' gợi ý mẫu mới (không fallback), 'em có ny chưa' & 'mình vừa mới ct ny' không handoff."""
     client, _db, _ = ctx_env
     uid = "case34_35"
+    r0 = client.post("/api/chat", json={"user_id": uid, "message": "cho anh vài tính năng"}).json()
+    assert r0["intent"] == "greeting_smalltalk"
+    assert "1." in r0["reply"] and "tư vấn" in r0["reply"].lower() and "lên đơn" in r0["reply"].lower()
+
     r1 = client.post("/api/chat", json={"user_id": uid, "message": "cho xem các mẫu yến sào"}).json()
     assert r1["intent"] == "product_price_recommend"
 

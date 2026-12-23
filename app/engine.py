@@ -2361,6 +2361,31 @@ class ChatEngine:
                         cards = self._build_product_cards(matched_prods)
                         _short_circuit = True
 
+                # Câu hỏi tính năng / khả năng hỗ trợ của Trợ lý AI ("cho anh vài tính năng", "em làm được gì")
+                if (
+                    not _short_circuit
+                    and not order_state.get("active")
+                    and not matched_prods
+                    and re.search(
+                        r"\b(?:vai\s+tinh\s+nang|tinh\s+nang(?:\s+gi|\s+nao)?|chuc\s+nang(?:\s+gi|\s+nao)?|em\s+lam\s+duoc\s+gi|bot\s+lam\s+duoc\s+gi|ho\s+tro\s+duoc\s+gi|co\s+the\s+lam\s+gi)\b",
+                        norm_query_raw,
+                    )
+                ):
+                    brand_part = f" của {brand_name}" if brand_name else ""
+                    reply = (
+                        f"Dạ em là Trợ lý AI{brand_part}, em có thể hỗ trợ anh/chị ngay trên khung chat ạ:\n"
+                        "1. Tư vấn & gợi ý sản phẩm theo nhu cầu (trẻ em, người lớn tuổi, quà biếu, tầm giá...).\n"
+                        "2. Báo giá niêm yết, tính tổng giỏ nhiều món và áp ưu đãi tặng quà tự động.\n"
+                        "3. Tra cứu chính sách giao hàng, thanh toán, bảo quản và xuất hóa đơn VAT.\n"
+                        "4. Lên đơn giao tận nơi nhanh hoặc chuyển nhân viên CSKH khi cần hỗ trợ chuyên sâu.\n\n"
+                        "Anh/chị muốn thử tính năng nào trước ạ?"
+                    )
+                    intent = "greeting_smalltalk"
+                    matched_level = "exact"
+                    mode_used = "deterministic_guardrail"
+                    cards = []
+                    _short_circuit = True
+
                 # Certification question priority (even if product name appears)
                 if not _short_circuit and is_cert_question(norm_query_raw):
                     reply = answer_cert_question(norm_query_raw, company_profile)
