@@ -1,0 +1,233 @@
+"""Hybrid RAG cho kho Q&A: BM25 (từ + bigram) kết hợp Dense Char N-gram Vector (256d) lưu cache trong SQLite."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import sqlite3
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from app.config import settings
+from app.pricing import normalize_text
+
+_VEC_DIM = 256
+_MEM_VEC_CACHE: dict[tuple[str, str], list[float]] = {}
+
+_RAG_STOPWORDS = {
+    "a", "an", "anh", "ban", "ben", "cac", "cai", "chi", "cho", "co", "cua",
+    "da", "di", "do", "duoc", "e", "em", "gi", "ha", "hay", "ho", "hoi",
+    "k", "kh", "khong", "ko", "la", "lam", "luon", "ma", "minh", "mot",
+    "muon", "nao", "nay", "ne", "nha", "nhe", "nhi", "nhung", "noi", "o",
+    "oi", "sao", "shop", "the", "thi", "toi", "tui", "tu", "v", "va", "vay",
+    "ve", "voi", "xem",
+}
+
+
+def _content_tokens(text: str) -> list[str]:
+    norm = normalize_text(text)
+    if not norm:
+        return []
+    words = [w for w in norm.split() if len(w) >= 2 and w not in _RAG_STOPWORDS]
+    bigrams = [f"{words[i]}_{words[i + 1]}" for i in range(len(words) - 1)]
+    return words + bigrams
+
+
+def _embed_dense_subword(text: str) -> list[float]:
+    """Tạo vector 256 chiều đã chuẩn hóa L2 từ word unigram + char 3..5-gram (0 dependency, chịu lỗi chính tả)."""
+    norm = normalize_text(text)
+    vec = [0.0] * _VEC_DIM
+    if not norm:
+        return vec
+
+    features: list[tuple[str, float]] = []
+    words = [w for w in norm.split() if w not in _RAG_STOPWORDS]
+    for w in words:
+        if len(w) >= 2:
+            features.append((f"w:{w}", 2.0))
+    padded = f" {' '.join(words)} "
+    for n in (3, 4, 5):
+        if len(padded) >= n:
+            for i in range(len(padded) - n + 1):
+                gram = padded[i : i + n]
+                if gram.strip():
+                    features.append((f"c{n}:{gram}", 1.0))
+
+    for feat, weight in features:
+        digest = hashlib.blake2b(feat.encode("utf-8"), digest_size=4).digest()
+        val = int.from_bytes(digest, "little")
+        idx = val % _VEC_DIM
+        sign = 1.0 if ((val >> 8) & 1) else -1.0
+        vec[idx] += sign * weight
+
+    norm_sq = sum(x * x for x in vec)
+    if norm_sq > 0:
+        inv = 1.0 / math.sqrt(norm_sq)
+        vec = [round(x * inv, 5) for x in vec]
+    return vec
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _qa_doc_text(qa: dict[str, Any]) -> str:
+    parts = [
+        str(qa.get("question") or ""),
+        str(qa.get("exact_keywords") or "").replace("|", " "),
+        str(qa.get("expanded_keywords") or "").replace("|", " "),
+        str(qa.get("related_tags") or "").replace("|", " ").replace("_", " "),
+        str(qa.get("answer") or "")[:180],
+    ]
+    return " ".join(p for p in parts if p).strip()
+
+
+def _qa_hash(doc_text: str) -> str:
+    return hashlib.sha256(doc_text.encode("utf-8")).hexdigest()[:24]
+
+
+_PRODUCT_GENERIC_WORDS = {
+    "yen", "sao", "chung", "rong", "nho", "tach", "nuoc", "thach", "thanh",
+    "mem", "baby", "joy", "khanest", "dtnest", "okinawa", "dt", "food", "group",
+    "hop", "hu", "goi", "loc", "thung", "san", "pham", "hang", "loai", "mau",
+}
+
+
+def _load_or_sync_vectors(
+    qa_list: list[dict[str, Any]],
+    db_path: Path | None = None,
+) -> dict[str, list[float]]:
+    """Đọc vector từ SQLite qa_embeddings khi truyền db_path (chỉ tính lại khi content_hash đổi)."""
+    path = db_path
+    docs: dict[str, tuple[str, str]] = {}
+    for qa in qa_list:
+        qid = str(qa.get("id") or "").strip()
+        if not qid:
+            continue
+        doc = _qa_doc_text(qa)
+        docs[qid] = (doc, _qa_hash(doc))
+
+    vectors: dict[str, list[float]] = {}
+    if path and Path(path).exists():
+        try:
+            with sqlite3.connect(str(path), timeout=3.0) as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS qa_embeddings (
+                        qa_id TEXT PRIMARY KEY,
+                        content_hash TEXT NOT NULL,
+                        vector_json TEXT NOT NULL
+                    )
+                    """
+                )
+                rows = conn.execute(
+                    "SELECT qa_id, content_hash, vector_json FROM qa_embeddings"
+                ).fetchall()
+                existing = {r[0]: (r[1], r[2]) for r in rows}
+                to_upsert: list[tuple[str, str, str]] = []
+                for qid, (doc, chash) in docs.items():
+                    hit = existing.get(qid)
+                    if hit and hit[0] == chash:
+                        vectors[qid] = json.loads(hit[1])
+                    else:
+                        vec = _embed_dense_subword(doc)
+                        vectors[qid] = vec
+                        to_upsert.append((qid, chash, json.dumps(vec, separators=(",", ":"))))
+                stale_ids = [qid for qid in existing if qid not in docs]
+                if to_upsert:
+                    conn.executemany(
+                        "INSERT OR REPLACE INTO qa_embeddings (qa_id, content_hash, vector_json) VALUES (?, ?, ?)",
+                        to_upsert,
+                    )
+                if stale_ids:
+                    conn.executemany(
+                        "DELETE FROM qa_embeddings WHERE qa_id = ?",
+                        [(qid,) for qid in stale_ids],
+                    )
+                return vectors
+        except Exception:
+            pass
+
+    for qid, (doc, chash) in docs.items():
+        key = (qid, chash)
+        vec = _MEM_VEC_CACHE.get(key)
+        if vec is None:
+            vec = _embed_dense_subword(doc)
+            _MEM_VEC_CACHE[key] = vec
+        vectors[qid] = vec
+    return vectors
+
+
+def search_qa_hybrid(
+    query: str,
+    qa_list: list[dict[str, Any]],
+    *,
+    db_path: Path | None = None,
+    top_k: int = 3,
+) -> list[tuple[dict[str, Any], float]]:
+    """Tìm Q&A bằng BM25 + Cosine Subword Vector (RRF) kèm ngưỡng chặn false-positive."""
+    q_tokens = _content_tokens(query)
+    if len(q_tokens) < 2 or not qa_list:
+        return []
+
+    doc_tokens_list: list[list[str]] = []
+    df: Counter[str] = Counter()
+    for qa in qa_list:
+        toks = _content_tokens(_qa_doc_text(qa))
+        doc_tokens_list.append(toks)
+        for t in set(toks):
+            df[t] += 1
+
+    n_docs = len(qa_list)
+    avgdl = sum(len(t) for t in doc_tokens_list) / max(n_docs, 1)
+    k1, b = 1.5, 0.75
+
+    bm25_scores: list[float] = []
+    for toks in doc_tokens_list:
+        tf = Counter(toks)
+        dl = len(toks) or 1
+        sc = 0.0
+        for qt in q_tokens:
+            f = tf.get(qt, 0)
+            if f <= 0:
+                continue
+            idf = math.log(1.0 + (n_docs - df[qt] + 0.5) / (df[qt] + 0.5))
+            sc += idf * (f * (k1 + 1.0)) / (f + k1 * (1.0 - b + b * dl / max(avgdl, 1.0)))
+        bm25_scores.append(sc)
+
+    vectors = _load_or_sync_vectors(qa_list, db_path=db_path)
+    q_vec = _embed_dense_subword(query)
+    cos_scores = [
+        _cosine(q_vec, vectors.get(str(qa.get("id") or "").strip(), []))
+        for qa in qa_list
+    ]
+
+    bm25_rank = {idx: r for r, idx in enumerate(sorted(range(n_docs), key=lambda i: bm25_scores[i], reverse=True), 1)}
+    cos_rank = {idx: r for r, idx in enumerate(sorted(range(n_docs), key=lambda i: cos_scores[i], reverse=True), 1)}
+
+    q_non_prod = {w for w in q_tokens if "_" not in w and w not in _PRODUCT_GENERIC_WORDS}
+    bm_min_hi = 1.1 if n_docs <= 10 else 2.2
+    bm_min_lo = 0.7 if n_docs <= 10 else 1.2
+    results: list[tuple[dict[str, Any], float]] = []
+    for idx, qa in enumerate(qa_list):
+        bm = bm25_scores[idx]
+        cs = cos_scores[idx]
+        doc_non_prod = {w for w in doc_tokens_list[idx] if "_" not in w and w not in _PRODUCT_GENERIC_WORDS}
+        shared_domain = q_non_prod & doc_non_prod
+        if len(shared_domain) < 2 and not (len(shared_domain) == 1 and cs >= 0.44):
+            continue
+        is_trap = bool(qa.get("is_trap") or qa.get("category") == "cau_bay")
+        if is_trap:
+            if not (bm >= max(2.0, bm_min_hi * 1.6) and cs >= 0.46):
+                continue
+        else:
+            if not ((bm >= bm_min_hi and cs >= 0.30) or (bm >= bm_min_lo and cs >= 0.44)):
+                continue
+        rrf = (1.0 / (20.0 + bm25_rank[idx])) + (1.0 / (20.0 + cos_rank[idx]))
+        final_score = round(rrf * 1000.0 + bm * 4.0 + cs * 30.0, 2)
+        results.append((qa, final_score))
+
+    results.sort(key=lambda x: x[1], reverse=True)
+    return results[:top_k]

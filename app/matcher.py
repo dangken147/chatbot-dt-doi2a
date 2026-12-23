@@ -126,7 +126,7 @@ def _is_active_complaint_handoff(norm: str) -> str:
     """Bắt phản ánh / khiếu nại hàng giao lỗi sau mua mà không cướp câu hỏi lo ngại trước mua."""
     if any(
         k in norm
-        for k in ("chinh sach", "co so", "so bi", "co de", "neu ", "the nao", "ra sao")
+        for k in ("chinh sach", "co so", "so bi", "co de", "neu ", "lo ", "ngai ", "khong may", "the nao", "ra sao")
     ):
         return ""
     if re.search(
@@ -171,7 +171,13 @@ ORDER_TRIGGER_KEYWORDS = [
     "dat hang",
     "dat don",
     "dat lai",
+    "dat gium",
+    "dat giup",
+    "dat dum",
     "chot lai",
+    "chot gium",
+    "chot giup",
+    "chot cho",
     "len don",
     "mua ngay",
     "chot don",
@@ -567,6 +573,21 @@ def match_qa_3_levels(
             best_related = (qa, overlap)
     if best_related:
         return best_related[0], "related", float(best_related[1] * 35)
+
+    # --- MỨC 4: HYBRID RAG (BM25 + DENSE SUBWORD VECTOR TRONG SQLITE) ---
+    if (
+        len(norm.split()) >= 3
+        and not has_product_buy_browse_intent(norm)
+        and not re.search(
+            r"\b(?:co ban|ban khong|ban chay|noi bat|goi y|tu van|tot cho|cho be|tre em|nguoi gia|quy cach|dong thung|bao nhieu|gia|mua|dat|lay|chot|len don|dat don|dat hang|dat gium|dat giup|dat dum|xac nhan don|so sanh|khac nhau|khac gi|kieng ngot|kieng duong|duong huyet|tieu duong|khui nap|mo nap|ngam nuoc|mau nao|loai nao|sp nao|san pham nao|cong ty|tru so|dia chi|hotline|email|mst|ma so thue|giam doc|thanh lap)\b",
+            norm,
+        )
+    ):
+        from app.qa_rag import search_qa_hybrid
+
+        rag_hits = search_qa_hybrid(text, qa_list)
+        if rag_hits:
+            return rag_hits[0][0], "hybrid_rag", round(rag_hits[0][1], 1)
 
     return None, "none", 0.0
 
@@ -1017,7 +1038,7 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
         and not re.search(r"\b(?:vua nhan|da nhan|hom qua|don cua|bi giao|giao thieu|giao sai|nhan hang bi)\b", norm)
     )
     handoff_kw = _has_any(norm, HANDOFF_KEYWORDS) or _is_active_complaint_handoff(norm)
-    if handoff_kw and _is_hypothetical_policy_q and handoff_kw in {"be vo", "hoan tien", "doi tra", "hang loi", "active_complaint"}:
+    if handoff_kw and _is_hypothetical_policy_q and handoff_kw in {"be vo", "hoan tien", "doi tra", "hang loi", "active_complaint", "phan anh don hang"}:
         handoff_kw = None
     if handoff_kw:
         qa_match, _, _ = match_qa_3_levels(text, qa_list)

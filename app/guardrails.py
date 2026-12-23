@@ -420,12 +420,13 @@ def is_shipping_query(norm: str) -> bool:
         k in norm
         for k in (
             "phi ship", "tien ship", "ship bao nhieu", "ship bn",
-            "freeship", "mien phi ship", "giao hang bao lau",
-            "may ngay nhan", "cuoc van chuyen", "giao hang toi",
+            "ship ve", "freeship", "mien phi ship", "giao hang bao lau",
+            "may ngay nhan", "may ngay toi", "cuoc van chuyen", "cuoc gui",
+            "cuoc ship", "phi van chuyen", "gui di tinh", "giao hang toi",
         )
     ) or (
-        ("giao hang" in norm or "ship" in norm)
-        and any(k in norm for k in ("bao nhieu", "bn", "phi", "mien phi", "may ngay", "bao lau"))
+        ("giao hang" in norm or "ship" in norm or "gui tinh" in norm)
+        and any(k in norm for k in ("bao nhieu", "bn", "phi", "cuoc", "mien phi", "may ngay", "bao lau"))
     )
 
 
@@ -1140,16 +1141,18 @@ def detect_unknown_attr_query(norm: str, raw_text: str = "") -> str | None:
         )
     ):
         return "độ tuổi khuyến nghị cụ thể"
-    if any(
-        k in norm
-        for k in (
-            "quy cach", "thung", "may hop", "may hu", "may loc",
-            "may goi", "may khay", "may chen", "may tho", "may tui",
-            "dong goi", "dong thung", "gia thung", "nguyen thung",
-            "mua thung", "ca thung",
-        )
-    ):
-        return "quy cách đóng thùng / giá thùng"
+    if not any(k in norm for k in ("khui nap", "mo nap", "tu mat", "tu lanh", "bao quan", "giu duoc", "de duoc")):
+        if any(
+            k in norm
+            for k in (
+                "quy cach", "thung", "dong goi", "dong thung",
+                "gia thung", "nguyen thung", "mua thung", "ca thung",
+            )
+        ) or re.search(
+            r"\b(?:1|mot|moi|bao nhieu)\s+(?:hop|thung|loc|khay)\s+(?:co\s+)?(?:may|bao nhieu)\s+(?:hu|hop|goi|loc|khay|chen|tho|tui|chai|cay)\b",
+            norm,
+        ):
+            return "quy cách đóng thùng / giá thùng"
     return None
 
 
@@ -1213,7 +1216,7 @@ def is_wholesale_context(norm: str) -> bool:
 
 _B2B_PARTNERSHIP_RE = re.compile(
     r"\b(?:hop tac|doi tac|lien ket kinh doanh|chao hang|ho so nang luc|"
-    r"nha cung cap|cung ung|gia cong|oem|b2b|qua tang doanh nghiep)\b"
+    r"nha cung cap|cung ung\s+(?:hang|san pham|so luong|nguyen lieu)|gia cong|oem|b2b|qua tang doanh nghiep)\b"
 )
 _B2B_INFO_QUESTION_GUARD_RE = re.compile(
     r"\b(?:nam nao|bao nhieu|nhu the nao|la gi|quoc te|nong dan|cong dong|lich su)\b"

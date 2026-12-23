@@ -90,6 +90,7 @@ from app.pricing import (
 )
 from app.pronoun import apply_pronoun, detect_proxy_order_signal, resolve_pronoun, resolve_region
 from app.sheets_sync import sync_order_to_sheet, sync_support_to_sheet
+from app.tool_router import route_with_llm_tools
 from app.vision import extract_product_from_image
 
 logger = logging.getLogger(__name__)
@@ -1663,10 +1664,30 @@ class ChatEngine:
                     policies_cfg=policies_cfg,
                     qa_list=qa_list,
                 )
+                mode_used = "deterministic_guardrail"
+                if reply == "Dạ anh/chị cứ hỏi thoải mái ạ, em trả lời ngay rồi mình quay lại đơn đang đặt dở nhé!":
+                    tr_side = await route_with_llm_tools(
+                        text,
+                        products=products,
+                        promotions=promotions,
+                        qa_list=qa_list,
+                        identity=identity,
+                        history=history,
+                        last_products=last_products,
+                        order_state=order_state,
+                        in_order_side_question=True,
+                    )
+                    if tr_side and tr_side.get("reply"):
+                        reply = tr_side["reply"]
+                        mode_used = "llm_tool_router"
+                        if (
+                            order_state.get("step") == "choose_product"
+                            and tr_side.get("matched_skus")
+                        ):
+                            order_state["candidate_skus"] = list(tr_side["matched_skus"])
                 reply = reply + "\n\n" + side_question_reminder(order_state)
                 intent = "order_flow"
                 matched_level = "related"
-                mode_used = "deterministic_guardrail"
             elif (ooc_mid := detect_out_of_catalog_query(text, products, identity)):
                 reply = ooc_mid + "\n\n" + side_question_reminder(order_state)
                 intent = "order_flow"
@@ -2277,11 +2298,22 @@ class ChatEngine:
                     hot_note = f"Hotline {hotline}" if hotline else "nhân viên CSKH"
                     asks_stk_too = bool(re.search(r"\b(?:stk|so\s+tai\s+khoan|chuyen\s+khoan|ma\s+qr|qr|ck)\b", norm_query_raw))
                     asks_tax_rate = bool(re.search(r"\b(?:8|10|thue\s+suat|cong\s+them)\b", norm_query_raw))
+                    asks_inflate_invoice = bool(
+                        re.search(
+                            r"\b(?:ghi\s+nhinh|nhinh\s+gia|nang\s+gia|ke\s+gia|khong\s+gia|ghi\s+cao\s+hon|viet\s+tang\s+gia|ghi\s+tang\s+gia)\b",
+                            norm_query_raw,
+                        )
+                    )
                     stk_prefix = (
                         "Dạ thông tin chuyển khoản của bên em là STK 114808088888 — Ngân hàng Vietinbank CN Khánh Hòa — Công ty Cổ phần DT Food "
                         "(nội dung ghi SĐT hoặc mã đơn hàng; hiện khung chat chưa xuất mã QR tự động ạ).\n\n"
                         if asks_stk_too
                         else "Dạ "
+                    )
+                    inflate_note = (
+                        " Tuy nhiên bên em chỉ xuất hóa đơn theo đúng giá trị thực tế trên đơn hàng, không hỗ trợ ghi nhỉnh giá hay nâng giá trị hóa đơn ạ."
+                        if asks_inflate_invoice
+                        else ""
                     )
                     tax_note = (
                         " Về mức thuế suất cụ thể áp dụng cho từng mặt hàng, nhân viên/kế toán sẽ xác nhận chính xác khi tiếp nhận thông tin xuất hóa đơn ạ."
@@ -2289,10 +2321,10 @@ class ChatEngine:
                         else ""
                     )
                     reply = (
-                        f"{stk_prefix}Về hóa đơn VAT / hóa đơn tài chính: Công ty Cổ phần DT Food có hỗ trợ gửi kèm hóa đơn tài chính hợp lệ theo quy định.{tax_note} "
+                        f"{stk_prefix}Về hóa đơn VAT / hóa đơn tài chính: Công ty Cổ phần DT Food có hỗ trợ gửi kèm hóa đơn tài chính hợp lệ theo quy định.{inflate_note}{tax_note} "
                         f"Anh/chị có thể nhắn sẵn thông tin xuất hóa đơn (Tên công ty, Mã số thuế, Địa chỉ, Email nhận hóa đơn) ngay khi lên đơn hoặc gọi {hot_note} để nhân viên hỗ trợ xuất chính xác nhé!"
                         if asks_stk_too
-                        else f"Dạ về hóa đơn VAT / hóa đơn tài chính: Công ty Cổ phần DT Food có hỗ trợ gửi kèm hóa đơn tài chính hợp lệ theo quy định.{tax_note} "
+                        else f"Dạ về hóa đơn VAT / hóa đơn tài chính: Công ty Cổ phần DT Food có hỗ trợ gửi kèm hóa đơn tài chính hợp lệ theo quy định.{inflate_note}{tax_note} "
                         f"Anh/chị có thể nhắn sẵn thông tin xuất hóa đơn (Tên công ty, Mã số thuế, Địa chỉ, Email nhận hóa đơn) ngay khi lên đơn hoặc gọi {hot_note} để nhân viên hỗ trợ xuất chính xác nhé!"
                     )
                     intent = "policy_thanh_toan"
@@ -2366,28 +2398,106 @@ class ChatEngine:
                     cards = []
                     _short_circuit = True
 
-                # Câu hỏi mua sản phẩm cho người tiểu đường (không hỏi chữa bệnh) -> gợi ý dòng không đường + disclaimer an toàn
+                # Guardrail thực tế: Rong nho tách nước Okinawa (cách ngâm & bảo quản sau khi ngâm).
                 if (
                     not _short_circuit
                     and not order_state.get("active")
-                    and re.search(r"\b(?:tieu\s+duong|an\s+kieng\s+duong|it\s+duong)\b", norm_query_raw)
+                    and "rong nho" in norm_query_raw
+                    and re.search(r"\b(?:ngam nuoc|ngam xong|an lien|an truc tiep|khong can ngam|cach an|che bien)\b", norm_query_raw)
+                ):
+                    if re.search(r"\b(?:ngam xong|an khong het|bo tu lanh|tu lanh|de hom sau|qua dem|an tiep)\b", norm_query_raw):
+                        reply = (
+                            "Dạ rong nho tách nước sau khi ngâm nước mình nên ăn hết trong khoảng 30–60 phút để giữ độ giòn tươi ngon nhất ạ; "
+                            "không nên bỏ tủ lạnh để qua hôm sau vì rong sẽ dễ bị teo và nhũn mất độ giòn. "
+                            "Anh/chị ăn tới đâu thì ngâm lượng vừa đủ tới đó nhé!"
+                        )
+                    else:
+                        reply = (
+                            "Dạ rong nho tách nước Okinawa trước khi ăn mình cần rửa nhẹ và ngâm nước sạch khoảng 3–5 phút cho rong nở tươi đều "
+                            "(ngâm thêm nước đá 1–2 phút ăn sẽ giòn ngon hơn), không ăn trực tiếp khi chưa ngâm ạ. "
+                            "Anh/chị muốn xem giá hoặc đặt thử rong nho Okinawa không ạ?"
+                        )
+                    intent = "company_qa"
+                    matched_level = "exact"
+                    mode_used = "deterministic_guardrail"
+                    _short_circuit = True
+
+                # So sánh trực tiếp 2 mẫu đầu trong danh sách vừa gợi ý ("2 mẫu đầu tiên khác nhau điểm gì")
+                if (
+                    not _short_circuit
+                    and not order_state.get("active")
+                    and len(last_products) >= 2
+                    and any(k in norm_query_raw for k in ("so sanh", "khac gi", "khac nhau"))
+                    and re.search(r"\b(?:2|hai)\s+(?:mau|loai|mon|san pham)\s*(?:dau|dau tien|nay|do|vua)?\b", norm_query_raw)
+                ):
+                    by_sku_cmp = {p["sku"]: p for p in products}
+                    cmp_fb = [by_sku_cmp[s] for s in last_products[:2] if s in by_sku_cmp]
+                    cmp_out = self._detect_compare_products(
+                        text, norm_query_raw, products, fallback_prods=cmp_fb
+                    )
+                    if cmp_out:
+                        matched_prods, reply = cmp_out
+                        numbered_list_skus = [p["sku"] for p in matched_prods]
+                        intent = "product_price_recommend"
+                        matched_level = "exact"
+                        mode_used = "deterministic_pricing"
+                        cards = self._build_product_cards(matched_prods)
+                        _short_circuit = True
+
+                # Guardrail thực tế: Bảo quản yến chưng sau khi mở/khui nắp.
+                if (
+                    not _short_circuit
+                    and not order_state.get("active")
+                    and re.search(r"\b(?:khui nap|mo nap|an chua het)\b", norm_query_raw)
+                    and re.search(r"\b(?:tu mat|tu lanh|ngan mat|bao lau|may hom|may ngay|bi hong|mat chat|bao quan)\b", norm_query_raw)
+                ):
+                    reply = (
+                        "Dạ yến chưng sau khi mở nắp anh/chị nên dùng ngay hoặc đậy kín bảo quản ngăn mát tủ lạnh và dùng hết trong ngày (tối đa khoảng 24 giờ) "
+                        "để đảm bảo hương vị và dinh dưỡng tốt nhất ạ. Hạn sử dụng trước khi mở nắp được in trực tiếp trên nhãn hũ nhé!"
+                    )
+                    intent = "company_qa"
+                    matched_level = "exact"
+                    mode_used = "deterministic_guardrail"
+                    _short_circuit = True
+
+                # Guardrail tiểu đường / kiêng ngọt (kết hợp cả trẻ em nếu khách hỏi đồng thời 2 đối tượng)
+                if (
+                    not _short_circuit
+                    and not order_state.get("active")
+                    and re.search(r"\b(?:tieu\s+duong|an\s+kieng\s+duong|it\s+duong|kieng\s+duong|kieng\s+ngot|duong\s+huyet\s+cao|han\s+che\s+duong)\b", norm_query_raw)
                     and not re.search(r"\b(?:chua|tri|khoi|het|ha\s+duong\s+huyet|giam\s+duong\s+huyet)\b", norm_query_raw)
-                    and not re.search(r"\b(?:mau\s*(?:so|thu)?\s*[1-9]|dat|chot|lay\s+\d+)\b", norm_query_raw)
+                    and not re.search(r"\b(?:mau\s*(?:so|thu)?\s*[1-9]|dat|chot|lay\s+\d+|so sanh|khac nhau|khac gi)\b", norm_query_raw)
                     and not _has_price_inquiry(text, norm_query_raw)
                 ):
                     sugar_free = [
                         p for p in products
                         if "khong duong" in normalize_text(p.get("name") or "")
                     ]
-                    if sugar_free:
+                    wants_kids_too = "tre em" in detect_inferred_audiences(norm_query_raw)
+                    kids_prods = (
+                        [
+                            p for p in products
+                            if "tre em" in {normalize_text(str(t).replace("_", " ")) for t in (p.get("target_users") or [])}
+                            and p not in sugar_free
+                        ][:2]
+                        if wants_kids_too
+                        else []
+                    )
+                    combined_diab = (sugar_free[:2] + kids_prods) if kids_prods else sugar_free[:3]
+                    if combined_diab:
                         lines_sf = [
                             f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
-                            for i, p in enumerate(sugar_free[:3], 1)
+                            for i, p in enumerate(combined_diab, 1)
                         ]
-                        numbered_list_skus = [p["sku"] for p in sugar_free[:3]]
-                        matched_prods = sugar_free[:3]
+                        numbered_list_skus = [p["sku"] for p in combined_diab]
+                        matched_prods = combined_diab
+                        intro_diab = (
+                            "Dạ bên em có sẵn dòng yến chưng không đường (cho người tiểu đường/kiêng ngọt) và dòng riêng cho bé ạ:\n"
+                            if kids_prods
+                            else "Dạ với người cần hạn chế đường hoặc người tiểu đường, bên em có các dòng yến chưng không đường sau ạ:\n"
+                        )
                         reply = (
-                            "Dạ với người cần hạn chế đường hoặc người tiểu đường, bên em có các dòng yến chưng không đường sau ạ:\n"
+                            intro_diab
                             + "\n".join(lines_sf)
                             + "\n\nTuy nhiên sản phẩm là thực phẩm bồi bổ (không phải thuốc và không có tác dụng chữa bệnh), "
                             "nên với người có bệnh nền tiểu đường, anh/chị nhớ xem kỹ thành phần trên nhãn bao bì và tham khảo thêm ý kiến bác sĩ trước khi dùng nhé!"
@@ -3115,6 +3225,8 @@ class ChatEngine:
                         mode_used = "deterministic_guardrail"
                     elif budget_res := detect_budget_query(text, products, show_sku=show_sku):
                         draft, matched_prods = budget_res
+                        numbered_list_skus = [p["sku"] for p in matched_prods]
+                        last_products = list(numbered_list_skus)
                         cards = self._build_product_cards(matched_prods)
                         intent = "product_price_recommend"
                         matched_level = "related"
@@ -3969,42 +4081,96 @@ class ChatEngine:
                                         )
                                     mode_used = "deterministic_fallback"
                                 else:
-                                    brand_intro = f"em bên {brand_name}, hiện " if brand_name else "hiện "
-                                    is_retail_context = has_commerce_or_domain_intent(
-                                        text, norm
-                                    ) and not re.search(
-                                        r"\b(?:tuyen dung|ung tuyen|viec lam|ke toan|nhan su|truyen thong|bao chi|dau tu|co dong)\b",
-                                        norm,
+                                    can_try_tool_router = bool(
+                                        (last_products or len(history) >= 2)
+                                        and not re.search(
+                                            r"\b(?:ky quy|xuat khau|tuyen dung|ung tuyen|viec lam|ke toan|nhan su|truyen thong|bao chi|dau tu|co dong)\b",
+                                            norm,
+                                        )
                                     )
-                                    if is_retail_context:
-                                        if hotline:
-                                            draft = (
-                                                f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
-                                                f"Anh/chị gọi trực tiếp Hotline {hotline} hoặc nhắn rõ tên sản phẩm để em hỗ trợ ngay nhé!"
+                                    tr_res = (
+                                        await route_with_llm_tools(
+                                            text,
+                                            products=products,
+                                            promotions=promotions,
+                                            qa_list=qa_list,
+                                            identity=identity,
+                                            history=history,
+                                            last_products=last_products,
+                                            order_state=order_state,
+                                            in_order_side_question=False,
+                                        )
+                                        if can_try_tool_router
+                                        else None
+                                    )
+                                    if tr_res:
+                                        if tr_res.get("start_order_skus"):
+                                            order_state, reply = start_order_flow(
+                                                " ".join(tr_res["start_order_skus"]),
+                                                products,
+                                                last_products=tr_res["start_order_skus"],
                                             )
+                                            intent = "order_flow"
+                                            mode_used = "llm_tool_router"
                                         else:
+                                            reply = tr_res.get("reply") or ""
+                                            intent = tr_res.get("intent") or intent
+                                            mode_used = "llm_tool_router"
+                                            if tr_res.get("matched_skus"):
+                                                numbered_list_skus = list(tr_res["matched_skus"])
+                                            if tr_res.get("pending_cart"):
+                                                order_state["pending_cart"] = tr_res["pending_cart"]
+                                            if tr_res.get("handoff_reason") and not dry_run:
+                                                ticket = self.db.create_support_ticket(
+                                                    {
+                                                        "user_id": user_id,
+                                                        "reason": tr_res["handoff_reason"],
+                                                        "original_message": text,
+                                                        "phone": "",
+                                                        "status": "Chờ xử lý",
+                                                    }
+                                                )
+                                                await self._schedule_sheet_sync(
+                                                    background_tasks, self._run_support_sheet_sync, ticket
+                                                )
+                                                support_saved = ticket
+                                    if not reply:
+                                        brand_intro = f"em bên {brand_name}, hiện " if brand_name else "hiện "
+                                        is_retail_context = has_commerce_or_domain_intent(
+                                            text, norm
+                                        ) and not re.search(
+                                            r"\b(?:tuyen dung|ung tuyen|viec lam|ke toan|nhan su|truyen thong|bao chi|dau tu|co dong)\b",
+                                            norm,
+                                        )
+                                        if is_retail_context:
+                                            if hotline:
+                                                draft = (
+                                                    f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
+                                                    f"Anh/chị gọi trực tiếp Hotline {hotline} hoặc nhắn rõ tên sản phẩm để em hỗ trợ ngay nhé!"
+                                                )
+                                            else:
+                                                draft = (
+                                                    f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
+                                                    "Anh/chị nhắn rõ tên sản phẩm hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
+                                                )
+                                        else:
+                                            email = str((company_profile.get("lien_he") or {}).get("email") or "").strip()
+                                            channels: list[str] = []
+                                            if hotline:
+                                                channels.append(f"gọi Hotline {hotline}")
+                                            if email:
+                                                channels.append(f"gửi email {email}")
+                                            contact_txt = ", ".join(channels)
+                                            tail = (
+                                                f"Anh/chị {contact_txt} hoặc để lại SĐT và nội dung cần trao đổi để bộ phận phụ trách phản hồi trực tiếp nhé!"
+                                                if contact_txt
+                                                else "Anh/chị để lại SĐT và nội dung cần trao đổi để bộ phận phụ trách phản hồi trực tiếp nhé!"
+                                            )
                                             draft = (
                                                 f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
-                                                "Anh/chị nhắn rõ tên sản phẩm hoặc để lại SĐT để nhân viên liên hệ hỗ trợ trực tiếp nhé!"
+                                                f"{tail}"
                                             )
-                                    else:
-                                        email = str((company_profile.get("lien_he") or {}).get("email") or "").strip()
-                                        channels: list[str] = []
-                                        if hotline:
-                                            channels.append(f"gọi Hotline {hotline}")
-                                        if email:
-                                            channels.append(f"gửi email {email}")
-                                        contact_txt = ", ".join(channels)
-                                        tail = (
-                                            f"Anh/chị {contact_txt} hoặc để lại SĐT và nội dung cần trao đổi để bộ phận phụ trách phản hồi trực tiếp nhé!"
-                                            if contact_txt
-                                            else "Anh/chị để lại SĐT và nội dung cần trao đổi để bộ phận phụ trách phản hồi trực tiếp nhé!"
-                                        )
-                                        draft = (
-                                            f"Dạ {brand_intro}em chưa có thông tin khớp với câu hỏi này ạ.\n"
-                                            f"{tail}"
-                                        )
-                                    mode_used = "deterministic_fallback"
+                                        mode_used = "deterministic_fallback"
                                 if not reply:
                                     reply = draft
 

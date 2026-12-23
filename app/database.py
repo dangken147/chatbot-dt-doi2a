@@ -138,6 +138,12 @@ class Database:
                     expected_behavior TEXT DEFAULT ''
                 );
 
+                CREATE TABLE IF NOT EXISTS qa_embeddings (
+                    qa_id TEXT PRIMARY KEY,
+                    content_hash TEXT NOT NULL,
+                    vector_json TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS sessions (
                     user_id TEXT PRIMARY KEY,
                     history_json TEXT DEFAULT '[]',
@@ -432,6 +438,7 @@ class Database:
     def delete_qa(self, qid: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM knowledge_qa WHERE UPPER(id) = UPPER(?)", (qid.strip(),))
+            conn.execute("DELETE FROM qa_embeddings WHERE UPPER(qa_id) = UPPER(?)", (qid.strip(),))
             return cur.rowcount > 0
 
     def import_qa_csv(self, csv_text: str, replace: bool = False) -> dict[str, Any]:
