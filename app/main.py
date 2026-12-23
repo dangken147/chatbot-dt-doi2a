@@ -1770,7 +1770,7 @@ async def api_create_bug_case(body: BugReportCreate) -> dict[str, Any]:
                 status_code=409,
                 detail=f"Tin nhắn này đã được ghi nhận tại Case #{existing['id']}.",
             )
-        ctx = db.get_message_context(body.message_id, context_limit=6)
+        ctx = db.get_message_context(body.message_id, context_limit=12)
         if ctx is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy tin nhắn gốc.")
         item = db.create_bug_report(

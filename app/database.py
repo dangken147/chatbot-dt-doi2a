@@ -1065,7 +1065,7 @@ class Database:
         return item
 
     def get_message_context(
-        self, message_id: int, context_limit: int = 6
+        self, message_id: int, context_limit: int = 12
     ) -> dict[str, Any] | None:
         """Chụp tối đa `context_limit` tin gần nhất tới `message_id` + trạng thái phiên hiện tại."""
         with self._connect() as conn:

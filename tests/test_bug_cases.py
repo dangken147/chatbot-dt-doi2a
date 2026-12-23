@@ -91,7 +91,7 @@ def test_01_empty_shell_and_flag_captures_6_turn_snapshot_and_survives_conv_dele
     assert empty["open_count"] == 0
     assert empty["items"] == []
 
-    ids = _seed_messages(db, n=8)
+    ids = _seed_messages(db, n=14)
     target = ids[-1]
     res = client.post(
         "/api/bug-cases",
@@ -106,16 +106,16 @@ def test_01_empty_shell_and_flag_captures_6_turn_snapshot_and_survives_conv_dele
     assert item["source"] == "conversation"
     assert item["message_id"] == target
     assert item["expected_reply"] == ""
-    assert len(item["transcript"]) == 6
+    assert len(item["transcript"]) == 12
     assert item["transcript"][-1]["id"] == target
-    assert item["user_message"] == "tin 6"
+    assert item["user_message"] == "tin 12"
     snap = item["session_snapshot"]
     assert snap["captured_at"]
     assert snap["customer_pronoun"] == "anh"
     assert snap["customer_region"] == "nam"
     assert snap["order_state"]["step"] == "phone"
     assert snap["target_meta"]["intent"] == "general"
-    assert snap["target_meta"]["latency_ms"] == 17
+    assert snap["target_meta"]["latency_ms"] == 23
 
     deleted = client.delete("/api/conversations/u_bug")
     assert deleted.status_code == 200, deleted.text
