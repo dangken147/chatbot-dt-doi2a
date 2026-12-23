@@ -204,6 +204,9 @@ AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
     "tre em": (
         "tre em",
         "tre e",
+        "cho tre",
+        "danh cho tre",
+        "con nit",
         "yen cho be",
         "yen tre em",
         "cho be",

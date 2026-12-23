@@ -1122,3 +1122,18 @@ def test_case_34_and_35_tre_e_more_options_and_ny_offtopic(ctx_env):
     r4 = client.post("/api/chat", json={"user_id": uid, "message": "mình vừa mới ct ny"}).json()
     assert r4["intent"] in {"trap_off_topic", "greeting_smalltalk"}
     assert r4["intent"] != "handoff"
+
+
+def test_case_36_cho_tre_and_only_one_product_pushback(ctx_env):
+    """Case #36: 'cho trẻ nhé e' suy luận đúng đối tượng trẻ em, và 'có 1 sản phẩm thôi hả em' gợi ý thêm mẫu (không rơi fallback)."""
+    from app.matcher import detect_inferred_audiences, normalize_text
+
+    assert "tre em" in detect_inferred_audiences(normalize_text("cho anh vài sản phẩm cho trẻ nhé e"))
+
+    client, _db, _ = ctx_env
+    uid = "case36_more"
+    client.post("/api/chat", json={"user_id": uid, "message": "cho xem các mẫu yến sào"})
+    r_push = client.post("/api/chat", json={"user_id": uid, "message": "có 1 sản phẩm thôi hả em"}).json()
+    assert r_push["intent"] == "product_price_recommend"
+    assert r_push["mode_used"] != "deterministic_fallback"
+    assert "chưa có thông tin khớp" not in r_push["reply"].lower()

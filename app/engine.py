@@ -304,8 +304,14 @@ def _detect_consultative_intent(norm: str, has_last_products: bool) -> str:
     ):
         return "hesitation"
     if re.search(
-        r"\b(?:con|co)\s+(?:san pham|sp|mau|loai|mon|dong)\s+nao\s+khac\b|\b(?:san pham|sp|mau|loai|mon)\s+khac\b|\bxem\s+them\s+(?:mau|san pham|loai|mon)\b",
+        r"\b(?:con|co)\s+(?:san pham|sp|mau|loai|mon|dong)\s+nao\s+(?:khac|nua)\b|\b(?:san pham|sp|mau|loai|mon)\s+khac\b|\bxem\s+them\s+(?:mau|san pham|loai|mon)\b",
         norm,
+    ) or (
+        has_last_products
+        and re.search(
+            r"\b(?:chi\s+co|co)\s+[1-3]\s+(?:san pham|sp|mau|loai|mon)\b|\b(?:con\s+nua\s+(?:khong|ko|k)|con\s+gi\s+nua|it\s+vay|it\s+the|co\s+vay\s+thoi)\b",
+            norm,
+        )
     ):
         return "more_options"
     if has_last_products:
