@@ -314,3 +314,28 @@ def test_case42_casual_greetings_not_matched_as_product(tmp_path, monkeypatch):
         assert "304.000đ" not in r["reply"], f"{msg!r} phun giá 304.000đ: {r}"
 
 
+def test_case43_handoff_not_hijacked_by_company_qa_hybrid_rag(tmp_path, monkeypatch):
+    """Case #43: 'cho mình gặp nhân viên' phải trả lời chuyển nhân viên, không bị DT09 ('Hơn 200 nhân viên.') cướp qua hybrid_rag."""
+    monkeypatch.setattr(settings, "llm_mode", "offline")
+    db = Database(db_path=tmp_path / "case43.db")
+    db.upsert_qa(
+        {
+            "id": "DT09",
+            "category": "thong_tin_cong_ty",
+            "question": "Công ty DT Group hiện có bao nhiêu nhân viên?",
+            "exact_keywords": "bao nhiêu nhân viên|quy mô nhân sự",
+            "expanded_keywords": "số lượng nhân viên công ty",
+            "related_tags": "nhan_su_cong_ty",
+            "answer": "Hơn 200 nhân viên.",
+            "is_trap": 0,
+        }
+    )
+    eng = ChatEngine(db=db)
+    for idx, msg in enumerate(["cho mình gặp nhân viên", "muốn nói chuyện với người thật"]):
+        r = asyncio.run(eng.chat(f"u_c43_{idx}", msg, dry_run=False))
+        assert r["intent"] == "handoff"
+        assert "200 nhân viên" not in r["reply"]
+        assert "nhân viên" in r["reply"].lower() or "hotline" in r["reply"].lower()
+
+
+

@@ -1075,7 +1075,12 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
     if handoff_kw and _is_hypothetical_policy_q and handoff_kw in {"be vo", "hoan tien", "doi tra", "hang loi", "active_complaint", "phan anh don hang"}:
         handoff_kw = None
     if handoff_kw:
-        qa_match, _, _ = match_qa_3_levels(text, qa_list)
+        qa_match, qa_lv, _ = match_qa_3_levels(text, qa_list)
+        if qa_match and (
+            qa_lv == "hybrid_rag"
+            or qa_match.get("category") in {"thong_tin_cong_ty", "cau_bay", "gia", "cach_dung_bao_quan"}
+        ):
+            qa_match = None
         return {
             "branch": "handoff",
             "sub_intent": "human_handoff",
