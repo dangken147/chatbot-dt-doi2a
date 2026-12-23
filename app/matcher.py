@@ -457,6 +457,25 @@ def has_product_buy_browse_intent(norm: str) -> bool:
     )
 
 
+_TASTE_OPINION_RE = re.compile(
+    r"\b(?:ngon\s+khong|co\s+ngon|an\s+co\s+ngon|uong\s+co\s+ngon|an\s+ngon|uong\s+ngon|"
+    r"de\s+uong|de\s+an|kho\s+uong|kho\s+an|vi\s+sao|vi\s+gi|vi\s+the\s+nao|vi\s+nhu\s+the\s+nao|"
+    r"huong\s+vi|mui\s+vi|ngot\s+khong|co\s+ngot|ngot\s+qua|it\s+ngot|thanh\s+khong|"
+    r"tanh\s+khong|co\s+tanh|be\s+co\s+thich|tre\s+co\s+thich|be\s+thich\s+khong|"
+    r"co\s+thom|gion\s+khong|dai\s+khong)\b"
+)
+
+
+def is_product_taste_opinion_query(norm: str) -> bool:
+    """Phát hiện câu hỏi cảm nhận / hương vị / độ dễ ăn uống của sản phẩm."""
+    if not norm or re.search(
+        r"\b(?:cach ngam|cach dung|cach su dung|cach che bien|cach chung|bao quan|han su dung)\b",
+        norm,
+    ):
+        return False
+    return bool(_TASTE_OPINION_RE.search(norm))
+
+
 def match_qa_3_levels(
     text: str, qa_list: list[dict[str, Any]]
 ) -> tuple[dict[str, Any] | None, str, float]:
@@ -578,8 +597,9 @@ def match_qa_3_levels(
     if (
         len(norm.split()) >= 3
         and not has_product_buy_browse_intent(norm)
+        and not is_product_taste_opinion_query(norm)
         and not re.search(
-            r"\b(?:co ban|ban khong|ban chay|noi bat|goi y|tu van|tot cho|cho be|tre em|nguoi gia|quy cach|dong thung|bao nhieu|gia|mua|dat|lay|chot|len don|dat don|dat hang|dat gium|dat giup|dat dum|xac nhan don|so sanh|khac nhau|khac gi|chi tiet|thanh phan|dung tich|mau so|mau thu|kieng ngot|kieng duong|duong huyet|tieu duong|khui nap|mo nap|ngam nuoc|mau nao|loai nao|sp nao|san pham nao|cong ty|tru so|dia chi|hotline|email|mst|ma so thue|giam doc|thanh lap)\b",
+            r"\b(?:co ban|ban khong|ban chay|noi bat|goi y|tu van|tot cho|cho be|tre em|nguoi gia|quy cach|dong thung|bao nhieu|gia|mua|dat|lay|chot|len don|dat don|dat hang|dat gium|dat giup|dat dum|xac nhan don|so sanh|khac nhau|khac gi|chi tiet|thanh phan|dung tich|mau so|mau thu|mau\s+[1-9]|kieng ngot|kieng duong|duong huyet|tieu duong|khui nap|mo nap|ngam nuoc|mau nao|loai nao|sp nao|san pham nao|cong ty|tru so|dia chi|hotline|email|mst|ma so thue|giam doc|thanh lap)\b",
             norm,
         )
     ):
@@ -1203,7 +1223,11 @@ def route_message(text: str, qa_list: list[dict[str, Any]], products: list[dict[
             or bool(qa_match.get("is_trap"))
             or qa_match.get("category") in {"thong_tin_cong_ty", "mua_si_ngoai_43_sku", "cau_bay"}
         )
-        if not (matched_prods and not is_protected_qa and has_product_buy_browse_intent(norm)):
+        if not (
+            matched_prods
+            and not is_protected_qa
+            and (has_product_buy_browse_intent(norm) or is_product_taste_opinion_query(norm))
+        ):
             return {
                 "branch": "company_qa",
                 "sub_intent": qa_match.get("category", "qa"),

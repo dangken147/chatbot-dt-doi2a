@@ -213,3 +213,80 @@ def test_s2_sugar_free_giftbox_ordinal_pick_breakage_side_q_and_clean_name(tmp_p
     r_m1 = asyncio.run(eng.chat("u_s2a", "ok đặt giùm anh mẫu 1 nhé", dry_run=False))
     assert "chưa tự chọn thay" not in r_m1["reply"].lower()
     assert "họ tên" in r_m1["reply"].lower()
+
+
+def test_case41_taste_opinion_not_hijacked_by_qa_and_keeps_list(tmp_path, monkeypatch):
+    """Case #41: 'okay mẫu 3 ăn có ngon không em' không bị SP13/Hybrid RAG cướp và giữ nguyên last_products."""
+    monkeypatch.setattr(settings, "llm_mode", "offline")
+    db = Database(db_path=tmp_path / "case41.db")
+    kids_prods = [
+        {
+            "sku": "KN-YKT70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Taurine + Lysine",
+            "brand": "KhaNest",
+            "category": "Yến hũ",
+            "retail_price": 42000,
+            "target_users": ["trẻ em"],
+            "synonyms": ["yen tre em"],
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-YK70",
+            "name": "DTNest - Yến chưng dành cho trẻ em 70ml",
+            "brand": "DTNest",
+            "category": "Yến hũ",
+            "retail_price": 51000,
+            "target_users": ["trẻ em"],
+            "synonyms": ["yen tre em dtnest"],
+            "sales_channel": "online",
+        },
+        {
+            "sku": "BJVD",
+            "name": "Baby Joy - Nước trái cây yến sào rong nho (vị dâu)",
+            "brand": "Baby Joy",
+            "category": "Nước trái cây",
+            "retail_price": 330000,
+            "target_users": ["trẻ em"],
+            "synonyms": ["baby joy vi dau", "nuoc trai cay yen sao"],
+            "sales_channel": "online",
+        },
+    ]
+    for p in kids_prods:
+        db.upsert_product(p)
+    # Gài đúng dòng SP13 giá cũ 300.000đ để chứng minh Q&A/Hybrid RAG không cướp lượt hỏi cảm nhận/vị
+    db.upsert_qa(
+        {
+            "id": "SP13",
+            "category": "cach_dung_bao_quan",
+            "question": "Baby Joy vị dâu (BJVD) là sản phẩm gì và một hộp có mấy chai/hũ?",
+            "exact_keywords": "một hộp có mấy chai|bjvd là sản phẩm gì|một hộp mấy chai",
+            "expanded_keywords": "Baby Joy dâu đóng mấy chai một hộp|hộp Baby Joy có mấy chai",
+            "related_tags": "quy_cach_baby_joy|so_chai_mot_hop",
+            "answer": "Dạ Baby Joy - Nước trái cây yến sào rong nho (vị dâu) (Mã BJVD) giá 300.000đ/hộp (10 Hộp/Thùng).",
+            "is_trap": 0,
+        }
+    )
+    eng = ChatEngine(db=db)
+
+    r1 = asyncio.run(eng.chat("u_c41", "cho anh vài mẫu sản phẩm cho bé nhé", dry_run=False))
+    assert "Baby Joy" in r1["reply"]
+    sess1 = db.get_session("u_c41")
+    list_before = list(sess1["last_products"])
+    assert len(list_before) == 3
+
+    r2 = asyncio.run(eng.chat("u_c41", "okay mẫu 3 ăn có ngon không em", dry_run=False))
+    assert r2["intent"] == "product_price_recommend"
+    assert "330.000đ" in r2["reply"]
+    assert "300.000đ" not in r2["reply"]
+    assert "10 Hộp/Thùng" not in r2["reply"]
+    assert "BJVD" not in r2["reply"]
+    assert "nước trái cây" in r2["reply"].lower() or "dễ dùng" in r2["reply"].lower()
+    # Danh sách last_products phải giữ nguyên 3 mẫu để khách chọn tiếp
+    assert db.get_session("u_c41")["last_products"] == list_before
+
+    # Câu hỏi cảm nhận/vị trực tiếp theo tên sản phẩm cũng không bị SP13 cướp
+    r3 = asyncio.run(eng.chat("u_c41_direct", "Baby Joy vị dâu uống có ngon không em", dry_run=False))
+    assert r3["intent"] == "product_price_recommend"
+    assert "330.000đ" in r3["reply"]
+    assert "300.000đ" not in r3["reply"]
+

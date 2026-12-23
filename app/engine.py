@@ -48,6 +48,7 @@ from app.llm_client import generate_llm_reply, strip_markdown
 from app.matcher import (
     detect_inferred_audiences,
     has_product_buy_browse_intent,
+    is_product_taste_opinion_query,
     match_products_with_scores,
     match_qa_3_levels,
     route_message,
@@ -2138,7 +2139,7 @@ class ChatEngine:
                 matched_prods = route.get("products", [])
                 sub_intent = route.get("sub_intent", "")
                 norm_query = normalize_text(resolved_text)
-                show_sku = customer_wants_sku(text, norm_query, products)
+                show_sku = customer_wants_sku(text, norm_query_raw, products)
 
                 # Câu hỏi danh mục / đếm SKU phải lấy số liệu trực tiếp từ SQLite.
                 catalog_query = route.get("catalog_query")
@@ -3483,6 +3484,7 @@ class ChatEngine:
                             or bool(unknown_attr)
                             or _has_price_inquiry(text, norm)
                             or _is_benefit_or_suitability_question(norm)
+                            or is_product_taste_opinion_query(norm)
                             or any(
                                 cue in norm
                                 for cue in (
@@ -3648,6 +3650,57 @@ class ChatEngine:
                                 "\nLưu ý QUAN TRỌNG: Khách đang hỏi công dụng / lý do phù hợp. "
                                 "CHỈ giải thích dựa đúng trên tên, dạng sản phẩm và nhóm đối tượng trong dữ liệu; "
                                 "TUYỆT ĐỐI KHÔNG bịa dạng chế biến khác (như yến sấy khô) và KHÔNG bịa công dụng chữa bệnh."
+                            )
+                            intent = "product_price_recommend"
+                            matched_level = matched_level or "related"
+                        elif (
+                            is_product_taste_opinion_query(norm)
+                            and not unknown_attr
+                            and not wants_spec
+                            and not _has_price_inquiry(text, norm)
+                        ):
+                            top = matched_prods[0]
+                            sku_part = f" (mã {top['sku']})" if show_sku else ""
+                            unit_lbl = infer_product_unit(top.get("name", ""))
+                            promo_rule = get_sku_promo(top["sku"], promotions)
+                            promo_part = (
+                                f" Hiện mẫu này đang có ưu đãi {format_sku_promo_label(promo_rule, top['name'])}."
+                                if promo_rule
+                                else ""
+                            )
+                            t_users = top.get("target_users") or []
+                            if isinstance(t_users, str):
+                                try:
+                                    t_users = json.loads(t_users)
+                                except Exception:
+                                    t_users = [t_users] if t_users.strip() else []
+                            aud_str = ", ".join(str(x).strip() for x in t_users if str(x).strip())
+                            aud_part = f", hướng tới nhóm {aud_str}" if aud_str else ""
+                            name_low = (top.get("name") or "").lower()
+                            if "nước trái cây" in name_low or "baby joy" in name_low:
+                                form_desc = "là nước trái cây kết hợp yến sào và rong nho, dạng uống liền tiện lợi, dễ dùng"
+                            elif "thạch" in name_low:
+                                form_desc = "là dạng thạch ăn liền tiện lợi, dễ ăn"
+                            elif "rong nho" in name_low:
+                                form_desc = "là rong nho tách nước tự nhiên (ngâm nước 3–5 phút cho nở giòn, có thể ăn kèm sốt hoặc chấm trực tiếp)"
+                            elif "không đường" in name_low:
+                                form_desc = "là yến chưng sẵn không đường, vị thanh nhẹ, phù hợp người kiêng ngọt"
+                            elif "sữa yến" in name_low:
+                                form_desc = "là sữa yến chưng sẵn tiện dùng ngay, dễ uống"
+                            elif "chè yến" in name_low:
+                                form_desc = "là chè yến ăn liền tiện dụng, dễ dùng"
+                            else:
+                                form_desc = "là dạng yến chưng sẵn tiện dùng ngay, dễ uống"
+                            draft = (
+                                f"Dạ {top['name']}{sku_part} {form_desc}{aud_part} ạ. "
+                                f"Giá niêm yết hiện tại {format_vnd(top['retail_price'])}/{unit_lbl}.{promo_part}\n\n"
+                                "Khẩu vị còn tùy gu mỗi người nên anh/chị có thể đặt thử trải nghiệm, mình muốn lấy mấy "
+                                f"{unit_lbl} hay xem thêm mẫu khác để em hỗ trợ nhé!"
+                            )
+                            benefit_ctx_note = (
+                                "\nLưu ý QUAN TRỌNG: Khách đang hỏi cảm nhận / hương vị sản phẩm. "
+                                "Trả lời tự nhiên, chân thật dựa đúng trên tên vị, dạng sản phẩm và nhóm đối tượng trong dữ liệu; "
+                                "kèm đúng giá niêm yết và ưu đãi hiện có; TUYỆT ĐỐI KHÔNG bịa thành phần ngoài dữ liệu, không nhắc mã SKU (trừ khi khách hỏi) và không cam kết chữa bệnh."
                             )
                             intent = "product_price_recommend"
                             matched_level = matched_level or "related"
