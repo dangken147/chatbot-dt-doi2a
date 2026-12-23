@@ -1163,3 +1163,18 @@ def test_case_37_multi_numeric_choice_order_flow(ctx_env):
     assert len(st2.get("items") or []) == 2
     assert "chưa rõ mẫu" not in rep2.lower()
     assert "họ tên" in rep2.lower()
+
+
+def test_case_38_browse_products_during_order_step_product(ctx_env):
+    """Case #38: 'lên đơn' -> 'hmm em cho anh vài sản phẩm nhé' gợi ý 3 mẫu nổi bật và chuyển sang choose_product để chọn ngay bằng số (1, 2, 3)."""
+    client, _db, _ = ctx_env
+    uid = "case38_browse"
+    r1 = client.post("/api/chat", json={"user_id": uid, "message": "lên đơn"}).json()
+    assert r1["intent"] == "order_flow"
+    r2 = client.post("/api/chat", json={"user_id": uid, "message": "hmm em cho anh vài sản phẩm nhé"}).json()
+    assert r2["intent"] == "order_flow"
+    assert "1." in r2["reply"] and "2." in r2["reply"]
+    assert "chưa tìm thấy sản phẩm khớp" not in r2["reply"].lower()
+    r3 = client.post("/api/chat", json={"user_id": uid, "message": "1,2"}).json()
+    assert r3["intent"] == "order_flow"
+    assert "họ tên" in r3["reply"].lower()

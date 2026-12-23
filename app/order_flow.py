@@ -1985,6 +1985,42 @@ def handle_order_step(
     if step == "product":
         cart = parse_cart_items(text, products)
         if not cart:
+            # Khách chưa biết chọn món gì và hỏi xem gợi ý / vài sản phẩm ngay tại bước chọn sản phẩm
+            if re.search(
+                r"\b(?:vai\s+(?:san\s+pham|mau|sp|loai|mon)|xem\s+(?:san\s+pham|mau|sp|loai)|goi\s+y|tu\s+van|noi\s+bat|ban\s+chay|co\s+(?:gi|nhung\s+gi|san\s+pham\s+nao|mau\s+nao|loai\s+nao))\b",
+                norm,
+            ) and products:
+                seen_cats: set[str] = set()
+                sample: list[dict[str, Any]] = []
+                for cand in products:
+                    cat_k = str(cand.get("category") or "").strip().lower()
+                    if cat_k and cat_k in seen_cats:
+                        continue
+                    if cat_k:
+                        seen_cats.add(cat_k)
+                    sample.append(cand)
+                    if len(sample) >= 3:
+                        break
+                if len(sample) < 3:
+                    sample_skus = {p["sku"] for p in sample}
+                    for cand in products:
+                        if cand["sku"] not in sample_skus:
+                            sample.append(cand)
+                            sample_skus.add(cand["sku"])
+                        if len(sample) >= 3:
+                            break
+                state["step"] = "choose_product"
+                state["candidate_skus"] = [p["sku"] for p in sample]
+                choices = "\n".join(
+                    f"{i}. {p['name']}: {format_vnd(int(p['retail_price']))}"
+                    for i, p in enumerate(sample, 1)
+                )
+                return (
+                    state,
+                    f"Dạ em gửi một vài sản phẩm nổi bật để anh/chị chọn ạ:\n{choices}\n\n"
+                    "Anh/chị nhắn số (1, 2, 3) hoặc tên mẫu muốn đặt để em lên đơn ngay nhé!",
+                    None,
+                )
             hint = _sample_sku_hint(products)
             return (
                 state,
