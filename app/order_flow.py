@@ -415,6 +415,53 @@ def parse_numeric_choice(text: str, count: int) -> int | None:
     return idx if 0 <= idx < count else None
 
 
+def parse_numeric_choices(text: str, count: int) -> list[int]:
+    """Trả về danh sách chỉ số 0-based (giữ thứ tự, khử trùng) cho cả chọn 1 mẫu ('2', 'mẫu 2')
+    lẫn chọn nhiều mẫu ('1,3', '1 và 3', 'mẫu 2 và 3', 'lên đơn cho anh mẫu 2 và 3 nhé')."""
+    if count <= 0 or not text:
+        return []
+    single = parse_numeric_choice(text, count)
+    if single is not None:
+        return [single]
+    raw = text.strip().rstrip(".")
+    raw_low = raw.lower()
+    if (
+        not raw
+        or "%" in raw_low
+        or bool(re.search(r"0\d{8,10}", re.sub(r"[\s.\-]", "", raw_low)))
+        or bool(re.search(r"\d\s*(?:k|đ|₫|đồng|dong|vnd)\b", raw_low))
+    ):
+        return []
+    norm = normalize_text(raw)
+    if not norm:
+        return []
+    # Không nhận nhầm số lượng kèm đơn vị (vd "2 hộp", "3 hũ", "5 gói") làm số thứ tự mẫu
+    if re.search(rf"\b\d{{1,3}}\s*(?:{QTY_UNITS_PATTERN})\b", norm):
+        return []
+    # Trường hợp 1: Chuỗi ngắn chỉ gồm các số phân cách bằng dấu phẩy / '+' / 'và' / 'với' (vd "1,3", "1, 2, 3", "1 và 3")
+    raw_no_space = re.sub(r"\s+", " ", raw_low).strip()
+    is_pure_num_list = bool(
+        re.fullmatch(
+            r"(?:(?:mẫu|mau|số|so|loại|loai|chọn|chon|lấy|lay|đặt|dat)\s+)*[1-9](?:\s*(?:,|&|\+|và|va|với|voi|-)\s*(?:(?:mẫu|mau|số|so|loại|loai)\s+)?[1-9])+(?:\s+(?:đi|di|nha|nhé|nhe|ạ|a|em|e|shop))*",
+            raw_no_space,
+        )
+    )
+    # Trường hợp 2: Câu đặt hàng có cụm "mẫu/số/loại X và/với/, Y" (vd "lên đơn cho anh mẫu 2 và 3 nhé")
+    m_phrase = re.search(
+        r"\b(?:mẫu|mau|số|so|loại|loai)\s*([1-9](?:\s*(?:,|&|\+|và|va|với|voi)\s*(?:(?:mẫu|mau|số|so|loại|loai)\s*)?[1-9])+)\b",
+        raw_low,
+    )
+    if not is_pure_num_list and not m_phrase:
+        return []
+    target_str = m_phrase.group(1) if m_phrase else raw_no_space
+    nums = [int(d) - 1 for d in re.findall(r"\b([1-9])\b", target_str)]
+    unique_valid: list[int] = []
+    for idx in nums:
+        if 0 <= idx < count and idx not in unique_valid:
+            unique_valid.append(idx)
+    return unique_valid if len(unique_valid) >= 2 else []
+
+
 def _format_order_start_intro(
     state: dict[str, Any],
     show_sku: bool = False,
@@ -495,9 +542,9 @@ def start_order_flow(
     if not cart and last_products and len(set(last_products)) > 1:
         candidates = [by_sku[sku] for sku in dict.fromkeys(last_products) if sku in by_sku]
         if len(candidates) > 1:
-            num_idx = parse_numeric_choice(text, len(candidates))
-            if num_idx is not None:
-                cart = [{"product": candidates[num_idx], "qty": 1}]
+            num_idxs = parse_numeric_choices(text, len(candidates))
+            if num_idxs:
+                cart = [{"product": candidates[i], "qty": 1} for i in num_idxs]
             else:
                 state["step"] = "choose_product"
                 state["candidate_skus"] = [p["sku"] for p in candidates]
@@ -1627,9 +1674,9 @@ def handle_order_step(
     if state.get("step") == "choose_product":
         by_sku = {p["sku"]: p for p in products}
         allowed = [by_sku[sku] for sku in state.get("candidate_skus", []) if sku in by_sku]
-        num_idx = parse_numeric_choice(text, len(allowed))
-        if num_idx is not None:
-            cart = [{"product": allowed[num_idx], "qty": 1}]
+        num_idxs = parse_numeric_choices(text, len(allowed))
+        if num_idxs:
+            cart = [{"product": allowed[i], "qty": 1} for i in num_idxs]
         else:
             cart = pick_cart_by_brand(text, parse_cart_items(text, allowed), allowed)
             # Nếu khách nêu đích danh một sản phẩm khác hợp lệ ngoài danh sách candidate_skus
@@ -1689,6 +1736,9 @@ def handle_order_step(
         _apply_cart_to_state(state, cart)
         state.pop("candidate_skus", None)
         state["step"] = "name"
+        if len(cart) > 1:
+            intro = _format_order_start_intro(state, promotions=promotions)
+            return state, f"{intro}Anh/chị cho em xin họ tên người nhận nhé?", None
         selected = cart_display_name(state)
         return (
             state,

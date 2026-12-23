@@ -1137,3 +1137,29 @@ def test_case_36_cho_tre_and_only_one_product_pushback(ctx_env):
     assert r_push["intent"] == "product_price_recommend"
     assert r_push["mode_used"] != "deterministic_fallback"
     assert "chưa có thông tin khớp" not in r_push["reply"].lower()
+
+
+def test_case_37_multi_numeric_choice_order_flow(ctx_env):
+    """Case #37: chọn nhiều mẫu theo số thứ tự ('lên đơn cho anh mẫu 2 và 3 nhé', '1,3' trong choose_product) lên đủ nhiều món, không nhận nhầm '2 hộp'."""
+    from app.order_flow import parse_numeric_choices, start_order_flow, handle_order_step
+
+    client, db, _ = ctx_env
+    prods = db.get_all_products()
+    assert parse_numeric_choices("1,3", 3) == [0, 2]
+    assert parse_numeric_choices("lên đơn cho anh mẫu 2 và 3 nhé", 3) == [1, 2]
+    assert parse_numeric_choices("2 hộp", 3) == []
+
+    # 1. start_order_flow với "lên đơn cho anh mẫu 2 và 3 nhé" -> lên đủ 2 món, bước kế tiếp là hỏi tên (không rơi choose_product)
+    last_3 = [p["sku"] for p in prods[:3]]
+    st1, rep1 = start_order_flow("lên đơn cho anh mẫu 2 và 3 nhé", prods, last_3)
+    assert st1.get("step") == "name"
+    assert len(st1.get("items") or []) == 2
+    assert "họ tên" in rep1.lower()
+
+    # 2. Trong step == "choose_product", khách nhắn "1,3" -> chọn đúng mẫu 1 và 3, tính tổng & hỏi tên
+    st_cp = {"active": True, "step": "choose_product", "candidate_skus": last_3}
+    st2, rep2, _ = handle_order_step("u_c37", "1,3", st_cp, prods, db, dry_run=True)
+    assert st2.get("step") == "name"
+    assert len(st2.get("items") or []) == 2
+    assert "chưa rõ mẫu" not in rep2.lower()
+    assert "họ tên" in rep2.lower()
