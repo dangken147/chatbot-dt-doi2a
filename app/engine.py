@@ -911,8 +911,15 @@ class ChatEngine:
                     else policy_res.get("reply") or ""
                 )
 
-        # 5. Bảo quản / hạn sử dụng: ưu tiên trả lời thẳng trước khi match Q&A tổng quát
+        # 5. Bảo quản / hạn sử dụng / mở nắp để tủ lạnh: ưu tiên trả lời thẳng trước khi match Q&A tổng quát
         # để tránh ghép tên sản phẩm rồi khớp nhầm Q&A quy cách thùng (có giá cũ).
+        if any(k in norm for k in ("mo nap", "khui nap")) and any(
+            k in norm for k in ("tu lanh", "tu mat", "ngan mat", "may ngay", "may hom", "bao lau", "bao quan")
+        ):
+            return (
+                "Dạ yến chưng sau khi mở nắp anh/chị nên đậy kín bảo quản ngăn mát tủ lạnh và dùng hết trong ngày (tối đa khoảng 24 giờ) "
+                "để đảm bảo hương vị và dinh dưỡng tốt nhất ạ."
+            )
         if any(k in norm for k in ("bao quan", "de duoc bao lau", "han dung", "hsd")):
             if qa_list:
                 qa_s, lv_s, _ = match_qa_3_levels(text, qa_list)
@@ -1025,6 +1032,16 @@ class ChatEngine:
                         "Anh/chị nhắn số (1, 2...), tên mẫu muốn đổi hoặc nhắn \"hủy\" để chọn lại nhé!"
                     )
                 return f"Dạ các mẫu ở trên chưa phải dòng chuyên riêng cho {aud_label} ạ."
+
+        # 7. Câu hỏi lo ngại bể vỡ / chất lượng / giao hàng tận nơi ngay giữa lúc đặt đơn
+        kiem_hang_on = bool(
+            ((policies_cfg or {}).get("policies") or {}).get("kiem_hang", {}).get("enabled")
+        )
+        concern_mid = detect_non_price_concern_query(
+            text, norm, identity, promotions, kiem_hang_enabled=kiem_hang_on
+        )
+        if concern_mid and concern_mid[1]:
+            return concern_mid[1]
 
         return "Dạ anh/chị cứ hỏi thoải mái ạ, em trả lời ngay rồi mình quay lại đơn đang đặt dở nhé!"
 
@@ -2506,6 +2523,28 @@ class ChatEngine:
                         matched_level = "exact"
                         mode_used = "deterministic_guardrail"
                         cards = self._build_product_cards(matched_prods)
+                        _short_circuit = True
+
+                # Phản hồi từ chối ngắn theo ngữ cảnh ("không", "chưa", "thôi") ngay sau khi Bot vừa hỏi lên đơn/chốt mẫu:
+                # giữ nguyên last_products để khách xem tiếp mẫu khác không bị rơi fallback Hotline (Case #40).
+                if (
+                    not _short_circuit
+                    and not order_state.get("active")
+                    and norm_query_raw in {"khong", "ko", "k", "kh", "khong a", "ko a", "chua", "chua dau", "thoi", "thoi a", "de xem da", "de xem them"}
+                    and history
+                ):
+                    last_bot_msg = normalize_text(
+                        next((m.get("content") or "" for m in reversed(history) if m.get("role") == "assistant"), "")
+                    )
+                    if any(k in last_bot_msg for k in ("len don", "dat hang", "dat mua", "dat thu", "chot", "muon mua", "bao nhieu")):
+                        reply = (
+                            "Dạ không sao ạ, anh/chị cứ xem thêm thoải mái nhé! "
+                            "Anh/chị muốn xem chi tiết mẫu khác trong danh sách hay cần em tư vấn thêm dòng nào cứ nhắn em ạ."
+                        )
+                        intent = "greeting_smalltalk"
+                        matched_level = "exact"
+                        mode_used = "deterministic_guardrail"
+                        cards = []
                         _short_circuit = True
 
                 # Câu hỏi tính năng / khả năng hỗ trợ của Trợ lý AI ("cho anh vài tính năng", "em làm được gì")
@@ -4082,9 +4121,10 @@ class ChatEngine:
                                     mode_used = "deterministic_fallback"
                                 else:
                                     can_try_tool_router = bool(
-                                        (last_products or len(history) >= 2)
+                                        products
+                                        and (last_products or len(history) >= 2 or qa_list)
                                         and not re.search(
-                                            r"\b(?:ky quy|xuat khau|tuyen dung|ung tuyen|viec lam|ke toan|nhan su|truyen thong|bao chi|dau tu|co dong)\b",
+                                            r"\b(?:ky quy|xuat khau|tuyen dung|ung tuyen|viec lam|ke toan|nhan su|truyen thong|bao chi|dau tu|co dong|an chay)\b",
                                             norm,
                                         )
                                     )
@@ -4195,7 +4235,7 @@ class ChatEngine:
                         and len(matched_prods) == 1
                         and not is_ordinal_commit
                         and re.search(r"\b(?:mau|loai|mon|san pham)\s*(?:so|thu)?\s*[1-9]\b", norm_query_raw)
-                        and intent == "product_price_recommend"
+                        and intent in {"product_price_recommend", "promo_policy"}
                     )
                     if not is_ordinal_inspect:
                         last_products = numbered_list_skus or [p["sku"] for p in matched_prods[:6]]

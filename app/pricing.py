@@ -353,6 +353,10 @@ def parse_cart_items(
                 for form_tok in ("hop qua", "loc", "khay", "chen", "tho"):
                     if form_tok in seg:
                         pack_adj += 8.0 if form_tok in p_name_norm else -12.0
+                if any(k in seg for k in ("khong duong", "kieng ngot", "kieng duong")):
+                    pack_adj += 18.0 if "khong duong" in p_name_norm else -25.0
+                elif "duong phen" in seg:
+                    pack_adj += 10.0 if "duong phen" in p_name_norm else -12.0
                 if single_jar_intent and any(k in p_name_norm for k in ("hop qua", "loc", "khay")):
                     pack_adj -= 8.0
                 if box_intent and "hop" in p_name_norm and "hop qua" not in p_name_norm:

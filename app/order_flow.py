@@ -452,6 +452,13 @@ def parse_numeric_choices(text: str, count: int) -> list[int]:
         raw_low,
     )
     if not is_pure_num_list and not m_phrase:
+        m_single_phrase = re.search(
+            r"\b(?:mẫu|mau|số|so|loại|loai)\s*(?:số|so|thứ|thu)?\s*([1-9])\b",
+            raw_low,
+        )
+        if m_single_phrase:
+            idx_s = int(m_single_phrase.group(1)) - 1
+            return [idx_s] if 0 <= idx_s < count else []
         return []
     target_str = m_phrase.group(1) if m_phrase else raw_no_space
     nums = [int(d) - 1 for d in re.findall(r"\b([1-9])\b", target_str)]
@@ -1842,10 +1849,19 @@ def handle_order_step(
     if state.get("step") in {"name", "phone", "address", "product"} and has_new_contact:
         # fill name
         if not state.get("customer_name"):
-            if name_guess:
-                state["customer_name"] = name_guess
-            elif state.get("step") == "name" and _looks_like_name(text.strip()) and not phone_guess and not addr_guess:
-                state["customer_name"] = text.strip()
+            raw_nm = name_guess or (
+                text.strip()
+                if state.get("step") == "name" and _looks_like_name(text.strip()) and not phone_guess and not addr_guess
+                else ""
+            )
+            if raw_nm:
+                raw_nm = re.sub(
+                    r"(?:\s+(?:nha|nhé|nhe|ạ|em|shop|nhé\s+em|nha\s+em|ạ\s+em|đi|di))+$",
+                    "",
+                    raw_nm,
+                    flags=re.IGNORECASE,
+                ).strip(" ,.!?")
+                state["customer_name"] = raw_nm
         # fill phone
         if not state.get("phone") and phone_guess:
             ok, cleaned = validate_vn_phone(phone_guess)
@@ -1894,6 +1910,27 @@ def handle_order_step(
     if step == "name":
         name = text.strip()
         if not _looks_like_name(name):
+            # Khách bổ sung số lượng ("2 hũ nha", "3 hộp") ngay lúc bot đang hỏi họ tên -> cập nhật SL và hỏi lại tên
+            if not phone_guess and not addr_guess:
+                qty_only_m = re.fullmatch(
+                    r"(?:cho\s+(?:anh|chi|em|minh)\s+|lay\s+|doi\s+(?:thanh|len|sang)\s+)?(\d{1,3})\s*(?:hu|hop|goi|loc|chai|lon|khay|chen|tho|cay|set)\b(?:\s*(?:nha|nhe|di|a|em|shop))?",
+                    normalize_text(text),
+                )
+                if qty_only_m:
+                    new_qty = int(qty_only_m.group(1))
+                    if 1 <= new_qty <= 999:
+                        state["quantity"] = new_qty
+                        if state.get("items"):
+                            state["items"][0]["quantity"] = new_qty
+                        unit_p = int(state.get("unit_price") or 0)
+                        prod_nm = state.get("product_name") or "sản phẩm"
+                        total_txt = f" (tạm tính {format_vnd(unit_p * new_qty)})" if unit_p > 0 else ""
+                        return (
+                            state,
+                            f"Dạ em đã cập nhật số lượng {new_qty} {infer_product_unit(prod_nm)} {prod_nm}{total_txt} ạ. "
+                            "Anh/chị cho em xin họ tên người nhận nhé?",
+                            None,
+                        )
             rescue_cart = cart or parse_product_change(text, products)
             if rescue_cart and not phone_guess and not addr_guess:
                 rescue_cart = pick_cart_by_brand(text, rescue_cart, products)
@@ -1934,6 +1971,20 @@ def handle_order_step(
                     None,
                 )
             return state, "Dạ anh/chị vui lòng nhập lại họ tên người nhận giúp em nhé (ví dụ: Nguyễn Văn A).", None
+        clean_name = re.sub(
+            r"^(?:(?:anh|chị|chi|em|tôi|toi|mình|minh|cô|co|chú|chu|bác|bac)\s+)?(?:tên\s*(?:là|la)?\s+|là\s+|la\s+)",
+            "",
+            name,
+            flags=re.IGNORECASE,
+        ).strip()
+        clean_name = re.sub(
+            r"(?:\s+(?:nha|nhé|nhe|ạ|em|shop|nhé\s+em|nha\s+em|ạ\s+em|đi|di))+$",
+            "",
+            clean_name,
+            flags=re.IGNORECASE,
+        ).strip(" ,.!?")
+        if clean_name:
+            name = clean_name
         state["customer_name"] = name
         if detect_proxy_order_signal(name):
             state["is_proxy_order"] = True
@@ -2001,7 +2052,17 @@ def handle_order_step(
                     sample.append(cand)
                     if len(sample) >= 3:
                         break
-                if len(sample) < 3:
+                from app.matcher import detect_inferred_audiences
+
+                req_auds = detect_inferred_audiences(normalize_text(text))
+                if req_auds:
+                    aud_sample = [
+                        p for p in products
+                        if req_auds & {normalize_text(str(t).replace("_", " ")) for t in (p.get("target_users") or [])}
+                    ][:4]
+                    if aud_sample:
+                        sample = aud_sample
+                if not req_auds and len(sample) < 3:
                     sample_skus = {p["sku"] for p in sample}
                     for cand in products:
                         if cand["sku"] not in sample_skus:
@@ -2017,8 +2078,8 @@ def handle_order_step(
                 )
                 return (
                     state,
-                    f"Dạ em gửi một vài sản phẩm nổi bật để anh/chị chọn ạ:\n{choices}\n\n"
-                    "Anh/chị nhắn số (1, 2, 3) hoặc tên mẫu muốn đặt để em lên đơn ngay nhé!",
+                    f"Dạ em gửi các mẫu phù hợp để anh/chị chọn ạ:\n{choices}\n\n"
+                    f"Anh/chị nhắn số (1–{len(sample)}) hoặc tên mẫu muốn đặt để em lên đơn ngay nhé!",
                     None,
                 )
             hint = _sample_sku_hint(products)

@@ -579,7 +579,7 @@ def match_qa_3_levels(
         len(norm.split()) >= 3
         and not has_product_buy_browse_intent(norm)
         and not re.search(
-            r"\b(?:co ban|ban khong|ban chay|noi bat|goi y|tu van|tot cho|cho be|tre em|nguoi gia|quy cach|dong thung|bao nhieu|gia|mua|dat|lay|chot|len don|dat don|dat hang|dat gium|dat giup|dat dum|xac nhan don|so sanh|khac nhau|khac gi|kieng ngot|kieng duong|duong huyet|tieu duong|khui nap|mo nap|ngam nuoc|mau nao|loai nao|sp nao|san pham nao|cong ty|tru so|dia chi|hotline|email|mst|ma so thue|giam doc|thanh lap)\b",
+            r"\b(?:co ban|ban khong|ban chay|noi bat|goi y|tu van|tot cho|cho be|tre em|nguoi gia|quy cach|dong thung|bao nhieu|gia|mua|dat|lay|chot|len don|dat don|dat hang|dat gium|dat giup|dat dum|xac nhan don|so sanh|khac nhau|khac gi|chi tiet|thanh phan|dung tich|mau so|mau thu|kieng ngot|kieng duong|duong huyet|tieu duong|khui nap|mo nap|ngam nuoc|mau nao|loai nao|sp nao|san pham nao|cong ty|tru so|dia chi|hotline|email|mst|ma so thue|giam doc|thanh lap)\b",
             norm,
         )
     ):

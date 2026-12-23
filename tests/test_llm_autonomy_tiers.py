@@ -1,0 +1,215 @@
+"""Tests cho kế hoạch Mở Khóa LLM 3 Mức Độ (Case #40, chat_reply safety, compare_products)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+from app import tool_router
+from app.config import settings
+from app.database import Database
+from app.engine import ChatEngine
+
+PRODUCTS = [
+    {
+        "sku": "KN-YDP70",
+        "name": "KhaNest - Yến chưng đường phèn 70ml",
+        "brand": "KhaNest",
+        "category": "Yến hũ",
+        "retail_price": 41000,
+        "target_users": ["gia đình"],
+        "synonyms": ["yen duong phen"],
+        "sales_channel": "online",
+    },
+    {
+        "sku": "DT-RN100",
+        "name": "Okinawa - Rong nho tách nước (Gói zip 100g)",
+        "brand": "Okinawa",
+        "category": "Rong nho",
+        "retail_price": 77000,
+        "target_users": ["gia đình", "người ăn kiêng"],
+        "synonyms": ["rong nho tach nuoc"],
+        "sales_channel": "online",
+    },
+    {
+        "sku": "DT-TTRN",
+        "name": "Thạch thanh rong nho (15 cây/Hộp)",
+        "brand": "Okinawa",
+        "category": "Thạch rong nho",
+        "retail_price": 77000,
+        "target_users": ["gia đình"],
+        "synonyms": ["thach thanh rong nho"],
+        "sales_channel": "online",
+    },
+]
+
+
+def test_case40_decline_no_and_keep_ordinal_list_after_promo_inspect(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "llm_mode", "offline")
+    db = Database(db_path=tmp_path / "case40.db")
+    for p in PRODUCTS:
+        db.upsert_product(p)
+    eng = ChatEngine(db=db)
+
+    r1 = asyncio.run(eng.chat("u_c40", "cho anh vài mẫu sản phẩm nổi bật nhé", dry_run=False))
+    assert "KhaNest" in r1["reply"] and "Okinawa" in r1["reply"]
+
+    r2 = asyncio.run(eng.chat("u_c40", "chương trình ưu đãi của mẫu 1 thì sao em", dry_run=False))
+    assert r2["intent"] == "promo_policy"
+    # Danh sách 3 mẫu vẫn phải được giữ nguyên, không bị thu hẹp xuống 1 mẫu
+    assert len(db.get_session("u_c40").get("last_products") or []) >= 2
+
+    r3 = asyncio.run(eng.chat("u_c40", "không", dry_run=False))
+    assert r3["mode_used"] != "deterministic_fallback"
+    assert "xem thêm" in r3["reply"].lower() or "không sao" in r3["reply"].lower()
+
+    r4 = asyncio.run(eng.chat("u_c40", "cho anh thông tin chi tiết mẫu 2 nhé", dry_run=False))
+    assert "Okinawa" in r4["reply"]
+    assert "77.000đ" in r4["reply"]
+
+
+def test_tool_router_chat_reply_allows_safe_and_blocks_hallucinated_price(monkeypatch):
+    async def safe_chat(_msgs):
+        return json.dumps(
+            {"action": "chat_reply", "args": {"reply": "Dạ không sao ạ, anh cứ xem thêm thoải mái nhé!"}},
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr(tool_router, "_call_tool_router_llm", safe_chat)
+    ok_res = asyncio.run(
+        tool_router.route_with_llm_tools(
+            "để anh suy nghĩ thêm chút nha",
+            products=PRODUCTS,
+            promotions={},
+            qa_list=[],
+            identity={"hotline": "0833 83 11 83"},
+            history=[],
+            last_products=["KN-YDP70"],
+        )
+    )
+    assert ok_res is not None
+    assert "xem thêm" in ok_res["reply"].lower()
+
+    async def bad_price_chat(_msgs):
+        return json.dumps(
+            {"action": "chat_reply", "args": {"reply": "Dạ em giảm riêng cho anh còn 20.000đ và freeship nhé!"}},
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr(tool_router, "_call_tool_router_llm", bad_price_chat)
+    bad_res = asyncio.run(
+        tool_router.route_with_llm_tools(
+            "bớt chút đi em",
+            products=PRODUCTS,
+            promotions={},
+            qa_list=[],
+            identity={"hotline": "0833 83 11 83"},
+            history=[],
+            last_products=["KN-YDP70"],
+        )
+    )
+    assert bad_res is None
+
+
+def test_tool_router_compare_products_deterministic(monkeypatch):
+    async def cmp_llm(_msgs):
+        return json.dumps(
+            {"action": "compare_products", "args": {"skus": ["KN-YDP70", "DT-RN100"]}},
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr(tool_router, "_call_tool_router_llm", cmp_llm)
+    res = asyncio.run(
+        tool_router.route_with_llm_tools(
+            "mẫu 1 với mẫu 2 khác nhau sao em",
+            products=PRODUCTS,
+            promotions={},
+            qa_list=[],
+            identity={"hotline": "0833 83 11 83"},
+            history=[],
+            last_products=["KN-YDP70", "DT-RN100"],
+        )
+    )
+    assert res is not None
+    assert "41.000đ" in res["reply"]
+    assert "77.000đ" in res["reply"]
+    assert "36.000đ" in res["reply"]
+
+
+def test_s1_order_flow_audience_browse_opened_storage_and_qty_at_name_step(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "llm_mode", "offline")
+    db = Database(db_path=tmp_path / "s1_flow.db")
+    for p in PRODUCTS + [
+        {
+            "sku": "KN-YKT70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Taurine + Lysine",
+            "brand": "KhaNest",
+            "category": "Yến hũ",
+            "retail_price": 42000,
+            "target_users": ["trẻ em"],
+            "synonyms": ["yen tre em"],
+            "sales_channel": "online",
+        }
+    ]:
+        db.upsert_product(p)
+    eng = ChatEngine(db=db)
+
+    asyncio.run(eng.chat("u_s1b", "lên đơn giúp anh", dry_run=False))
+    r2 = asyncio.run(eng.chat("u_s1b", "cho anh xem vài mẫu cho trẻ em đi", dry_run=False))
+    assert "trẻ em" in r2["reply"].lower()
+
+    asyncio.run(eng.chat("u_s1b", "mẫu 1", dry_run=False))
+    r4 = asyncio.run(eng.chat("u_s1b", "mở nắp rồi bỏ tủ lạnh để được mấy ngày em", dry_run=False))
+    assert "24 giờ" in r4["reply"].lower() or "ngăn mát" in r4["reply"].lower()
+    assert "cứ hỏi thoải mái" not in r4["reply"].lower()
+
+    r6 = asyncio.run(eng.chat("u_s1b", "2 hũ nha", dry_run=False))
+    assert "2 hũ" in r6["reply"].lower()
+    assert "84.000đ" in r6["reply"]
+    assert db.get_session("u_s1b")["order_state"]["quantity"] == 2
+
+
+def test_s2_sugar_free_giftbox_ordinal_pick_breakage_side_q_and_clean_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "llm_mode", "offline")
+    db = Database(db_path=tmp_path / "s2_flow.db")
+    for p in PRODUCTS + [
+        {
+            "sku": "KN-HQDP6",
+            "name": "KhaNest - Hộp quà yến chưng đường phèn (6 hũ)",
+            "brand": "KhaNest",
+            "category": "Hộp quà",
+            "retail_price": 264000,
+            "target_users": ["quà tặng"],
+            "synonyms": ["hop qua yen chung duong phen"],
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-HQKD6",
+            "name": "DTNest - Hộp quà yến chưng không đường (6 hũ)",
+            "brand": "DTNest",
+            "category": "Hộp quà",
+            "retail_price": 319000,
+            "target_users": ["quà tặng", "người ăn kiêng"],
+            "synonyms": ["hop qua yen chung khong duong"],
+            "sales_channel": "online",
+        },
+    ]:
+        db.upsert_product(p)
+    eng = ChatEngine(db=db)
+
+    r_ord = asyncio.run(eng.chat("u_s2b", "Vậy cho anh đặt 1 hộp quà yến chưng không đường nhé", dry_run=False))
+    assert "319.000đ" in r_ord["reply"]
+    assert "không đường" in r_ord["reply"].lower()
+
+    r_brk = asyncio.run(eng.chat("u_s2b", "À khoan, nếu gửi xa lỡ bể hũ thủy tinh thì shop xử lý sao em?", dry_run=False))
+    assert "cứ hỏi thoải mái" not in r_brk["reply"].lower()
+    assert "vỡ" in r_brk["reply"].lower() or "bể" in r_brk["reply"].lower() or "hotline" in r_brk["reply"].lower()
+
+    r_nm = asyncio.run(eng.chat("u_s2b", "Anh tên Lê Hoàng Nam nha", dry_run=False))
+    assert db.get_session("u_s2b")["order_state"]["customer_name"] == "Lê Hoàng Nam"
+    assert "Lê Hoàng Nam nha" not in r_nm["reply"]
+
+    asyncio.run(eng.chat("u_s2a", "cho anh vài mẫu sản phẩm nổi bật nhé", dry_run=False))
+    r_m1 = asyncio.run(eng.chat("u_s2a", "ok đặt giùm anh mẫu 1 nhé", dry_run=False))
+    assert "chưa tự chọn thay" not in r_m1["reply"].lower()
+    assert "họ tên" in r_m1["reply"].lower()
