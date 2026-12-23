@@ -2296,7 +2296,7 @@ class ChatEngine:
                             else ""
                         )
                         reply = (
-                            f"Dạ hiện bên em chưa có quy cách hộp quà {req_jars} hũ ạ, các mẫu hộp quà yến chưng sẵn bên em đều đóng gói quy cách 6 hũ:\n"
+                            f"Dạ hiện bên em chưa có hộp quà {req_jars} hũ ạ, các mẫu hộp quà yến chưng sẵn bên em hiện có loại 6 hũ:\n"
                             + "\n".join(lines_gb)
                             + f"\n\nAnh/chị có thể chọn 1 hoặc 2 hộp 6 hũ để đi biếu sang trọng ạ.{proxy_note}{stk_note}"
                         )
@@ -2990,7 +2990,7 @@ class ChatEngine:
                             reply = (
                                 "Dạ em xin lỗi vì tin nhắn trước chưa rõ ạ. Các mẫu em vừa gửi gồm:\n"
                                 f"{items_txt}\n\n"
-                                "Anh/chị nhắn số (1, 2...) hoặc tên mẫu cần em giải thích rõ hơn (quy cách, giá hay cách đặt) ạ?"
+                                "Anh/chị nhắn số (1, 2...) hoặc tên mẫu cần em giải thích rõ hơn (thông tin, giá hay cách đặt) ạ?"
                             )
                             intent = "product_price_recommend"
                             matched_level = "related"
@@ -3017,9 +3017,9 @@ class ChatEngine:
                         )
                         reply = (
                             f"Dạ bên em có {len(unit_cands)} mẫu {unit_lbl} phù hợp, "
-                            f"anh/chị chọn giúp em quy cách để em tính tổng {qty_req} {unit_lbl} chính xác nhé:\n"
+                            f"anh/chị chọn giúp em mẫu phù hợp để em tính tổng {qty_req} {unit_lbl} chính xác nhé:\n"
                             f"{lines_txt}\n\n"
-                            f"Anh/chị nhắn số (1, 2...), tên quy cách hoặc mã sản phẩm muốn chọn để em tính tổng {qty_req} {unit_lbl} ạ!"
+                            f"Anh/chị nhắn số (1, 2...) hoặc tên sản phẩm muốn chọn để em tính tổng {qty_req} {unit_lbl} ạ!"
                         )
                         order_state = {
                             "active": False,
@@ -3419,7 +3419,7 @@ class ChatEngine:
                                 draft = (
                                     f"Dạ em đã ghi nhận thông tin liên hệ anh/chị gửi cho nhu cầu đặt thùng {top['name']}{sku_part} ạ. "
                                     f"Hiện trên hệ thống chat chỉ có giá bán lẻ {format_vnd(top['retail_price'])}/{unit_lbl}{promo_note} và chưa có giá thùng nguyên, "
-                                    f"nên em chuyển thông tin để nhân viên CSKH liên hệ xác nhận quy cách thùng, báo giá và lên đơn ngay cho anh/chị "
+                                    f"nên em chuyển thông tin để nhân viên CSKH liên hệ báo giá thùng và lên đơn ngay cho anh/chị "
                                     f"(hoặc gọi {hot if hot else 'Hotline'}), hoặc anh/chị có muốn đặt trước theo đơn vị {unit_lbl} không ạ?"
                                 )
                             else:

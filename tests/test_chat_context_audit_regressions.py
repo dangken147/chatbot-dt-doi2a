@@ -1051,7 +1051,7 @@ def test_golden_r2_structural_fixes_all_assertion_specs(ctx_env):
         "/api/chat",
         json={"user_id": "r2_box10", "message": "lấy cho mình 1 hộp 10 hũ loại đường phèn nha"},
     ).json()
-    assert "chưa có quy cách hộp quà 10 hũ" in r_box10["reply"].lower()
+    assert "chưa có hộp quà 10 hũ" in r_box10["reply"].lower()
 
     # R2-E5: xuất hóa đơn đỏ VAT & hỏi thuế suất 8%/10% không xả nhà máy 3 ha
     r_vat2 = client.post(

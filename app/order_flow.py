@@ -1671,7 +1671,7 @@ def handle_order_step(
                     return (
                         state,
                         f"Dạ em thấy có {len(matching)} mẫu cùng khớp, anh/chị chọn giúp em ạ. "
-                        f"Mình nhắn số (1–{len(allowed)}) hoặc kèm quy cách/trọng lượng nhé:\n"
+                        f"Mình nhắn số (1–{len(allowed)}) hoặc tên mẫu cụ thể nhé:\n"
                         + choices,
                         None,
                     )

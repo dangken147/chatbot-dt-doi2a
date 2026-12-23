@@ -1195,7 +1195,7 @@ def answer_catalog_query(query: dict[str, str], products: list[dict[str, Any]]) 
         if item_brand:
             brand_counts[item_brand] = brand_counts.get(item_brand, 0) + 1
     breakdown = ", ".join(f"{name}: {count}" for name, count in brand_counts.items())
-    note = " Đây là số mã SKU/quy cách, không nhất thiết là số công thức riêng." if category else ""
+    note = " Đây là số mã sản phẩm, không nhất thiết là số công thức riêng." if category else ""
     suffix = f" ({breakdown})" if breakdown else ""
     return f"Dạ trong kho hiện có {len(matched)} SKU thuộc {scope}{suffix}.{note} Anh/chị muốn xem danh sách mẫu nào ạ?"
 
