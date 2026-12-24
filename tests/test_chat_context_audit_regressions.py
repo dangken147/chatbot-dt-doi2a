@@ -235,9 +235,12 @@ def test_c3_handoff_phone_followup_persists_to_ticket(ctx_env):
     r1 = client.post("/api/chat", json={"user_id": uid, "message": "Cho gặp nhân viên hỗ trợ"}).json()
     assert r1["intent"] == "handoff"
     assert r1["support_saved"] is not None
+    assert r1["support_saved"]["phone"] == ""
+    assert "xin sđt" in r1["reply"].lower()
 
     r2 = client.post("/api/chat", json={"user_id": uid, "message": "0912345678"}).json()
     assert r2["intent"] == "handoff"
+    assert r2["support_saved"] is not None
     tickets = db.list_support_tickets()
     assert any(t["user_id"] == uid and t["phone"] == "0912345678" for t in tickets)
 
@@ -500,7 +503,8 @@ def test_stress_cycle2_mst_phone_an_thu_order_anger_and_ticket_dedup(ctx_env):
     client.post("/api/chat", json={"user_id": uid_dedup, "message": "Shop ơi đơn hôm qua anh nhận bị giao thiếu 2 hũ yến rồi"})
     r_p = client.post("/api/chat", json={"user_id": uid_dedup, "message": "0909555666 gọi ngay cho anh nhé"}).json()
     assert r_p["intent"] == "handoff"
-    assert r_p["support_saved"] is None
+    assert r_p["support_saved"] is not None
+    assert r_p["support_saved"]["phone"] == "0909555666"
     user_tickets = [t for t in db.list_support_tickets() if t["user_id"] == uid_dedup]
     assert len(user_tickets) == 1 and user_tickets[0]["phone"] == "0909555666"
 

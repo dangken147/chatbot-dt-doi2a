@@ -168,6 +168,13 @@ class Database:
                     latency_ms INTEGER DEFAULT 0
                 );
 
+                CREATE TABLE IF NOT EXISTS conversation_control (
+                    user_id TEXT PRIMARY KEY,
+                    mode TEXT NOT NULL DEFAULT 'bot',
+                    updated_at TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'manual'
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_chat_messages_user
                 ON chat_messages (user_id, id);
 
@@ -250,6 +257,15 @@ class Database:
             if "customer_region" not in cols:
                 conn.execute(
                     "ALTER TABLE sessions ADD COLUMN customer_region TEXT DEFAULT ''"
+                )
+            control_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(conversation_control)").fetchall()
+            }
+            if "source" not in control_cols:
+                # Human modes saved by older builds were also set automatically after handoff.
+                # Treat them as legacy and let the bot resume until an operator explicitly takes over.
+                conn.execute(
+                    "ALTER TABLE conversation_control ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy'"
                 )
             prod_cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(products)").fetchall()
@@ -724,6 +740,33 @@ class Database:
             )
             return int(cur.lastrowid)
 
+    def get_conversation_mode(self, user_id: str) -> str:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT mode, source FROM conversation_control WHERE user_id = ?", (user_id,)
+            ).fetchone()
+        if not row:
+            return "bot"
+        mode = str(row["mode"] or "bot")
+        if mode == "human" and str(row["source"] or "legacy") != "manual":
+            return "bot"
+        return mode
+
+    def set_conversation_mode(self, user_id: str, mode: str, source: str = "manual") -> None:
+        if mode not in {"bot", "human", "awaiting_phone"}:
+            raise ValueError("mode phải là bot, awaiting_phone hoặc human")
+        if source not in {"manual", "bot", "legacy"}:
+            raise ValueError("source không hợp lệ")
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO conversation_control (user_id, mode, updated_at, source)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at, source = excluded.source
+                """,
+                (user_id, mode, now_iso(), source),
+            )
+
     def list_conversations(self, channel: str = "", limit: int = 100) -> list[dict[str, Any]]:
         """Liệt kê các khách hàng đã nhắn tin (mới nhất lên đầu)."""
         where = ""
@@ -894,6 +937,7 @@ class Database:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM chat_messages WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM conversation_control WHERE user_id = ?", (user_id,))
             return cur.rowcount
 
     # =========================================================================
@@ -993,6 +1037,11 @@ class Database:
             cur = conn.execute(
                 "UPDATE support_tickets SET status = ? WHERE id = ?", (status.strip(), ticket_id)
             )
+            return cur.rowcount > 0
+
+    def delete_support_ticket(self, ticket_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM support_tickets WHERE id = ?", (ticket_id,))
             return cur.rowcount > 0
 
     def update_latest_support_ticket_phone(self, user_id: str, phone: str) -> int | None:
