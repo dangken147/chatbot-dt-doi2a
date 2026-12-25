@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -35,11 +36,19 @@ _QUESTION_ADDR_RE = re.compile(
 )
 
 _AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
-    "tre em": ("tre em", "be", "em be", "chau", "con nho", "nhi", "kid", "baby"),
+    "tre em": ("tre em", "tre nho", "tre", "be", "em be", "chau", "con nho", "con nit", "nhi", "kid", "baby"),
     "nguoi lon tuoi": ("nguoi lon tuoi", "nguoi gia", "ong ba", "bo me", "ba me", "cao tuoi", "lon tuoi"),
     "nguoi an kieng": ("nguoi an kieng", "an kieng", "tieu duong", "khong duong", "it duong", "giam can", "eat clean"),
     "qua tang": ("qua tang", "bieu", "tang qua", "hop qua", "qua tet", "bieu tang"),
     "gia dinh": ("gia dinh", "ca nha", "moi nguoi"),
+}
+_CHILD_AGE_RE = re.compile(r"\b(\d{1,2})\s*tuoi\b", re.IGNORECASE)
+
+_SEARCH_FILLER_TOKENS = {
+    "anh", "chi", "em", "shop", "ben", "minh", "cho", "xem", "vai", "mot", "cac",
+    "mau", "san", "pham", "sp", "loai", "dong", "hang", "nao", "tot", "hay", "gi",
+    "co", "khong", "ko", "kh", "nhe", "nha", "a", "e", "di", "ve", "la", "tu", "van",
+    "goi", "y", "noi", "bat", "khac", "nua", "them", "mua", "dat", "gia", "bao", "nhieu",
 }
 
 AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -47,23 +56,16 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "search_products",
-            "description": (
-                "Tìm sản phẩm DT Food trong bảng giá SQLite theo từ khóa, đối tượng (trẻ em, người lớn tuổi, "
-                "người ăn kiêng, quà tặng, gia đình) hoặc tầm giá. Luôn gọi tool này trước khi giới thiệu sản phẩm hoặc báo giá."
-            ),
+            "description": "Tìm sản phẩm DT Food theo từ khóa, đối tượng hoặc tầm giá. Luôn gọi trước khi giới thiệu SP/báo giá.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Từ khóa tên sản phẩm, hương vị hoặc nhu cầu."},
-                    "audience": {"type": "string", "description": "Nhóm đối tượng: tre em, nguoi lon tuoi, nguoi an kieng, qua tang, gia dinh."},
-                    "max_price": {"type": "integer", "description": "Giá tối đa tính bằng VND (vd 100000)."},
-                    "min_price": {"type": "integer", "description": "Giá tối thiểu tính bằng VND."},
-                    "exclude_skus": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Danh sách mã SKU muốn loại trừ khi khách hỏi xem mẫu khác.",
-                    },
-                    "limit": {"type": "integer", "description": "Số sản phẩm tối đa muốn lấy (1-6, mặc định 5)."},
+                    "query": {"type": "string", "description": "Từ khóa SP (vd yen chung, rong nho, thach, baby joy, khong duong, SKU)."},
+                    "audience": {"type": "string", "description": "tre em | nguoi lon tuoi | nguoi an kieng | qua tang | gia dinh."},
+                    "max_price": {"type": "integer", "description": "Giá tối đa VND."},
+                    "min_price": {"type": "integer", "description": "Giá tối thiểu VND."},
+                    "exclude_skus": {"type": "array", "items": {"type": "string"}, "description": "SKU cần loại trừ khi khách hỏi mẫu khác."},
+                    "limit": {"type": "integer", "description": "Số mẫu (1-6, mặc định 5)."},
                 },
             },
         },
@@ -72,21 +74,17 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "quote_cart",
-            "description": (
-                "Tính chính xác tổng tiền hàng và quà tặng khuyến mãi cho 1 hoặc nhiều sản phẩm với số lượng cụ thể. "
-                "TUYỆT ĐỐI không tự nhẩm tiền; luôn gọi tool này khi khách hỏi tính tổng, mua nhiều món hoặc hỏi ưu đãi theo số lượng."
-            ),
+            "description": "Tính chính xác tổng tiền & quà tặng KM cho 1 hoặc nhiều SP. Nhận trực tiếp mã SKU, tên sản phẩm khách nói hoặc số thứ tự 1..N (không cần gọi search_products trước nếu khách đã nêu rõ tên SP).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "items": {
                         "type": "array",
-                        "description": "Danh sách sản phẩm cần tính tiền.",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "sku": {"type": "string", "description": "Mã SKU thật trong catalog (hoặc số thứ tự 1..N từ danh sách vừa gửi)."},
-                                "qty": {"type": "integer", "description": "Số lượng nguyên dương (>=1)."},
+                                "sku": {"type": "string", "description": "Mã SKU, tên sản phẩm (vd 'KhaNest yến chưng đường phèn 70ml', 'Baby Joy vị dâu'), hoặc số thứ tự 1..N."},
+                                "qty": {"type": "integer", "description": "Số lượng >=1."},
                             },
                             "required": ["sku", "qty"],
                         },
@@ -100,18 +98,12 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "lookup_knowledge",
-            "description": (
-                "Tra cứu thông tin chính thức của DT Food: chính sách giao hàng/phí ship, thanh toán (COD/QR/chuyển khoản), "
-                "đổi trả, bảo quản, hạn sử dụng, chứng nhận, địa chỉ/chi nhánh công ty, chương trình khuyến mãi chung."
-            ),
+            "description": "Tra chính sách giao hàng/ship, thanh toán (COD/QR), đổi trả, bảo quản, hạn dùng, chứng nhận, chi nhánh/địa chỉ, khuyến mãi chung.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Câu hỏi hoặc chủ đề cần tra cứu."},
-                    "topic": {
-                        "type": "string",
-                        "description": "Tùy chọn phân loại: shipping, payment, promo, company, policy, usage.",
-                    },
+                    "query": {"type": "string"},
+                    "topic": {"type": "string", "description": "shipping | payment | promo | company | policy | usage"},
                 },
                 "required": ["query"],
             },
@@ -121,29 +113,24 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "prepare_order_summary",
-            "description": (
-                "Cập nhật đơn nháp và tạo bảng tóm tắt đơn hàng (chưa lưu đơn thật). "
-                "Gọi khi khách muốn đặt hàng hoặc cung cấp/sửa sản phẩm, số lượng, tên người nhận, SĐT, địa chỉ. "
-                "Tool sẽ báo thiếu trường nào hoặc trả bảng tóm tắt chuẩn để bạn gửi khách kiểm tra trước khi xác nhận."
-            ),
+            "description": "Cập nhật đơn nháp (SP, tên, SĐT 10 số, địa chỉ) và tạo bảng tóm tắt để khách kiểm tra trước khi chốt (chưa lưu DB). Nhận trực tiếp mã SKU hoặc tên SP trong items.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "items": {
                         "type": "array",
-                        "description": "Danh sách sản phẩm đặt mua (truyền khi khách chọn mới hoặc đổi món/số lượng).",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "sku": {"type": "string"},
+                                "sku": {"type": "string", "description": "Mã SKU, tên sản phẩm khách đặt hoặc số thứ tự 1..N."},
                                 "qty": {"type": "integer"},
                             },
                             "required": ["sku", "qty"],
                         },
                     },
-                    "customer_name": {"type": "string", "description": "Tên người nhận hàng."},
-                    "phone": {"type": "string", "description": "Số điện thoại Việt Nam 10 chữ số."},
-                    "address": {"type": "string", "description": "Địa chỉ giao hàng chi tiết."},
+                    "customer_name": {"type": "string", "description": "Họ tên đầy đủ người nhận hàng (nếu đặt hộ thì ghi tên người nhận, không ghi đại từ anh/chị)."},
+                    "phone": {"type": "string"},
+                    "address": {"type": "string"},
                 },
             },
         },
@@ -152,10 +139,7 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "confirm_order",
-            "description": (
-                "Ghi đơn hàng chính thức vào hệ thống và đồng bộ Google Sheets. "
-                "CHỈ gọi sau khi khách đã xem bảng tóm tắt ở lượt trước và nhắn xác nhận đồng ý chốt đơn."
-            ),
+            "description": "Lưu đơn hàng chính thức. CHỈ gọi ở lượt sau khi khách đã xem bảng tóm tắt và nhắn xác nhận.",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -163,7 +147,7 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "cancel_order",
-            "description": "Hủy đơn hàng nháp hoặc giỏ hàng tạm hiện tại khi khách không muốn đặt nữa.",
+            "description": "Hủy đơn hàng nháp / giỏ hàng tạm hiện tại.",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -171,16 +155,12 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "escalate_to_human",
-            "description": (
-                "Chuyển yêu cầu sang nhân viên hỗ trợ thật (tạo phiếu hỗ trợ + trả Hotline). "
-                "Dùng khi khách yêu cầu gặp nhân viên, khiếu nại/bể vỡ, hỏi mua sỉ/đại lý/tuyển dụng, "
-                "hỏi bệnh lý y khoa đặc thù hoặc câu hỏi ngoài dữ liệu sau khi tra cứu."
-            ),
+            "description": "Chuyển nhân viên thật (tạo phiếu hỗ trợ + Hotline) khi khách đòi gặp nhân viên, khiếu nại/vỡ hàng, hỏi sỉ/đại lý/tuyển dụng hoặc bệnh lý đặc thù.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "reason": {"type": "string", "description": "Tóm tắt ngắn gọn lý do cần nhân viên hỗ trợ."},
-                    "customer_phone": {"type": "string", "description": "SĐT khách để lại nếu có."},
+                    "reason": {"type": "string"},
+                    "customer_phone": {"type": "string"},
                 },
                 "required": ["reason"],
             },
@@ -195,13 +175,30 @@ def validate_vn_phone(raw: str) -> tuple[bool, str]:
     return bool(VN_PHONE_RE.match(cleaned)), cleaned
 
 
+_INVALID_PLACEHOLDERS = {
+    "chua co", "chua ro", "chua cung cap", "chua nhap", "khong co", "khong ro",
+    "anh", "chi", "anh chi", "quy khach", "khach hang", "khach", "ban", "em",
+    "n a", "na", "none", "null", "unknown", "tbd", "ten nguoi nhan", "dia chi",
+}
+
+
+def _is_placeholder_value(raw: str) -> bool:
+    norm = normalize_text(raw)
+    return not norm or norm in _INVALID_PLACEHOLDERS
+
+
 def _coerce_int(value: Any, default: int | None = None) -> int | None:
     if value is None or isinstance(value, bool):
         return default
     if isinstance(value, int):
         return value
     if isinstance(value, float):
-        return int(round(value))
+        if not math.isfinite(value):
+            return default
+        try:
+            return int(round(value))
+        except (ValueError, OverflowError):
+            return default
     s = str(value).strip()
     if not s:
         return default
@@ -212,14 +209,17 @@ def _coerce_int(value: Any, default: int | None = None) -> int | None:
         except ValueError:
             return default
     try:
-        return int(round(float(s.replace(",", "."))))
-    except ValueError:
+        fv = float(s.replace(",", "."))
+        if not math.isfinite(fv):
+            return default
+        return int(round(fv))
+    except (ValueError, OverflowError):
         return default
 
 
 def _is_question_like_address(raw: str) -> bool:
     s = (raw or "").strip()
-    if len(s) < 6:
+    if len(s) < 6 or _is_placeholder_value(s):
         return True
     norm = normalize_text(s)
     if _QUESTION_ADDR_RE.search(s) or _QUESTION_ADDR_RE.search(norm):
@@ -232,6 +232,12 @@ def _canonical_audiences(raw_text: str) -> set[str]:
     if not norm:
         return set()
     found: set[str] = set()
+    for m_age in _CHILD_AGE_RE.finditer(norm):
+        age = int(m_age.group(1))
+        if 1 <= age <= 14:
+            found.add("tre em")
+        elif age >= 55:
+            found.add("nguoi lon tuoi")
     for canon, aliases in _AUDIENCE_SYNONYMS.items():
         for alias in aliases:
             if re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", norm):
@@ -251,7 +257,7 @@ def _product_audiences(p: dict[str, Any]) -> set[str]:
 
 
 def _sanitize_copy(text: str) -> str:
-    return re.sub(r"\bquy\s+cách\b", "đóng gói", text or "", flags=re.IGNORECASE)
+    return re.sub(r"\bquy\s+c[aá]ch\b", "đóng gói", text or "", flags=re.IGNORECASE)
 
 
 class AgentToolExecutor:
@@ -314,17 +320,37 @@ class AgentToolExecutor:
             last = self.session.get("last_products") or []
             if 0 <= idx < len(last):
                 return self.by_sku.get(str(last[idx]).upper())
-        # Khớp theo tên nếu model lỡ truyền tên sản phẩm thay vì SKU
-        norm_s = normalize_text(s)
+        # Khớp theo tên sản phẩm tự nhiên (ưu tiên đúng dạng đóng gói: lốc / hộp quà / 70ml / 500gr / 100g / không đường / vị)
+        norm_s = normalize_text(re.sub(r"[_\-]+", " ", s))
         if len(norm_s) >= 4:
+            s_toks = [t for t in norm_s.split() if len(t) >= 2 and t not in _SEARCH_FILLER_TOKENS]
+            pack_cues = ("loc", "hop qua", "khay", "tho", "thanh", "mem", "4 vi", "70ml", "500g", "1000g", "100g", "240g", "15 cay", "khong duong", "taurine", "canxi", "dau", "xoai", "vai", "dua luoi", "viet quat")
+            strict_cues = {"loc", "hop qua", "khay", "tho", "thanh", "mem", "4 vi", "khong duong", "taurine", "canxi", "dau", "xoai", "vai", "dua luoi", "viet quat"}
             best_p: dict[str, Any] | None = None
             best_sc = 0.0
             for p in self.products:
-                sc = fuzz.token_set_ratio(norm_s, normalize_text(p.get("name") or ""))
+                p_name = normalize_text(p.get("name") or "")
+                p_hay = normalize_text(
+                    " ".join([p_name, str(p.get("brand") or ""), " ".join(str(x) for x in (p.get("synonyms") or []))])
+                )
+                sc = 0.45 * fuzz.token_sort_ratio(norm_s, p_name) + 0.55 * fuzz.token_set_ratio(norm_s, p_hay)
+                if s_toks:
+                    ov = sum(1 for t in s_toks if t in p_hay) / len(s_toks)
+                    sc += ov * 25.0
+                for cue in pack_cues:
+                    cue_rx = rf"(?<![a-z0-9]){re.escape(cue)}(?![a-z0-9])"
+                    in_q = bool(re.search(cue_rx, norm_s))
+                    in_p = bool(re.search(cue_rx, p_name))
+                    if in_q and in_p:
+                        sc += 18.0
+                    elif in_q != in_p and cue in strict_cues:
+                        sc -= 14.0
+                if is_online_product(p) and int(p.get("retail_price") or 0) > 0:
+                    sc += 5.0
                 if sc > best_sc:
                     best_sc = sc
                     best_p = p
-            if best_p and best_sc >= 82.0:
+            if best_p and best_sc >= 72.0:
                 return best_p
         return None
 
@@ -376,8 +402,24 @@ class AgentToolExecutor:
                     excluded.add(str(item).strip().upper())
 
         aud_targets = _canonical_audiences(f"{audience_raw} {query}")
-        norm_q = normalize_text(query)
-        q_tokens = [t for t in norm_q.split() if len(t) >= 2]
+        norm_q_raw = normalize_text(query)
+        # Chặn khớp nhầm các dạng hàng không bán trong danh mục (vd tổ yến thô nguyên tổ chưa nhặt lông)
+        if any(k in norm_q_raw for k in ("yen tho", "nguyen to", "chua nhat long", "to yen tho", "yen rut long", "yen tinh che")):
+            msg_ooc = "Dạ hiện DT Food không bán tổ yến thô nguyên tổ hay yến chưa nhặt lông ạ; bên em chuyên yến chưng sẵn hũ 70ml, chè yến và yến tươi thố 800g. Anh/chị muốn em gợi ý mẫu phù hợp không ạ?"
+            self.verified_facts.append(msg_ooc)
+            self.fallback_render = msg_ooc
+            return {
+                "ok": True,
+                "count": 0,
+                "products": [],
+                "message": msg_ooc,
+            }
+        # Bỏ chữ "tuổi" (có dấu) và cụm "<số> tuổi" để không trùng không dấu với "yến tươi"
+        query_no_age = re.sub(r"\b\d{1,2}\s*tuổi\b|\btuổi\b", " ", query, flags=re.IGNORECASE)
+        norm_q_no_age = _CHILD_AGE_RE.sub(" ", normalize_text(query_no_age))
+        q_tokens = [t for t in norm_q_no_age.split() if len(t) >= 2 and t not in _SEARCH_FILLER_TOKENS]
+        norm_q = " ".join(q_tokens)
+        exact_sku_q = norm_q_raw.replace(" ", "")
 
         scored: list[tuple[float, dict[str, Any]]] = []
         for p in self.products:
@@ -394,10 +436,14 @@ class AgentToolExecutor:
             if audience_raw and aud_targets and not (aud_targets & p_auds):
                 continue
 
+            sku_compact = normalize_text(p["sku"]).replace(" ", "")
+            is_exact_sku = bool(exact_sku_q and exact_sku_q == sku_compact)
             score = 0.0
             if aud_targets and (aud_targets & p_auds):
-                score += 40.0
-            if norm_q:
+                score += 45.0
+            if is_exact_sku:
+                score += 150.0
+            elif norm_q:
                 hay = normalize_text(
                     " ".join(
                         [
@@ -411,24 +457,21 @@ class AgentToolExecutor:
                         ]
                     )
                 )
-                if norm_q == normalize_text(p["sku"]):
-                    score += 120.0
-                elif norm_q in hay:
+                if norm_q in hay:
                     score += 55.0
                 if q_tokens:
                     overlap = sum(1 for t in q_tokens if t in hay)
                     score += (overlap / len(q_tokens)) * 35.0
                 score += fuzz.token_set_ratio(norm_q, normalize_text(p.get("name") or "")) * 0.35
-                # Bỏ qua sản phẩm hoàn toàn không khớp query khi không lọc theo audience/giá
                 if not aud_targets and max_price is None and min_price is None and score < 32.0:
                     continue
             else:
                 score += 15.0
 
-            if is_online_product(p):
-                score += 6.0
-            if price > 0:
-                score += 3.0
+            if is_online_product(p) and price > 0:
+                score += 18.0
+            elif not is_exact_sku and price <= 0:
+                score -= 20.0
             scored.append((score, p))
 
         scored.sort(key=lambda x: (-x[0], int(x[1].get("retail_price") or 999_999_999)))
@@ -472,18 +515,24 @@ class AgentToolExecutor:
             self.cards.append(self._build_card(p))
             line = f"{idx}. {_sanitize_copy(p['name'])}: {price_display}"
             if promo_label:
-                fact_lines.append(f"{line} (Ưu đãi: {promo_label})")
+                full_line = f"{line} (Ưu đãi: {promo_label})"
+                fact_lines.append(full_line)
+                render_lines.append(full_line)
             else:
                 fact_lines.append(line)
-            render_lines.append(line)
+                render_lines.append(line)
 
         self.session["last_products"] = [p["sku"] for p in hits]
         self.verified_facts.extend(fact_lines)
-        self.fallback_render = (
+        prod_render = (
             "Dạ em gửi các mẫu phù hợp để anh/chị tham khảo ạ:\n"
             + "\n".join(render_lines)
             + "\n\nAnh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ/đặt hàng nhé!"
         )
+        if self.fallback_render and prod_render not in self.fallback_render:
+            self.fallback_render = f"{prod_render}\n\n{self.fallback_render}"
+        else:
+            self.fallback_render = prod_render
         return {"ok": True, "count": len(items_out), "products": items_out}
 
     def _parse_item_list(self, raw_items: Any) -> tuple[list[dict[str, Any]], list[str]]:
@@ -499,6 +548,9 @@ class AgentToolExecutor:
             p = self._resolve_sku(entry.get("sku"))
             if not p:
                 errors.append(f"Không tìm thấy sản phẩm '{entry.get('sku')}' trong danh mục.")
+                continue
+            if not is_online_product(p):
+                errors.append(f"Sản phẩm '{p['name']}' hiện chỉ bán trực tiếp tại cửa hàng/offline, chưa hỗ trợ đặt online.")
                 continue
             price = int(p.get("retail_price") or 0)
             if price <= 0:
@@ -564,7 +616,13 @@ class AgentToolExecutor:
             fact_lines.append(g)
 
         order_state = self.session.setdefault("order_state", {})
-        order_state["draft_cart"] = [{"sku": it["sku"], "qty": it["qty"]} for it in calc["lines"]]
+        new_cart = [{"sku": it["sku"], "qty": it["qty"]} for it in calc["lines"]]
+        order_state["draft_cart"] = new_cart
+        existing_draft = order_state.get("draft_order")
+        if isinstance(existing_draft, dict) and existing_draft.get("awaiting_confirmation"):
+            if existing_draft.get("items") != new_cart:
+                existing_draft["awaiting_confirmation"] = False
+                existing_draft.pop("summary_turn_id", None)
         self.verified_facts.extend(fact_lines)
         self.fallback_render = (
             "Dạ em tính tổng tiền hàng cho anh/chị ạ:\n"
@@ -618,6 +676,11 @@ class AgentToolExecutor:
                 self.last_intent = f"policy_{pol.get('key')}"
 
         # 4. Hồ sơ công ty & chứng nhận
+        if any(k in norm for k in ("dia chi", "o dau", "tru so", "nha may")):
+            dia_chi = str(self.company_profile.get("dia_chi") or self.company_profile.get("headquarters") or "").strip()
+            if dia_chi:
+                parts.append(f"Địa chỉ công ty: {dia_chi}")
+                sources.append("company_address")
         if is_cert_question(norm):
             cert_txt = answer_cert_question(norm, self.company_profile)
             if cert_txt:
@@ -679,9 +742,12 @@ class AgentToolExecutor:
                 "message": "Không có thông tin chính thức khớp với câu hỏi này trong tài liệu công ty.",
             }
 
-        facts_text = "\n".join(dedup_parts[:3])
+        facts_text = "\n".join(dedup_parts[:5])
         self.verified_facts.append(facts_text)
-        self.fallback_render = facts_text
+        if self.fallback_render and facts_text not in self.fallback_render:
+            self.fallback_render = f"{self.fallback_render}\n\n{facts_text}"
+        else:
+            self.fallback_render = facts_text
         return {"ok": True, "found": True, "facts": facts_text, "sources": sources[:4]}
 
     def _tool_prepare_order_summary(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -703,10 +769,12 @@ class AgentToolExecutor:
         # 2. Cập nhật tên người nhận
         if args.get("customer_name") is not None:
             cname = str(args.get("customer_name") or "").strip()
-            if len(cname) >= 2:
-                draft["customer_name"] = cname
-            elif cname:
-                invalid_fields.append("Tên người nhận quá ngắn.")
+            if cname:
+                if len(cname) < 2 or _is_placeholder_value(cname):
+                    draft.pop("customer_name", None)
+                    invalid_fields.append("Tên người nhận chưa hợp lệ (cần ghi rõ họ tên người nhận, không dùng đại từ chung).")
+                else:
+                    draft["customer_name"] = cname
 
         # 3. Cập nhật SĐT
         if args.get("phone") is not None:
@@ -744,17 +812,22 @@ class AgentToolExecutor:
         else:
             missing.append("items")
 
-        if not draft.get("customer_name"):
+        if not draft.get("customer_name") or _is_placeholder_value(str(draft.get("customer_name") or "")):
+            draft.pop("customer_name", None)
             missing.append("customer_name")
         if not draft.get("phone"):
             missing.append("phone")
-        if not draft.get("address"):
+        if not draft.get("address") or _is_question_like_address(str(draft.get("address") or "")):
+            draft.pop("address", None)
             missing.append("address")
 
         if missing or invalid_fields:
             draft["awaiting_confirmation"] = False
             draft.pop("summary_turn_id", None)
             order_state["draft_order"] = draft
+            order_state["active"] = True
+            order_state["step"] = "đang điền"
+            order_state["customer_name"] = draft.get("customer_name") or ""
             return {
                 "ok": True,
                 "status": "incomplete",
@@ -797,6 +870,9 @@ class AgentToolExecutor:
         draft["summary_turn_id"] = self.turn_id
         order_state["draft_order"] = draft
         order_state["draft_cart"] = list(draft["items"])
+        order_state["active"] = True
+        order_state["step"] = "xác nhận"
+        order_state["customer_name"] = draft["customer_name"]
         self.verified_facts.append(summary_text)
         self.fallback_render = summary_text
 
@@ -832,7 +908,14 @@ class AgentToolExecutor:
         ok_phone, cleaned_phone = validate_vn_phone(str(draft.get("phone") or ""))
         cname = str(draft.get("customer_name") or "").strip()
         addr = str(draft.get("address") or "").strip()
-        if errs or not valid_cart_items or not ok_phone or len(cname) < 2 or _is_question_like_address(addr):
+        if (
+            errs
+            or not valid_cart_items
+            or not ok_phone
+            or len(cname) < 2
+            or _is_placeholder_value(cname)
+            or _is_question_like_address(addr)
+        ):
             draft["awaiting_confirmation"] = False
             return {
                 "ok": False,
@@ -883,11 +966,15 @@ class AgentToolExecutor:
         order_state.pop("draft_order", None)
         order_state.pop("draft_cart", None)
         order_state["active"] = False
+        order_state["step"] = ""
+        order_state["customer_name"] = cname
 
-        brand = str(self.identity.get("brand_name") or "DT Food — DT Group").strip()
+        brand = str(self.identity.get("brand_name") or "shop").strip()
+        gifts = calc.get("promo_gifts") or []
+        gift_bit = f" (Ưu đãi kèm đơn: {'; '.join(gifts)})" if gifts else ""
         confirm_msg = (
             f"Dạ em đã tiếp nhận đơn hàng #{saved['id']} thành công "
-            f"(tổng tiền hàng {format_vnd(total_price)}, chưa gồm phí ship).\n"
+            f"(tổng tiền hàng {format_vnd(total_price)}, chưa gồm phí ship){gift_bit}.\n"
             f"Nhân viên {brand} sẽ sớm liên hệ số {cleaned_phone} để xác nhận giao hàng cho anh/chị ạ!"
         )
         self.verified_facts.append(confirm_msg)
@@ -907,6 +994,7 @@ class AgentToolExecutor:
         order_state.pop("draft_order", None)
         order_state.pop("draft_cart", None)
         order_state["active"] = False
+        order_state["step"] = ""
         msg = "Dạ em đã hủy đơn nháp rồi ạ. Khi nào anh/chị cần tư vấn hoặc đặt mẫu khác cứ nhắn em nhé!"
         self.fallback_render = msg
         return {"ok": True, "message": msg}
@@ -930,7 +1018,12 @@ class AgentToolExecutor:
         if last_ht > 0 and (self.turn_id - last_ht) <= 2:
             reused = True
             if phone_val and not self.dry_run:
-                self.db.update_latest_support_ticket_phone(self.user_id, phone_val)
+                tid = self.db.update_latest_support_ticket_phone(self.user_id, phone_val)
+                if tid is not None:
+                    for t in self.db.list_support_tickets(limit=20):
+                        if int(t.get("id") or 0) == tid:
+                            self.support_saved = t
+                            break
         else:
             ticket_payload = {
                 "user_id": self.user_id,

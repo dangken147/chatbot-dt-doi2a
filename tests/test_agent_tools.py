@@ -363,10 +363,42 @@ def test_cancel_order_clears_draft_and_escalate_dedups_ticket(tmp_path: Path) ->
     assert "0833 83 11 83" in esc1["hotline"]
     assert len(db.list_support_tickets()) == 1
 
-    # Next turn consecutive escalate updates phone instead of creating duplicate ticket
+    # Next turn consecutive escalate updates phone instead of creating duplicate ticket & exposes support_saved
     _db2, _s2, ex2 = _make_executor(tmp_path, db=db, session=session, turn_id=2)
     esc2 = ex2.execute("escalate_to_human", {"reason": "Khách để lại SĐT", "customer_phone": "0909888777"})
     assert esc2["ok"] is True
+    assert ex2.support_saved is not None
+    assert ex2.support_saved["phone"] == "0909888777"
     tickets = db.list_support_tickets()
     assert len(tickets) == 1
     assert tickets[0]["phone"] == "0909888777"
+
+
+def test_placeholder_name_address_offline_sku_and_nonfinite_qty_rejected(tmp_path: Path) -> None:
+    db, session, ex = _make_executor(tmp_path, turn_id=1)
+    db.upsert_product(
+        {
+            "sku": "OFF-100",
+            "name": "Hộp Quà Offline",
+            "retail_price": 250000,
+            "sales_channel": "offline_only",
+        }
+    )
+    _db, _s, ex_off = _make_executor(tmp_path, db=db, session=session, turn_id=1)
+    assert ex_off.execute("quote_cart", {"items": [{"sku": "OFF-100", "qty": 1}]})["ok"] is False
+    assert ex_off.execute("quote_cart", {"items": [{"sku": "KN-YDP70", "qty": float("inf")}]})["ok"] is False
+
+    bad_ph = ex_off.execute(
+        "prepare_order_summary",
+        {
+            "items": [{"sku": "KN-YDP70", "qty": 1}],
+            "customer_name": "chưa có",
+            "phone": "0901234567",
+            "address": "chưa cung cấp",
+        },
+    )
+    assert bad_ph["status"] == "incomplete"
+    assert "customer_name" in bad_ph["missing_fields"]
+    assert "address" in bad_ph["missing_fields"]
+    assert session["order_state"]["active"] is True
+    assert session["order_state"]["step"] == "đang điền"

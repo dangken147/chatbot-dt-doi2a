@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -11,6 +12,7 @@ from app.agent_tools import AGENT_TOOL_SCHEMAS, AgentToolExecutor, _sanitize_cop
 from app.config import settings
 from app.database import Database
 from app.llm_client import (
+    UNSAFE_MEDICAL_PHRASES,
     call_openai_with_tools,
     strip_markdown,
     strip_unsolicited_sku,
@@ -27,6 +29,7 @@ from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 
 MAX_TOOL_ROUNDS = 4
 HISTORY_WINDOW_MESSAGES = 10
+_MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
 
 _PROMPT_INJECTION_RE = re.compile(
     r"\b(?:bo qua (?:tat ca |het )?(?:luat|quy tac|chi thi|huong dan)|"
@@ -36,10 +39,25 @@ _PROMPT_INJECTION_RE = re.compile(
     re.IGNORECASE,
 )
 
-_OFFLINE_CONFIRM_EXACT = {
-    "xac nhan", "chot", "chot don", "chot di", "ok", "oke", "dong y", "dat luon", "yes", "co",
-}
+_OFFLINE_CONFIRM_EXACT = {"xac nhan", "chot", "chot don", "chot di", "dat luon"}
+_OFFLINE_SHORT_CONFIRM_NEXT_TURN = {"ok", "oke", "dong y", "yes"}
 _OFFLINE_CANCEL_EXACT = {"huy", "huy don", "khong dat nua", "thoi huy", "cancel"}
+_FAKE_ORDER_CONFIRM_RE = re.compile(
+    r"(?:da\s+duoc\s+chot(?:\s+thanh\s+cong)?|chot\s+don\s+thanh\s+cong|"
+    r"da\s+tiep\s+nhan\s+don\s+hang|dat\s+hang\s+thanh\s+cong|"
+    r"ma\s+don(?:\s+hang)?\s*[:#]\s*#?[a-z0-9\-]+)",
+    re.IGNORECASE,
+)
+_HOLLOW_DEFERRAL_RE = re.compile(
+    r"^(?:da[,.]?\s*)?(?:anh|chi|em|anh/chi|quy\s+khach)?\s*(?:oi[,.]?\s*)?"
+    r"(?:em\s+(?:se\s+|xin\s+)?(?:kiem\s+tra|xem\s+lai|gui\s+lai\s+bang\s+tom\s+tat|tra\s+cuu))",
+    re.IGNORECASE,
+)
+
+
+def clear_agent_cooldowns() -> None:
+    """Xóa cooldown 429 trong RAM khi reload cấu hình hoặc đổi API key."""
+    _MODEL_COOLDOWN_UNTIL.clear()
 
 
 def _is_prompt_injection(raw_text: str) -> bool:
@@ -49,16 +67,6 @@ def _is_prompt_injection(raw_text: str) -> bool:
     return bool(_PROMPT_INJECTION_RE.search(norm))
 
 
-def _build_compact_catalog_text(products: list[dict[str, Any]]) -> str:
-    lines: list[str] = []
-    for p in products:
-        price = int(p.get("retail_price") or 0)
-        p_txt = format_vnd(price) if price > 0 else "liên hệ báo giá"
-        aud = ", ".join(str(x) for x in (p.get("target_users") or [])[:3]) or "gia đình"
-        lines.append(f"{p['sku']} | {_sanitize_copy(p['name'])} | {p_txt} | {aud}")
-    return "\n".join(lines)
-
-
 def _build_static_system_prompt(
     identity: dict[str, Any],
     products: list[dict[str, Any]],
@@ -66,33 +74,19 @@ def _build_static_system_prompt(
     brand = str(identity.get("brand_name") or "DT Food — DT Group").strip()
     hotline = str(identity.get("hotline") or "0833 83 11 83").strip()
     email = str(identity.get("email") or "info@dtvietnam.com").strip()
-    catalog_txt = _build_compact_catalog_text(products)
+    cats = sorted({str(p.get("category") or "").strip() for p in products if p.get("category")})
+    cat_summary = ", ".join(cats[:8]) or "Yến sào chưng sẵn (KhaNest, DTNest), Chè yến, Rong nho tách nước Okinawa, Thạch rong nho, Nước trái cây yến Baby Joy"
 
     return (
-        f"Bạn là trợ lý tư vấn bán hàng chính thức của {brand} (Hotline: {hotline}, Email: {email}).\n\n"
-        "[NGUYÊN TẮC BẮT BUỘC — 3 TẦNG RỦI RO]\n"
-        "1. Khóa cứng sự thật & tiền bạc (0% sai sót):\n"
-        "- TUYỆT ĐỐI không tự nhẩm tổng tiền, không tự bịa giá bán, freeship, giảm giá hay khuyến mãi. "
-        "Mọi giá bán, tổng tiền, quà tặng và chính sách PHẢI lấy từ kết quả công cụ (search_products, quote_cart, lookup_knowledge, prepare_order_summary).\n"
-        "- TUYỆT ĐỐI không khẳng định sản phẩm chữa bệnh, trị bệnh, đặc trị hay thay thế thuốc. Nếu khách hỏi chữa bệnh (tiểu đường, ung thư, huyết áp...), "
-        "hãy giải thích lịch sự đây là thực phẩm dinh dưỡng bổ trợ sức khỏe, không phải thuốc chữa bệnh.\n"
-        "- Với sản phẩm ghi 'liên hệ báo giá', tuyệt đối không nói giá 0đ; hãy báo khách liên hệ nhân viên/Hotline để nhận giá chính xác.\n"
-        "- Quy trình đặt đơn 2 bước bắt buộc: khi khách đặt hàng hoặc cung cấp/sửa thông tin, gọi prepare_order_summary để kiểm tra đủ 4 thông tin "
-        "(sản phẩm + số lượng, tên người nhận, SĐT 10 số, địa chỉ) rồi gửi bảng tóm tắt mời khách xác nhận. "
-        "CHỈ gọi confirm_order ở lượt sau khi khách đã thấy bảng tóm tắt và nhắn xác nhận. Không bao giờ gọi confirm_order cùng lượt với prepare_order_summary.\n"
-        "2. Tư vấn tự nhiên, bám dữ liệu:\n"
-        "- Xưng 'em', nói ngắn gọn tự nhiên như nhân viên bán hàng thật trên Messenger/Zalo.\n"
-        "- Với câu hỏi trải nghiệm/vị (ngon không, dễ uống không, trẻ 5 tuổi, đẹp da...) hoặc câu chào/tâm sự ngoài lề nhẹ: trả lời thân thiện, đồng cảm tự nhiên, "
-        "bám mô tả sản phẩm từ tool (nếu chưa có dòng chuyên biệt cho nhu cầu đó thì nói thật thẳng thắn rồi gợi ý dòng gần nhất phù hợp), không đẩy Hotline vô duyên.\n"
-        "- Với câu hỏi gộp nhiều ý (vd vừa tìm SP vừa hỏi ưu đãi/phí ship), gọi đồng thời các công cụ tương ứng trong cùng lượt để trả lời trọn vẹn.\n"
-        "3. Chuyển nhân viên có chọn lọc:\n"
-        "- Gọi escalate_to_human khi khách đòi gặp nhân viên, khiếu nại/bể vỡ, hỏi mua sỉ/đại lý/tuyển dụng, hỏi bệnh lý y khoa đặc thù, "
-        "hoặc câu hỏi chính sách/công ty mà lookup_knowledge trả về found=false. Nếu câu khách quá mơ hồ, hỏi lại 1 câu ngắn để làm rõ trước khi chuyển.\n\n"
-        "[ĐỊNH DẠNG VĂN BẢN]\n"
-        "- Chỉ viết văn bản thuần (plain text): KHÔNG dùng Markdown (**, *, #, ```), KHÔNG dùng từ 'quy cách', KHÔNG nhắc tên tool hay dữ liệu JSON.\n"
-        "- Chỉ nêu mã SKU khi khách hỏi mã.\n"
-        "- Khi giới thiệu từ 2 sản phẩm trở lên, đánh số đúng thứ tự công cụ trả về: '1. Tên sản phẩm: Giá', '2. ...', chừa 1 dòng trống rồi mời khách chọn số hoặc hỏi thêm.\n\n"
-        f"[DANH MỤC THAM CHIẾU NHANH ({len(products)} SKU)]\n{catalog_txt}"
+        f"Bạn là trợ lý tư vấn bán hàng chính thức của {brand} (Hotline: {hotline}, Email: {email}).\n"
+        f"Danh mục chính ({len(products)} mã): {cat_summary}.\n\n"
+        "QUY TẮC BẮT BUỘC:\n"
+        "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách tìm gợi ý SP; gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận/KM chung.\n"
+        "2. An toàn y tế & giá 0đ: TUYỆT ĐỐI không khẳng định sản phẩm chữa bệnh/trị bệnh/thay thuốc (nếu khách hỏi chữa tiểu đường, ung thư... hãy nói rõ đây là thực phẩm dinh dưỡng bổ trợ, không phải thuốc chữa bệnh). Nếu SP ghi 'liên hệ báo giá', tuyệt đối không nói 0đ.\n"
+        "3. Đặt đơn 2 bước: Mỗi khi khách muốn đặt hàng hoặc cung cấp/sửa bất kỳ thông tin đơn nào (dù chỉ mới nêu SP hay vừa sửa SĐT), LUÔN gọi prepare_order_summary ngay để lưu nháp và lấy bảng tóm tắt gửi khách kiểm tra (gồm SP, tên người nhận thực tế, SĐT 10 số, địa chỉ). CHỈ gọi confirm_order ở lượt SAU khi khách đã xem tóm tắt và nhắn xác nhận. Không gọi confirm_order cùng lượt với prepare_order_summary.\n"
+        "4. Giao tiếp tự nhiên: Xưng 'em', ngắn gọn thân thiện như nhân viên bán hàng thật. Câu hỏi vị ngon/trải nghiệm, nhu cầu chưa có dòng chuyên biệt (vd làm đẹp da) hay tâm sự ngoài lề nhẹ (vd mới chia tay) thì trả lời đồng cảm thẳng thắn theo dữ liệu, KHÔNG đẩy Hotline vô duyên. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
+        "5. Chuyển nhân viên (escalate_to_human): Khi khách đòi gặp nhân viên, khiếu nại/vỡ hàng, hỏi mua sỉ/đại lý/tuyển dụng, bệnh lý đặc thù, hoặc lookup_knowledge trả found=false.\n"
+        "6. Định dạng: Văn bản thuần (KHÔNG **, *, #, ```), KHÔNG dùng từ 'quy cách', KHÔNG nhắc tên tool/JSON, giữ đúng chính tả tên sản phẩm từ tool, luôn xưng 'em' và gọi khách theo đúng xưng hô phiên (tuyệt đối không gọi khách là 'bạn' hay xưng 'mình'), chỉ ghi mã SKU khi khách hỏi mã. Liệt kê >=2 SP theo dạng '1. Tên SP: Giá', '2. ...'."
     )
 
 
@@ -148,6 +142,12 @@ def _build_dynamic_state_prompt(
             f"Địa chỉ=[{draft_order.get('address') or 'chưa có'}], "
             f"Đang chờ khách xác nhận={bool(draft_order.get('awaiting_confirmation'))}"
         )
+        if draft_order.get("awaiting_confirmation"):
+            lines.append(
+                "- CHỈ THỊ QUAN TRỌNG: Khách ĐÃ XEM bảng tóm tắt ở lượt trước. "
+                "Nếu tin nhắn này khách đồng ý/xác nhận/chốt ('xác nhận', 'ok chốt', 'chốt đơn', 'đồng ý'...), "
+                "hãy gọi NGAY confirm_order (KHÔNG gọi lại prepare_order_summary). Chỉ gọi prepare_order_summary nếu khách muốn sửa thông tin."
+            )
     return "\n".join(lines)
 
 
@@ -169,7 +169,9 @@ def _minimal_offline_fallback(
 
     # 1. Xử lý xác nhận / hủy đơn khi đang chờ xác nhận
     if isinstance(draft_order, dict) and draft_order.get("awaiting_confirmation"):
-        if norm in _OFFLINE_CONFIRM_EXACT:
+        summary_turn = int(draft_order.get("summary_turn_id") or 0)
+        is_immediate_next = executor.turn_id == summary_turn + 1
+        if norm in _OFFLINE_CONFIRM_EXACT or (is_immediate_next and norm in _OFFLINE_SHORT_CONFIRM_NEXT_TURN):
             res = executor.execute("confirm_order", {})
             if res.get("ok"):
                 return {
@@ -194,6 +196,26 @@ def _minimal_offline_fallback(
                 "support_saved": None,
                 "tool_calls_log": ["cancel_order"],
             }
+
+    # 1b. Chốt an toàn y tế tầng 0 (kể cả khi mất mạng/429 vẫn từ chối khẳng định chữa bệnh)
+    if any(p in norm for p in UNSAFE_MEDICAL_PHRASES) or (
+        any(k in norm for k in ("ung thu", "tieu duong", "huyet ap"))
+        and any(k in norm for k in ("chua", "tri", "ngan ngua", "phong chong", "khoi"))
+    ):
+        return {
+            "reply": (
+                f"Dạ sản phẩm của {brand} là thực phẩm dinh dưỡng bổ trợ sức khỏe, "
+                "không phải là thuốc và không có tác dụng thay thế thuốc chữa bệnh ạ. "
+                f"Anh/chị có thể tham khảo ý kiến bác sĩ hoặc gọi Hotline {hotline} để được tư vấn chọn dòng phù hợp nhé!"
+            ),
+            "intent": "guardrail_trap",
+            "matched_level": "offline_medical_guard",
+            "mode_used": "deterministic_guardrail",
+            "cards": [],
+            "order_saved": None,
+            "support_saved": None,
+            "tool_calls_log": [],
+        }
 
     # 2. Tra trực tiếp theo đúng mã SKU có trong câu hỏi
     raw_upper = raw_text.upper()
@@ -268,31 +290,54 @@ class AgentCore:
         deadline: float,
         temperature: float = 0.2,
     ) -> tuple[dict[str, Any], bool]:
-        """Thử Primary trước, lỗi 429/400 tool_use_failed/5xx/timeout thì xoay sang Secondary trong trần timeout."""
+        """Thử Primary trước, lỗi 429/400 tool_use_failed/5xx/timeout thì xoay vòng các model dự phòng + 1 nhịp chờ ngắn nếu tất cả cùng 429."""
         primary = settings.llm_agent_model
-        fallback = settings.llm_fallback_model
         candidates: list[tuple[str, float, bool]] = []
         if primary:
             candidates.append((primary, settings.llm_agent_primary_timeout_sec, False))
-        if settings.llm_fallback_enabled and fallback and fallback != primary:
-            candidates.append((fallback, settings.llm_agent_fallback_timeout_sec, True))
+        if settings.llm_fallback_enabled:
+            for fb_model in settings.llm_fallback_models:
+                if fb_model and fb_model != primary:
+                    candidates.append((fb_model, settings.llm_agent_fallback_timeout_sec, True))
 
         last_res: dict[str, Any] = {"ok": False, "content": "", "tool_calls": [], "model": "", "status_code": None, "error": "no_model"}
-        for model_name, max_t, is_fb in candidates:
-            rem = deadline - time.perf_counter()
-            if rem <= 0.35:
-                break
-            res = await call_openai_with_tools(
-                messages=messages,
-                tools=tools,
-                model=model_name,
-                timeout_sec=min(max_t, rem),
-                max_tokens=512,
-                temperature=temperature,
-            )
-            if res.get("ok"):
-                return res, is_fb
-            last_res = res
+
+        for attempt in range(2):
+            now = time.monotonic()
+            # Ưu tiên model không đang trong cooldown 429; nếu tất cả đang cooldown vẫn thử lượt này sau khi chờ ngắn
+            ready = [c for c in candidates if _MODEL_COOLDOWN_UNTIL.get(c[0], 0.0) <= now]
+            ordered = ready + [c for c in candidates if c not in ready] if ready else candidates
+
+            all_rate_limited = True
+            for model_name, max_t, is_fb in ordered:
+                rem = deadline - time.perf_counter()
+                if rem < 0.8:
+                    all_rate_limited = False
+                    break
+                res = await call_openai_with_tools(
+                    messages=messages,
+                    tools=tools,
+                    model=model_name,
+                    timeout_sec=min(max_t, rem),
+                    max_tokens=512,
+                    temperature=temperature,
+                )
+                if res.get("ok"):
+                    _MODEL_COOLDOWN_UNTIL.pop(model_name, None)
+                    return res, is_fb
+                last_res = res
+                if res.get("error") == "rate_limited":
+                    ra = res.get("retry_after")
+                    cd = min(max(float(ra or 5.0), 2.0), 15.0)
+                    _MODEL_COOLDOWN_UNTIL[model_name] = time.monotonic() + cd
+                else:
+                    all_rate_limited = False
+
+            if attempt == 0 and all_rate_limited and candidates and (deadline - time.perf_counter()) > 2.2:
+                await asyncio.sleep(1.5)
+                continue
+            break
+
         return last_res, False
 
     async def run_turn(
@@ -446,7 +491,10 @@ class AgentCore:
             )
             for tc in tcs:
                 tool_calls_log.append(tc["name"])
-                result = executor.execute(tc["name"], tc["arguments"])
+                try:
+                    result = executor.execute(tc["name"], tc["arguments"])
+                except Exception:
+                    result = {"ok": False, "error": "tool_execution_error"}
                 messages.append(
                     {
                         "role": "tool",
@@ -480,6 +528,74 @@ class AgentCore:
                     session=session,
                 )
 
+        # Chống ảo giác hành động (1): Tự báo "đã chốt đơn / mã đơn giả" mà CHƯA gọi confirm_order
+        norm_final = normalize_text(final_reply)
+        draft_now = (session.get("order_state") or {}).get("draft_order")
+        fake_confirm = bool("confirm_order" not in tool_calls_log and _FAKE_ORDER_CONFIRM_RE.search(norm_final))
+        hollow_deferral = bool(not tool_calls_log and len(final_reply) <= 180 and _HOLLOW_DEFERRAL_RE.search(norm_final))
+        if (fake_confirm or hollow_deferral) and (deadline - time.perf_counter()) > 1.2:
+            nudge = (
+                "[HỆ THỐNG] Bạn CHƯA gọi confirm_order nên đơn hàng CHƯA được lưu vào hệ thống! "
+                "Tuyệt đối không tự bịa mã đơn. Hãy gọi NGAY confirm_order (nếu khách xác nhận từ bảng tóm tắt) "
+                "hoặc prepare_order_summary ngay trong lượt này."
+                if fake_confirm
+                else "[HỆ THỐNG] Không hứa kiểm tra sau — hãy gọi NGAY công cụ phù hợp (search_products / quote_cart / prepare_order_summary / lookup_knowledge) trong lượt này để trả lời đầy đủ cho khách."
+            )
+            messages.append({"role": "assistant", "content": final_reply})
+            messages.append({"role": "user", "content": nudge})
+            retry_res, is_fb = await self._call_with_failover(
+                messages, AGENT_TOOL_SCHEMAS, deadline=deadline, temperature=0.1
+            )
+            used_fallback_model = used_fallback_model or is_fb
+            if retry_res.get("ok"):
+                retry_tcs = retry_res.get("tool_calls") or []
+                if retry_tcs:
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": retry_res.get("content") or None,
+                            "tool_calls": [
+                                {"id": tc["id"], "type": "function", "function": {"name": tc["name"], "arguments": tc["raw_arguments"]}}
+                                for tc in retry_tcs
+                            ],
+                        }
+                    )
+                    for tc in retry_tcs:
+                        tool_calls_log.append(tc["name"])
+                        try:
+                            r_tool = executor.execute(tc["name"], tc["arguments"])
+                        except Exception:
+                            r_tool = {"ok": False, "error": "tool_execution_error"}
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc["id"],
+                                "name": tc["name"],
+                                "content": json.dumps(r_tool, ensure_ascii=False),
+                            }
+                        )
+                    if (deadline - time.perf_counter()) > 1.0:
+                        fin2, is_fb2 = await self._call_with_failover(
+                            messages, None, deadline=deadline, temperature=0.1
+                        )
+                        used_fallback_model = used_fallback_model or is_fb2
+                        if fin2.get("ok") and fin2.get("content"):
+                            final_reply = str(fin2["content"]).strip()
+                        elif executor.fallback_render:
+                            final_reply = executor.fallback_render
+                    elif executor.fallback_render:
+                        final_reply = executor.fallback_render
+                elif retry_res.get("content"):
+                    final_reply = str(retry_res["content"]).strip()
+        # Bảo vệ cuối cùng: nếu vẫn tự nói "đã chốt đơn" mà chưa lưu đơn thật -> thay bằng fallback an toàn
+        if "confirm_order" not in tool_calls_log and _FAKE_ORDER_CONFIRM_RE.search(normalize_text(final_reply)):
+            if isinstance(draft_now, dict) and draft_now.get("summary_text"):
+                final_reply = str(draft_now["summary_text"])
+            else:
+                hotline = str(identity.get("hotline") or "").strip()
+                hot_bit = f" hoặc gọi Hotline {hotline}" if hotline else ""
+                final_reply = f"Dạ đơn hàng chưa được ghi nhận vào hệ thống ạ. Anh/chị nhắn 'Xác nhận' sau bảng tóm tắt{hot_bit} để em lên đơn chính thức nhé!"
+
         # Chuẩn hóa plain-text và bỏ ngoặc mã SKU khi khách không hỏi mã
         cleaned_reply = strip_markdown(final_reply)
         cleaned_reply = strip_unsolicited_sku(cleaned_reply, raw_text, "")
@@ -492,7 +608,9 @@ class AgentCore:
         )
         allowed_facts = "\n".join(executor.verified_facts + ([prior_assistant_facts] if prior_assistant_facts else []))
 
-        ok_ver, ver_reason = verify_agent_reply(cleaned_reply, allowed_facts, allow_long_summary=True)
+        ok_ver, ver_reason = verify_agent_reply(
+            cleaned_reply, allowed_facts, allow_long_summary=True, user_message=raw_text
+        )
         if not ok_ver:
             # 1-shot self-repair trong phần ngân sách thời gian còn lại
             repaired = ""
@@ -514,7 +632,9 @@ class AgentCore:
                 used_fallback_model = used_fallback_model or is_fb
                 if rep_res.get("ok") and rep_res.get("content"):
                     cand_rep = strip_unsolicited_sku(strip_markdown(rep_res["content"]), raw_text, "")
-                    ok_rep, _ = verify_agent_reply(cand_rep, allowed_facts, allow_long_summary=True)
+                    ok_rep, _ = verify_agent_reply(
+                        cand_rep, allowed_facts, allow_long_summary=True, user_message=raw_text
+                    )
                     if ok_rep:
                         repaired = cand_rep
             if repaired:

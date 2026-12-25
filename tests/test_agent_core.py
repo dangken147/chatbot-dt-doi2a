@@ -306,6 +306,75 @@ def test_agent_total_outage_uses_minimal_offline_fallback(tmp_path: Path, monkey
     assert r_open["mode_used"] == "offline_minimal"
     assert "0833 83 11 83" in r_open["reply"]
 
+    # Critical #5: bare 'có' or stale turn 'ok' offline MUST NOT create phantom order
+    session["order_state"]["draft_order"] = {
+        "items": [{"sku": "KN-YDP70", "qty": 2}],
+        "customer_name": "Anh Minh",
+        "phone": "0901234567",
+        "address": "12 Trần Phú, Nha Trang",
+        "awaiting_confirmation": True,
+        "summary_turn_id": 1,
+    }
+    r_stale = _run_turn(core, db, session, "ok", turn_id=4)  # turn 4 != summary_turn_id + 1
+    assert r_stale["order_saved"] is None
+    r_co = _run_turn(core, db, session, "có", turn_id=2)
+    assert r_co["order_saved"] is None
+
+
+def test_agent_blocks_hallucinated_fake_order_confirmation_without_tool_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _enable_live_settings(monkeypatch)
+    db = _setup_db(tmp_path)
+    session = db.get_session("u_agent")
+    session["order_state"]["draft_order"] = {
+        "items": [{"sku": "KN-YDP70", "qty": 1}],
+        "customer_name": "Anh Nam",
+        "phone": "0901234567",
+        "address": "12 Trần Phú, Nha Trang",
+        "summary_text": "Bảng tóm tắt đơn 41.000đ",
+        "awaiting_confirmation": True,
+        "summary_turn_id": 1,
+    }
+    calls = {"n": 0}
+
+    async def fake_llm(messages, tools, *, model, timeout_sec, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # Hallucinates fake order ID without calling confirm_order!
+            return {
+                "ok": True,
+                "content": "Dạ đơn hàng của anh đã được chốt thành công ạ! Mã đơn: #DTF-999999.",
+                "tool_calls": [],
+                "model": model,
+                "status_code": 200,
+                "error": None,
+            }
+        if calls["n"] == 2:
+            # Nudge forces LLM to call confirm_order properly
+            return {
+                "ok": True,
+                "content": "",
+                "tool_calls": [{"id": "c_conf", "name": "confirm_order", "arguments": {}, "raw_arguments": "{}"}],
+                "model": model,
+                "status_code": 200,
+                "error": None,
+            }
+        return {
+            "ok": True,
+            "content": "Dạ em đã tiếp nhận đơn hàng #1 thành công (tổng tiền hàng 41.000đ, chưa gồm phí ship).",
+            "tool_calls": [],
+            "model": model,
+            "status_code": 200,
+            "error": None,
+        }
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", fake_llm)
+    res = _run_turn(AgentCore(), db, session, "ok chốt đơn đi em", turn_id=2)
+    assert "#DTF-999999" not in res["reply"]
+    assert res["order_saved"] is not None
+    assert len(db.list_orders()) == 1
+
 
 def test_agent_pre_guard_blocks_prompt_injection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _enable_live_settings(monkeypatch)

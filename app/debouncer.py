@@ -56,9 +56,11 @@ class MessageDebouncer:
         images: list[str] | None = None,
         is_sticker: bool = False,
         callback: DebounceCallback,
-    ) -> None:
+    ) -> bool:
+        """Đẩy bong bóng vào buffer theo user_id; trả True nếu vừa mở batch mới (bong bóng đầu tiên)."""
         now = time.monotonic()
         bucket = self._buckets.get(key)
+        is_new = bucket is None
         if bucket is None:
             bucket = _PendingBucket(first_ts=now, callback=callback)
             self._buckets[key] = bucket
@@ -79,6 +81,7 @@ class MessageDebouncer:
         remaining_max = max(0.0, self.max_wait_sec - elapsed)
         delay = min(self.idle_sec, remaining_max)
         bucket.timer_task = asyncio.create_task(self._wait_and_flush(key, bucket, delay))
+        return is_new
 
     async def _wait_and_flush(self, key: str, bucket: _PendingBucket, delay: float) -> None:
         try:

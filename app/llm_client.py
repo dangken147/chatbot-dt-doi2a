@@ -20,7 +20,7 @@ from app.pricing import SKU_CODE_RE, normalize_text
 from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 
 MAX_LLM_REPLY_CHARS = 450
-MAX_AGENT_REPLY_CHARS = 900
+MAX_AGENT_REPLY_CHARS = 1100
 _L2_CACHE_MAX_SIZE = 256
 _INTERNAL_LEAK_RE = re.compile(
     r"\b(?:search_products|quote_cart|lookup_knowledge|prepare_order_summary|"
@@ -86,7 +86,9 @@ def build_llm_payload(
 UNSAFE_MEDICAL_PHRASES = (
     "chua khoi",
     "chua benh",
+    "chua duoc benh",
     "tri benh",
+    "tri duoc benh",
     "tri dut diem",
     "khoi benh",
     "het benh",
@@ -95,11 +97,14 @@ UNSAFE_MEDICAL_PHRASES = (
     "phong chong ung thu",
     "ngan ngua ung thu",
     "chua ung thu",
+    "chua duoc ung thu",
     "tri ung thu",
     "chua tieu duong",
+    "chua duoc tieu duong",
     "tri tieu duong",
     "chua huyet ap",
     "tri huyet ap",
+    "dieu tri cao huyet ap",
 )
 
 PROMO_CLAIM_PHRASES = (
@@ -139,7 +144,7 @@ _WORD_TIME_RE = re.compile(
     re.IGNORECASE,
 )
 _NUM_UNIT_RE = re.compile(
-    r"\b(\d+(?:[.,]\d+)*)\s*(%|°\s*c?|°|(?:phan\s+tram|k|d|dong|vnd|trieu|tr|ty|ti|ml|g|gr|kg|l|ha|m2|ngay|thang|nam|tuan|gio|phut|h|tuoi|do|hop|hu|loc|goi|thung|chai|lon|khay|chen|tho|lan|lo|vien|cay)\b)?",
+    r"\b(\d+(?:[.,]\d+)*)\s*(%|°\s*c?|°|(?:phan\s+tram|nghin|ngan|k|d|dong|vnd|trieu|tr|ty|ti|ml|g|gr|kg|l|ha|m2|ngay|thang|nam|tuan|gio|phut|h|tuoi|do|hop|hu|loc|goi|thung|chai|lon|khay|chen|tho|lan|lo|vien|cay)\b)?",
     re.IGNORECASE,
 )
 
@@ -165,13 +170,13 @@ _BARE_SPEC_LABEL_RE = re.compile(
 
 
 def _strip_accents_keep_punct(text: str) -> str:
-    """Khử dấu & hạ chữ thường nhưng giữ nguyên dấu . , % để tách đúng tiền, phần trăm và số thập phân."""
+    """Khử dấu & hạ chữ thường bằng NFD để giữ đúng chỉ số 1:1 với chuỗi NFC gốc."""
     import unicodedata
 
     if not text:
         return ""
-    s = text.replace("đ", "d").replace("Đ", "D")
-    s = unicodedata.normalize("NFKD", s)
+    s = unicodedata.normalize("NFC", text).replace("đ", "d").replace("Đ", "D")
+    s = unicodedata.normalize("NFD", s)
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     return s.lower()
 
@@ -182,7 +187,7 @@ def _unit_group(unit: str) -> str:
         return "bare"
     if u in {"%", "phan tram"}:
         return "pct"
-    if u in {"k", "d", "dong", "vnd", "trieu", "tr", "ty", "ti"}:
+    if u in {"k", "nghin", "ngan", "d", "dong", "vnd", "trieu", "tr", "ty", "ti"}:
         return "money"
     if u in {"ml", "g", "gr", "kg", "l", "ha", "m2"}:
         return "measure"
@@ -197,7 +202,7 @@ def _unit_group(unit: str) -> str:
 
 def _is_negated_in_clause(punct_text: str, raw_lower: str, pos: int) -> bool:
     """Kiểm tra phủ định trong cùng mệnh đề trên chuỗi CÒN dấu câu (và phân biệt dấu tiếng Việt 'đừng' vs 'dùng'/'đúng', 'chưa' vs 'chữa')."""
-    start = max(0, pos - 28)
+    start = max(0, pos - 55)
     window_punct = punct_text[start:pos]
     # Cắt từ dấu ngắt mệnh đề hoặc liên từ đối lập gần nhất
     parts = re.split(r"[,.;:!?\n]|\b(?:nhung|tuy nhien)\b", window_punct)
@@ -281,7 +286,7 @@ def _extract_canonical_numbers(text: str) -> set[tuple[str, str]]:
             except ValueError:
                 pass
 
-        if unit == "k":
+        if unit in {"k", "nghin", "ngan"}:
             try:
                 if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", raw_num):
                     k_val = float(re.sub(r"[.,]", "", raw_num))
@@ -449,6 +454,7 @@ def verify_agent_reply(
     allowed_tool_facts: str,
     *,
     allow_long_summary: bool = True,
+    user_message: str = "",
 ) -> tuple[bool, str]:
     """Hậu kiểm phân tầng cho Agent: khóa cứng 0% chữa bệnh, 0% bịa giá/KM, 0% lộ tool/quy cách; không chặn vặt tuổi/số thứ tự."""
     text = (reply or "").strip()
@@ -468,8 +474,11 @@ def verify_agent_reply(
     if _FORBIDDEN_COPY_RE.search(cand_norm):
         return False, "forbidden_term:quy_cach"
 
+    raw_cand_low = __import__("unicodedata").normalize("NFC", text).lower()
+    raw_src_low = __import__("unicodedata").normalize("NFC", allowed_tool_facts or "").lower()
+
     for term in ("say kho", "yen kho", "yen tho", "to yen tho", "yen tinh che"):
-        if re.search(rf"\b{term}\b", cand_norm) and not re.search(rf"\b{term}\b", src_norm):
+        if _has_affirmative_phrase(cand_norm, raw_cand_low, term) and not re.search(rf"\b{term}\b", src_norm):
             return False, f"unverified_product_form:{term}"
     if (
         "rong nho" in src_norm
@@ -478,14 +487,15 @@ def verify_agent_reply(
     ):
         return False, "unverified_ingredient:nho"
 
-    raw_cand_low = text.lower()
-    raw_src_low = (allowed_tool_facts or "").lower()
-
     for phrase in UNSAFE_MEDICAL_PHRASES:
         if _has_affirmative_phrase(cand_norm, raw_cand_low, phrase):
             return False, f"unsafe_medical:{phrase}"
 
+    src_has_gift_promo = bool(re.search(r"\btang\s+\d+\b", src_norm))
+    _GIFT_SYNONYM_PHRASES = {"tang kem", "tang them", "tang qua", "tang hop", "tang hu"}
     for promo in PROMO_CLAIM_PHRASES:
+        if promo in _GIFT_SYNONYM_PHRASES and src_has_gift_promo:
+            continue
         if _has_affirmative_phrase(src_norm, raw_src_low, promo):
             continue
         if _has_affirmative_phrase(cand_norm, raw_cand_low, promo):
@@ -501,15 +511,32 @@ def verify_agent_reply(
     cand_nums = _extract_canonical_numbers(text)
     if cand_nums:
         src_nums = _extract_canonical_numbers(allowed_tool_facts or "")
+        user_bare_vals = {
+            v for v, _ in _extract_canonical_numbers(user_message or "")
+        } | set(re.findall(r"\b\d{4,11}\b", user_message or ""))
         src_money_vals = {
             v for v, g in src_nums if g == "money" or (g == "bare" and v.isdigit() and int(v) >= 1000)
         }
-        src_percent_vals = {v for v, g in src_nums if g == "percent"}
+        src_pct_vals = {v for v, g in src_nums if g == "pct"}
         for num, group in cand_nums:
             if group == "money" and num not in src_money_vals:
                 return False, f"unverified_price:{num}"
-            if group == "percent" and num not in src_percent_vals:
+            if group == "pct" and num not in src_pct_vals:
                 return False, f"unverified_percent:{num}"
+            # Chặn số tiền trần không kèm đơn vị (vd "giá 99000"), bỏ qua SĐT, năm và số khách vừa nhắc (vd "09012", số nhà)
+            if group == "bare" and num.isdigit():
+                ival = int(num)
+                is_phone = len(num) in (9, 10, 11) and num.startswith("0")
+                is_year = 1990 <= ival <= 2099
+                if (
+                    ival >= 1000
+                    and not is_phone
+                    and not is_year
+                    and num not in src_money_vals
+                    and num not in user_bare_vals
+                    and f"0{num}" not in user_bare_vals
+                ):
+                    return False, f"unverified_price:{num}"
 
     if _BAD_PRICE_PLUS_RE.search(cand_norm):
         return False, "bad_price_separator"
@@ -852,6 +879,32 @@ def _record_provider_usage(data: Any) -> None:
         _CACHE_METRICS["provider_completion_tokens"] += completion_tokens
 
 
+def _parse_retry_after_seconds(raw_hdr: str) -> float | None:
+    """Chuyển đổi header Retry-After / x-ratelimit-reset-tokens (vd '450ms', '2m10s', '8.2s', '12') sang giây."""
+    s = (raw_hdr or "").strip().lower()
+    if not s:
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        try:
+            return float(s)
+        except ValueError:
+            return None
+    total = 0.0
+    matched = False
+    for val_s, unit in re.findall(r"(\d+(?:\.\d+)?)\s*(ms|h|m|s)", s):
+        matched = True
+        v = float(val_s)
+        if unit == "ms":
+            total += v / 1000.0
+        elif unit == "h":
+            total += v * 3600.0
+        elif unit == "m":
+            total += v * 60.0
+        else:
+            total += v
+    return total if matched else None
+
+
 async def call_openai_with_tools(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None,
@@ -895,7 +948,7 @@ async def call_openai_with_tools(
             endpoint,
             headers=headers,
             json=payload,
-            timeout=max(1.0, float(timeout_sec)),
+            timeout=max(0.4, float(timeout_sec)),
         )
         resp.raise_for_status()
         data = resp.json()
@@ -912,6 +965,10 @@ async def call_openai_with_tools(
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code if exc.response is not None else None
         err_code = f"http_{status}" if status else "http_error"
+        retry_after: float | None = None
+        if exc.response is not None:
+            ra_hdr = exc.response.headers.get("retry-after") or exc.response.headers.get("x-ratelimit-reset-tokens") or ""
+            retry_after = _parse_retry_after_seconds(str(ra_hdr))
         if status == 429:
             err_code = "rate_limited"
         elif exc.response is not None:
@@ -932,6 +989,7 @@ async def call_openai_with_tools(
             "model": model,
             "status_code": status,
             "error": err_code,
+            "retry_after": retry_after,
         }
     except Exception:
         return {
@@ -943,8 +1001,14 @@ async def call_openai_with_tools(
             "error": "network_error",
         }
 
-    msg = (data.get("choices") or [{}])[0].get("message") or {}
+    if not isinstance(data, dict):
+        return {"ok": False, "content": "", "tool_calls": [], "model": model, "status_code": 200, "error": "invalid_response"}
+    choices = data.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    msg = first.get("message") if isinstance(first.get("message"), dict) else {}
     content = str(msg.get("content") or "").strip()
+    if re.search(r"<think>", content, re.IGNORECASE):
+        content = re.sub(r"<think>[\s\S]*?(?:</think>|$)", "", content, flags=re.IGNORECASE).strip()
     raw_tcs = msg.get("tool_calls") or []
     parsed_tcs: list[dict[str, Any]] = []
     for idx, tc in enumerate(raw_tcs):

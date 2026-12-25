@@ -48,6 +48,7 @@ from app.database import BUG_CATEGORIES, BUG_STATUSES, Database
 from app.debouncer import MessageDebouncer
 from app.engine import ChatEngine, format_compact_summary
 from app.llm_client import (
+    MAX_AGENT_REPLY_CHARS,
     MAX_LLM_REPLY_CHARS,
     build_llm_payload,
     clear_llm_cache,
@@ -329,6 +330,12 @@ class SettingsUpdate(BaseModel):
     LLM_BASE_URL: str | None = None
     LLM_API_KEY: str | None = None
     LLM_MODEL: str | None = None
+    LLM_AGENT_MODEL: str | None = None
+    LLM_FALLBACK_MODEL: str | None = None
+    LLM_AGENT_PRIMARY_TIMEOUT_SEC: str | float | None = None
+    LLM_AGENT_FALLBACK_TIMEOUT_SEC: str | float | None = None
+    WEBHOOK_DEBOUNCE_SEC: str | float | None = None
+    WEBHOOK_DEBOUNCE_MAX_SEC: str | float | None = None
     UPBASE_BASE_URL: str | None = None
     UPBASE_API_KEY: str | None = None
     VISION_PROVIDER: str | None = None
@@ -456,7 +463,8 @@ async def api_ai_topology() -> dict[str, Any]:
 
     provider_host = urlparse(settings.llm_base_url).netloc if settings.llm_base_url else ""
     upbase_host = urlparse(settings.upbase_base_url).netloc if settings.upbase_base_url else ""
-    is_reasoning = is_reasoning_model(settings.llm_model)
+    eff_chat_model = settings.llm_agent_model or settings.llm_model
+    is_reasoning = is_reasoning_model(eff_chat_model)
     with_barcode = sum(1 for p in products if (p.get("barcode") or "").strip())
     online_products_cnt = sum(1 for p in products if is_online_product(p))
     offline_products_cnt = len(products) - online_products_cnt
@@ -484,7 +492,7 @@ async def api_ai_topology() -> dict[str, Any]:
     eff_vision = settings.effective_vision_model
     is_vision_auto = bool(not settings.vision_model and eff_vision)
     is_offline_mode = settings.llm_mode == "offline"
-    openai_ready = bool(settings.has_openai_config and settings.llm_model)
+    openai_ready = bool(settings.has_openai_config and eff_chat_model)
     upbase_ready = bool(settings.has_upbase_config)
     primary_ready = upbase_ready if settings.llm_primary_provider == "upbase" else openai_ready
     chat_status = (
@@ -637,16 +645,17 @@ async def api_ai_topology() -> dict[str, Any]:
             "provider_order": settings.active_provider_order(),
             "provider_host": provider_host,
             "chat_llm": {
-                "model": settings.llm_model,
+                "model": eff_chat_model,
+                "fallback_models": settings.llm_fallback_models,
                 "provider_host": provider_host,
                 "api_key_set": bool(settings.llm_api_key),
                 "api_key_masked": safe["LLM_API_KEY"],
                 "primary_provider": settings.llm_primary_provider,
                 "fallback_enabled": settings.llm_fallback_enabled,
                 "is_reasoning": is_reasoning,
-                "temperature": 0.1,
-                "max_tokens": 512 if is_reasoning else 220,
-                "timeout_sec": settings.llm_timeout_sec,
+                "temperature": 0.2,
+                "max_tokens": 768 if is_reasoning else 512,
+                "timeout_sec": settings.llm_agent_primary_timeout_sec,
                 "status": chat_status,
             },
             "upbase_llm": {
@@ -690,13 +699,13 @@ async def api_ai_topology() -> dict[str, Any]:
         },
         "guardrails_and_outputs": {
             "output_verifier": {
-                "max_chars": MAX_LLM_REPLY_CHARS,
+                "max_chars": MAX_AGENT_REPLY_CHARS,
                 "reminder_injection": True,
                 "blocks": [
                     "Bịa giá / số liệu ngoài nguồn",
                     "Cam kết chữa bệnh",
                     "Freeship / khuyến mãi không có",
-                    f"Trả lời dài quá {MAX_LLM_REPLY_CHARS} ký tự",
+                    f"Trả lời dài quá {MAX_AGENT_REPLY_CHARS} ký tự",
                 ],
                 "status": "active",
             },
@@ -729,7 +738,7 @@ async def health_check() -> dict[str, Any]:
         "short_name": identity.get("short_name", ""),
         "llm_mode": settings.llm_mode,
         "llm_configured": settings.has_live_llm_config,
-        "llm_model": settings.llm_model,
+        "llm_model": settings.llm_agent_model or settings.llm_model,
         "meta_configured": settings.has_meta_token,
         "zalo_bot_configured": settings.has_zalo_bot_config,
         "zalo_webhook_ready": settings.has_zalo_webhook_config,
@@ -1197,8 +1206,9 @@ async def _probe_openai_conn() -> dict[str, Any]:
         "Authorization": f"Bearer {settings.llm_api_key}",
         "Content-Type": "application/json",
     }
+    probe_model = settings.llm_agent_model or settings.llm_model
     payload = build_llm_payload(
-        model=settings.llm_model,
+        model=probe_model,
         messages=[{"role": "user", "content": "Chào bạn, trả lời đúng 1 chữ: OK"}],
         max_tokens=64,
         temperature=0.0,
@@ -1215,7 +1225,7 @@ async def _probe_openai_conn() -> dict[str, Any]:
                     "ok": True,
                     "provider": "openai",
                     "mode": "live_llm",
-                    "message": f"Kết nối Model {settings.llm_model} thành công! Phản hồi thử: {sample or 'OK'}",
+                    "message": f"Kết nối Model {probe_model} thành công! Phản hồi thử: {sample or 'OK'}",
                 }
             return {
                 "ok": False,
@@ -1476,7 +1486,10 @@ async def api_conversation_detail(user_id: str) -> dict[str, Any]:
         "user_id": user_id,
         "conversation_mode": db.get_conversation_mode(user_id),
         "total": total,
-        "order_active": bool(session.get("order_state", {}).get("active")),
+        "order_active": bool(
+            session.get("order_state", {}).get("active")
+            or session.get("order_state", {}).get("draft_order")
+        ),
         "customer_pronoun": session.get("customer_pronoun") or "anh/chị",
         "customer_region": session.get("customer_region") or "neutral",
         "compact_state": compact_state,
@@ -1559,7 +1572,10 @@ async def api_conversation_updates(user_id: str, after_id: int = 0) -> dict[str,
         "conversation_mode": db.get_conversation_mode(user_id),
         "last_id": last_id,
         "total": total,
-        "order_active": bool(session.get("order_state", {}).get("active")),
+        "order_active": bool(
+            session.get("order_state", {}).get("active")
+            or session.get("order_state", {}).get("draft_order")
+        ),
         "customer_pronoun": session.get("customer_pronoun") or "anh/chị",
         "customer_region": session.get("customer_region") or "neutral",
         "compact_summary": format_compact_summary(session.get("compact_state") or {}),
@@ -2060,7 +2076,6 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
                 _webhook_debouncer.configure(
                     settings.webhook_debounce_sec, settings.webhook_debounce_max_sec
                 )
-                await _send_meta_typing_on(sender_id)
 
                 async def _meta_debounced_cb(
                     merged_text: str,
@@ -2069,6 +2084,11 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
                     _sid: str = sender_id,
                     _uid: str = fb_user_id,
                 ) -> None:
+                    # Kiểm tra lại human takeover ngay lúc timer nổ để không cướp lời nhân viên
+                    if db.get_conversation_mode(_uid) == "human":
+                        inbound_label = merged_text or ("[Khách gửi hình ảnh]" if merged_imgs else "[Nhãn dán]")
+                        await _record_human_mode_inbound(_uid, "messenger", inbound_label)
+                        return
                     r_deb = await engine.chat(
                         user_id=_uid,
                         message=merged_text,
@@ -2079,13 +2099,15 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
                     if r_deb.get("reply"):
                         await _send_meta_message(_sid, r_deb["reply"])
 
-                await _webhook_debouncer.enqueue(
+                is_new_bucket = await _webhook_debouncer.enqueue(
                     fb_user_id,
                     text,
                     images=image_urls or None,
                     is_sticker=is_sticker,
                     callback=_meta_debounced_cb,
                 )
+                if is_new_bucket:
+                    asyncio.create_task(_send_meta_typing_on(sender_id))
                 processed.append(
                     {
                         "sender_id": sender_id,
@@ -2232,6 +2254,10 @@ async def _process_zalo_update(body: dict[str, Any], send_live: bool = True) -> 
             _uid: str = user_id,
             _dname: str = upd["display_name"],
         ) -> None:
+            if db.get_conversation_mode(_uid) == "human":
+                inbound_label = merged_text or "[Khách gửi hình ảnh]"
+                await _record_human_mode_inbound(_uid, "zalo", inbound_label)
+                return
             r_deb = await engine.chat(
                 user_id=_uid,
                 message=merged_text,

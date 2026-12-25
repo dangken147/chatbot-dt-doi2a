@@ -54,8 +54,8 @@ def test_settings_defaults_for_groq_agent_and_debounce(monkeypatch: pytest.Monke
     monkeypatch.setattr(config_mod, "load_dotenv", lambda *a, **kw: None)
 
     s = config_mod.Settings()
-    assert s.llm_agent_model == "llama-3.3-70b-versatile"
-    assert s.llm_fallback_model != ""
+    assert s.llm_agent_model == "openai/gpt-oss-120b"
+    assert len(s.llm_fallback_models) >= 2
     assert s.llm_fallback_model != s.llm_agent_model
     assert s.llm_agent_primary_timeout_sec == 4.0
     assert s.llm_agent_fallback_timeout_sec == 3.0
@@ -176,6 +176,53 @@ def test_verifier_blocks_medical_cure_and_ungrounded_price_not_in_tool_facts() -
     )
     assert ok_qc is False
     assert "forbidden_term" in reason_qc
+
+    # Critical #1: block ungrounded percentage, nghìn/ngàn, and bare integer >= 1000
+    ok_pct, reason_pct = llm_client.verify_agent_reply(
+        "Dạ mẫu này giảm ưu đãi 50% ạ.", facts
+    )
+    assert ok_pct is False and "unverified_percent" in reason_pct or "hallucinated_promo" in reason_pct
+
+    ok_pct2, reason_pct2 = llm_client.verify_agent_reply(
+        "Dạ tổ yến nguyên chất 90% ạ.", facts
+    )
+    assert ok_pct2 is False and "unverified_percent" in reason_pct2
+
+    ok_nghin, reason_nghin = llm_client.verify_agent_reply(
+        "Dạ giá chỉ 99 nghìn thôi anh ạ.", facts
+    )
+    assert ok_nghin is False and "unverified_price" in reason_nghin
+
+    ok_bare, reason_bare = llm_client.verify_agent_reply(
+        "Dạ giá bán là 99000 nhé anh.", facts
+    )
+    assert ok_bare is False and "unverified_price" in reason_bare
+
+    # Critical #3 + Important #3: parse ms/m duration headers & strip unclosed <think>
+    assert llm_client._parse_retry_after_seconds("450ms") == pytest.approx(0.45)
+    assert llm_client._parse_retry_after_seconds("2m10s") == pytest.approx(130.0)
+    assert llm_client._parse_retry_after_seconds("8.2s") == pytest.approx(8.2)
+
+    # Negated long medical refusal & negated raw nest must PASS
+    ok_neg_med, _ = llm_client.verify_agent_reply(
+        "Dạ yến sào là thực phẩm dinh dưỡng bổ trợ, không có tác dụng chữa trị hay ngăn ngừa ung thư ạ.",
+        facts,
+    )
+    assert ok_neg_med is True
+
+    ok_neg_raw, _ = llm_client.verify_agent_reply(
+        "Dạ bên em không bán tổ yến thô nguyên tổ ạ.",
+        facts,
+    )
+    assert ok_neg_raw is True
+
+    # Echoing customer's invalid short phone "09012" must NOT be rejected as invented price
+    ok_echo_phone, reason_echo = llm_client.verify_agent_reply(
+        "Dạ số điện thoại 09012 chưa đủ 10 chữ số ạ, anh nhắn lại giúp em nhé!",
+        "",
+        user_message="tên Lê Hoàng Anh, SĐT 09012, giao 25 Lê Thánh Tôn",
+    )
+    assert ok_echo_phone is True, f"Unexpected rejection: {reason_echo}"
 
 
 def test_verifier_allows_age_ordinals_phone_and_long_order_summary() -> None:

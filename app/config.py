@@ -238,6 +238,9 @@ class Settings:
         llm_mod = sys.modules.get("app.llm_client")
         if llm_mod is not None and hasattr(llm_mod, "clear_llm_cache"):
             llm_mod.clear_llm_cache()
+        agent_mod = sys.modules.get("app.agent_core")
+        if agent_mod is not None and hasattr(agent_mod, "clear_agent_cooldowns"):
+            agent_mod.clear_agent_cooldowns()
 
     @property
     def has_openai_config(self) -> bool:
@@ -276,20 +279,33 @@ class Settings:
     def llm_agent_model(self) -> str:
         if self._raw_llm_agent_model:
             return self._raw_llm_agent_model
+        if self.llm_model:
+            return self.llm_model
         if self.is_groq_llm_endpoint:
-            return "llama-3.3-70b-versatile"
-        return self.llm_model
+            return "openai/gpt-oss-120b"
+        return ""
 
     @property
     def llm_fallback_model(self) -> str:
-        if self._raw_llm_fallback_model:
-            return self._raw_llm_fallback_model
+        models = self.llm_fallback_models
+        return models[0] if models else self.llm_agent_model
+
+    @property
+    def llm_fallback_models(self) -> list[str]:
         primary = self.llm_agent_model
-        if self.llm_model and self.llm_model != primary:
-            return self.llm_model
+        out: list[str] = []
+        if self._raw_llm_fallback_model:
+            for m in self._raw_llm_fallback_model.split(","):
+                ms = m.strip()
+                if ms and ms != primary and ms not in out:
+                    out.append(ms)
         if self.is_groq_llm_endpoint:
-            return "llama-3.1-8b-instant" if primary != "llama-3.1-8b-instant" else "qwen/qwen3-32b"
-        return primary
+            for cand in ("qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"):
+                if cand != primary and cand not in out:
+                    out.append(cand)
+        elif self.llm_model and self.llm_model != primary and self.llm_model not in out:
+            out.append(self.llm_model)
+        return out
 
     @property
     def effective_vision_provider(self) -> str:
@@ -463,6 +479,34 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError("COMPACT_KEEP_RECENT phải là số nguyên (2–50).") from exc
             if not (2 <= c_keep <= 50):
                 raise ValueError("COMPACT_KEEP_RECENT phải nằm trong khoảng 2 đến 50.")
+        elif k == "LLM_AGENT_PRIMARY_TIMEOUT_SEC" and val_str:
+            try:
+                v_t = float(val_str)
+            except ValueError as exc:
+                raise ValueError("LLM_AGENT_PRIMARY_TIMEOUT_SEC phải là số thực (1–30 giây).") from exc
+            if not (1.0 <= v_t <= 30.0):
+                raise ValueError("LLM_AGENT_PRIMARY_TIMEOUT_SEC phải nằm trong khoảng 1 đến 30 giây.")
+        elif k == "LLM_AGENT_FALLBACK_TIMEOUT_SEC" and val_str:
+            try:
+                v_t = float(val_str)
+            except ValueError as exc:
+                raise ValueError("LLM_AGENT_FALLBACK_TIMEOUT_SEC phải là số thực (1–30 giây).") from exc
+            if not (1.0 <= v_t <= 30.0):
+                raise ValueError("LLM_AGENT_FALLBACK_TIMEOUT_SEC phải nằm trong khoảng 1 đến 30 giây.")
+        elif k == "WEBHOOK_DEBOUNCE_SEC" and val_str:
+            try:
+                v_d = float(val_str)
+            except ValueError as exc:
+                raise ValueError("WEBHOOK_DEBOUNCE_SEC phải là số thực (0–15 giây).") from exc
+            if not (0.0 <= v_d <= 15.0):
+                raise ValueError("WEBHOOK_DEBOUNCE_SEC phải nằm trong khoảng 0 đến 15 giây.")
+        elif k == "WEBHOOK_DEBOUNCE_MAX_SEC" and val_str:
+            try:
+                v_dm = float(val_str)
+            except ValueError as exc:
+                raise ValueError("WEBHOOK_DEBOUNCE_MAX_SEC phải là số thực (0–30 giây).") from exc
+            if not (0.0 <= v_dm <= 30.0):
+                raise ValueError("WEBHOOK_DEBOUNCE_MAX_SEC phải nằm trong khoảng 0 đến 30 giây.")
         elif k == "GSHEET_CREDS_PATH" and val_str:
             cand_path = Path(val_str)
             if cand_path.is_absolute() or ".." in cand_path.parts:

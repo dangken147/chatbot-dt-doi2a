@@ -156,7 +156,8 @@ class ChatEngine:
                 background_tasks=background_tasks,
             )
 
-    def _extract_known_phone(self, raw_text: str, history: list[dict[str, Any]]) -> str:
+    def _extract_known_phone(self, raw_text: str, history: list[dict[str, Any]], hotline: str = "") -> str:
+        hotline_digits = re.sub(r"\D+", "", hotline or "")
         for cand_msg in [raw_text] + [
             str(m.get("content") or "") for m in reversed(history) if m.get("role") == "user"
         ]:
@@ -165,9 +166,11 @@ class ChatEngine:
                 r"\b(?:sdt|so dien thoai|dien thoai|lien he|goi)\b", cand_norm
             ):
                 continue
-            found = re.findall(r"(?<!\d)(0[35789]\d{8})(?!\d)", re.sub(r"[\s.\-]", "", cand_msg))
-            if found:
-                return found[-1]
+            matches = re.findall(r"(?<!\d)(0[35789](?:[\s.\-]?\d){8})(?!\d)", cand_msg)
+            for raw_m in reversed(matches):
+                digits = re.sub(r"\D+", "", raw_m)
+                if len(digits) == 10 and (not hotline_digits or digits != hotline_digits):
+                    return digits
         return ""
 
     async def _handle_vision_turn(
@@ -212,9 +215,10 @@ class ChatEngine:
             ):
                 matched_prods = [p for p, _ in ranked_hits]
                 top = matched_prods[0]
+                top_price = format_vnd(top["retail_price"]) if int(top.get("retail_price") or 0) > 0 else "liên hệ báo giá"
                 reply = (
                     "Dạ theo ảnh anh/chị gửi, đây là:\n"
-                    f"- {top['name']} (mã {top['sku']}): {format_vnd(top['retail_price'])}\n\n"
+                    f"- {top['name']} (mã {top['sku']}): {top_price}\n\n"
                     "Anh/chị muốn lên đơn luôn hay xem thêm mẫu tương tự ạ?"
                 )
                 return {
@@ -230,7 +234,7 @@ class ChatEngine:
             if ranked_hits and top_score >= 65.0:
                 matched_prods = [p for p, _ in ranked_hits]
                 cand_lines = "\n".join(
-                    f"- {p['name']} (mã {p['sku']}): {format_vnd(p['retail_price'])}"
+                    f"- {p['name']} (mã {p['sku']}): {format_vnd(p['retail_price']) if int(p.get('retail_price') or 0) > 0 else 'liên hệ báo giá'}"
                     for p in matched_prods
                 )
                 reply = (
@@ -319,7 +323,9 @@ class ChatEngine:
         compact_state: dict[str, Any] = session.get("compact_state") or {}
         session["compact_state"] = compact_state
 
-        known_customer_phone = self._extract_known_phone(raw_text, history)
+        known_customer_phone = self._extract_known_phone(
+            raw_text, history, hotline=str(identity.get("hotline") or "")
+        )
         proxy_signal = detect_proxy_order_signal(raw_text)
         pronoun_locked = bool(compact_state.get("_admin_pronoun_locked"))
         region_locked = bool(compact_state.get("_admin_region_locked"))
@@ -405,7 +411,7 @@ class ChatEngine:
             support_saved = agent_out["support_saved"]
             last_products = session.get("last_products") or last_products
 
-        reply = apply_pronoun(reply, customer_pronoun)
+        reply = apply_pronoun(reply, customer_pronoun, region=customer_region)
         latency_ms = int((time.perf_counter() - t0) * 1000)
 
         if not dry_run:
