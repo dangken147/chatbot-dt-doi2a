@@ -66,6 +66,9 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
     monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
     for key in (
+        "LLM_BACKUP_BASE_URL",
+        "LLM_BACKUP_API_KEY",
+        "LLM_BACKUP_MODEL",
         "VISION_PROVIDER",
         "VISION_MODEL",
         "VISION_BASE_URL",
@@ -84,6 +87,9 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(cfg.settings, "llm_mode", "offline")
     monkeypatch.setattr(cfg.settings, "llm_primary_provider", "openai")
     monkeypatch.setattr(cfg.settings, "llm_fallback_enabled", True)
+    monkeypatch.setattr(cfg.settings, "llm_backup_base_url", "")
+    monkeypatch.setattr(cfg.settings, "llm_backup_api_key", "")
+    monkeypatch.setattr(cfg.settings, "llm_backup_model", "")
     monkeypatch.setattr(cfg.settings, "upbase_base_url", "https://ai.upbase.vn/v1")
     monkeypatch.setattr(cfg.settings, "upbase_api_key", "")
     monkeypatch.setattr(cfg.settings, "vision_provider", "auto")

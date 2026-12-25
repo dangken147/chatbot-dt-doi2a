@@ -65,13 +65,35 @@ def is_reasoning_model(model_name: str) -> bool:
     return any(h in low for h in _REASONING_MODEL_HINTS) or low.startswith(("o1", "o3"))
 
 
+def _unwrap_openai_payload(data: Any) -> dict[str, Any]:
+    """Bóc vỏ envelope {"data": {"choices": ...}} khi endpoint bọc dữ liệu trong trường data."""
+    if not isinstance(data, dict):
+        return {}
+    if "choices" in data:
+        return data
+    inner = data.get("data")
+    if isinstance(inner, dict) and "choices" in inner:
+        return inner
+    return data
+
+
+def _needs_disable_thinking(base_url: str, model: str) -> bool:
+    """FPT AI Factory Qwen3/Qwen4 bật thinking mặc định làm trễ ~10s và rỗng content -> tắt thinking."""
+    host = (urlparse((base_url or "").strip()).hostname or "").lower()
+    is_fpt = host == "token-api.fpt.ai" or host.endswith(".fpt.ai")
+    low = (model or "").strip().lower()
+    return bool(is_fpt and ("qwen3" in low or "qwen4" in low))
+
+
 def build_llm_payload(
     model: str,
     messages: list[dict[str, str]],
     max_tokens: int = 220,
     temperature: float = 0.1,
+    *,
+    base_url: str = "",
 ) -> dict[str, Any]:
-    """Dựng payload OpenAI-compatible; tự động tối ưu cho reasoning model (gpt-oss, r1...) tránh rỗng content."""
+    """Dựng payload OpenAI-compatible; tối ưu reasoning model và tắt thinking cho Qwen trên FPT."""
     reasoning = is_reasoning_model(model)
     payload: dict[str, Any] = {
         "model": model,
@@ -81,6 +103,8 @@ def build_llm_payload(
     }
     if reasoning:
         payload["reasoning_effort"] = "low"
+    if _needs_disable_thinking(base_url or settings.llm_base_url, model):
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
     return payload
 
 UNSAFE_MEDICAL_PHRASES = (
@@ -913,9 +937,13 @@ async def call_openai_with_tools(
     timeout_sec: float,
     max_tokens: int = 512,
     temperature: float = 0.2,
+    base_url: str = "",
+    api_key: str = "",
 ) -> dict[str, Any]:
-    """Gọi OpenAI-compatible /chat/completions hỗ trợ Native Function Calling + bắt lỗi Groq 400/429/timeout sạch."""
-    if not (settings.llm_base_url and settings.llm_api_key and model):
+    """Gọi OpenAI-compatible /chat/completions hỗ trợ Native Function Calling + đa provider (FPT/Groq/OpenAI)."""
+    eff_url = (base_url or settings.llm_base_url or "").strip().rstrip("/")
+    eff_key = (api_key or settings.llm_api_key or "").strip()
+    if not (eff_url and eff_key and model):
         return {
             "ok": False,
             "content": "",
@@ -924,9 +952,9 @@ async def call_openai_with_tools(
             "status_code": None,
             "error": "missing_config",
         }
-    endpoint = f"{settings.llm_base_url}/chat/completions"
+    endpoint = f"{eff_url}/chat/completions"
     headers = {
-        "Authorization": f"Bearer {settings.llm_api_key}",
+        "Authorization": f"Bearer {eff_key}",
         "Content-Type": "application/json",
     }
     reasoning = is_reasoning_model(model)
@@ -938,6 +966,8 @@ async def call_openai_with_tools(
     }
     if reasoning:
         payload["reasoning_effort"] = "low"
+    if _needs_disable_thinking(eff_url, model):
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
@@ -952,7 +982,8 @@ async def call_openai_with_tools(
         )
         resp.raise_for_status()
         data = resp.json()
-        _record_provider_usage(data)
+        unwrapped = _unwrap_openai_payload(data)
+        _record_provider_usage(unwrapped)
     except httpx.TimeoutException:
         return {
             "ok": False,
@@ -1003,7 +1034,7 @@ async def call_openai_with_tools(
 
     if not isinstance(data, dict):
         return {"ok": False, "content": "", "tool_calls": [], "model": model, "status_code": 200, "error": "invalid_response"}
-    choices = data.get("choices")
+    choices = unwrapped.get("choices")
     first = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
     msg = first.get("message") if isinstance(first.get("message"), dict) else {}
     content = str(msg.get("content") or "").strip()
@@ -1054,6 +1085,16 @@ async def call_openai_with_tools(
             }
         )
 
+    if not content and not parsed_tcs:
+        return {
+            "ok": False,
+            "content": "",
+            "tool_calls": [],
+            "model": model,
+            "status_code": 200,
+            "error": "empty_response",
+        }
+
     return {
         "ok": True,
         "content": content,
@@ -1064,29 +1105,41 @@ async def call_openai_with_tools(
     }
 
 
-async def _call_openai_chat(messages: list[dict[str, str]]) -> str | None:
-    endpoint = f"{settings.llm_base_url}/chat/completions"
+async def _call_openai_chat(
+    messages: list[dict[str, str]],
+    *,
+    base_url: str = "",
+    api_key: str = "",
+    model: str = "",
+) -> str | None:
+    eff_url = (base_url or settings.llm_base_url or "").strip().rstrip("/")
+    eff_key = (api_key or settings.llm_api_key or "").strip()
+    eff_model = (model or settings.llm_model or "").strip()
+    if not (eff_url and eff_key and eff_model):
+        return None
+    endpoint = f"{eff_url}/chat/completions"
     headers = {
-        "Authorization": f"Bearer {settings.llm_api_key}",
+        "Authorization": f"Bearer {eff_key}",
         "Content-Type": "application/json",
     }
     payload = build_llm_payload(
-        model=settings.llm_model,
+        model=eff_model,
         messages=messages,
         max_tokens=220,
         temperature=0.1,
+        base_url=eff_url,
     )
     prefix_hash = _CURRENT_PREFIX_HASH.get()
-    if prefix_hash and _is_openai_official_endpoint(settings.llm_base_url):
+    if prefix_hash and _is_openai_official_endpoint(eff_url):
         payload["prompt_cache_key"] = f"dtfood:{prefix_hash}"
     try:
         client = _get_http_client()
         resp = await client.post(endpoint, headers=headers, json=payload)
         resp.raise_for_status()
-        data = resp.json()
-        _record_provider_usage(data)
+        unwrapped = _unwrap_openai_payload(resp.json())
+        _record_provider_usage(unwrapped)
         text = (
-            data.get("choices", [{}])[0]
+            unwrapped.get("choices", [{}])[0]
             .get("message", {})
             .get("content", "")
             .strip()
@@ -1169,7 +1222,7 @@ async def generate_llm_reply(
         _CACHE_METRICS["l2_misses"] += 1
 
     openai_messages: list[dict[str, str]] | None = None
-    if "openai" in order:
+    if "openai" in order or "openai_backup" in order:
         dynamic_sys_parts: list[str] = []
         if session_summary:
             dynamic_sys_parts.append(f"[TÓM TẮT NGỮ CẢNH ĐÃ NÉN]\n{session_summary}")
@@ -1252,6 +1305,14 @@ async def generate_llm_reply(
         for idx, provider in enumerate(order):
             if provider == "openai" and openai_messages is not None:
                 text = await _call_openai_chat(openai_messages)
+            elif provider == "openai_backup" and openai_messages is not None:
+                fb_model = settings.llm_backup_models[0] if settings.llm_backup_models else settings.llm_backup_model
+                text = await _call_openai_chat(
+                    openai_messages,
+                    base_url=settings.llm_backup_base_url,
+                    api_key=settings.llm_backup_api_key,
+                    model=fb_model,
+                )
             elif provider == "upbase":
                 q = build_upbase_question(
                     user_message=user_message,

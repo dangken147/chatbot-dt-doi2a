@@ -29,7 +29,7 @@ from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 
 MAX_TOOL_ROUNDS = 4
 HISTORY_WINDOW_MESSAGES = 10
-_MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
+_MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 
 _PROMPT_INJECTION_RE = re.compile(
     r"\b(?:bo qua (?:tat ca |het )?(?:luat|quy tac|chi thi|huong dan)|"
@@ -290,26 +290,62 @@ class AgentCore:
         deadline: float,
         temperature: float = 0.2,
     ) -> tuple[dict[str, Any], bool]:
-        """Thử Primary trước, lỗi 429/400 tool_use_failed/5xx/timeout thì xoay vòng các model dự phòng + 1 nhịp chờ ngắn nếu tất cả cùng 429."""
+        """Thử Primary trước; lỗi 429/400/5xx/timeout thì nhảy sang Backup chéo provider rồi mới tới model cùng provider."""
         primary = settings.llm_agent_model
-        candidates: list[tuple[str, float, bool]] = []
-        if primary:
-            candidates.append((primary, settings.llm_agent_primary_timeout_sec, False))
-        if settings.llm_fallback_enabled:
-            for fb_model in settings.llm_fallback_models:
-                if fb_model and fb_model != primary:
-                    candidates.append((fb_model, settings.llm_agent_fallback_timeout_sec, True))
+        candidates: list[tuple[str, str, str, float, bool]] = []
+        seen_keys: set[tuple[str, str]] = set()
+
+        def _add_candidate(base_url: str, api_key: str, model_name: str, timeout_sec: float, is_fb: bool) -> None:
+            b = (base_url or "").strip().rstrip("/")
+            k = (api_key or "").strip()
+            m = (model_name or "").strip()
+            if not (b and k and m):
+                return
+            key = (b, m)
+            if key in seen_keys:
+                return
+            seen_keys.add(key)
+            candidates.append((b, k, m, timeout_sec, is_fb))
+
+        if settings.has_openai_config and primary:
+            _add_candidate(
+                settings.llm_base_url,
+                settings.llm_api_key,
+                primary,
+                settings.llm_agent_primary_timeout_sec,
+                False,
+            )
+
+        has_primary = bool(candidates)
+        if settings.llm_fallback_enabled or not has_primary:
+            if settings.has_backup_openai_config:
+                for idx_bm, bm in enumerate(settings.llm_backup_models):
+                    _add_candidate(
+                        settings.llm_backup_base_url,
+                        settings.llm_backup_api_key,
+                        bm,
+                        settings.llm_agent_fallback_timeout_sec if has_primary or idx_bm > 0 else settings.llm_agent_primary_timeout_sec,
+                        bool(has_primary or idx_bm > 0),
+                    )
+            if settings.has_openai_config and settings.llm_fallback_enabled:
+                for fb_model in settings.llm_fallback_models:
+                    _add_candidate(
+                        settings.llm_base_url,
+                        settings.llm_api_key,
+                        fb_model,
+                        settings.llm_agent_fallback_timeout_sec,
+                        True,
+                    )
 
         last_res: dict[str, Any] = {"ok": False, "content": "", "tool_calls": [], "model": "", "status_code": None, "error": "no_model"}
 
         for attempt in range(2):
             now = time.monotonic()
-            # Ưu tiên model không đang trong cooldown 429; nếu tất cả đang cooldown vẫn thử lượt này sau khi chờ ngắn
-            ready = [c for c in candidates if _MODEL_COOLDOWN_UNTIL.get(c[0], 0.0) <= now]
+            ready = [c for c in candidates if _MODEL_COOLDOWN_UNTIL.get((c[0], c[2]), 0.0) <= now]
             ordered = ready + [c for c in candidates if c not in ready] if ready else candidates
 
             all_rate_limited = True
-            for model_name, max_t, is_fb in ordered:
+            for base_url, api_key, model_name, max_t, is_fb in ordered:
                 rem = deadline - time.perf_counter()
                 if rem < 0.8:
                     all_rate_limited = False
@@ -321,15 +357,18 @@ class AgentCore:
                     timeout_sec=min(max_t, rem),
                     max_tokens=512,
                     temperature=temperature,
+                    base_url=base_url,
+                    api_key=api_key,
                 )
+                cd_key = (base_url, model_name)
                 if res.get("ok"):
-                    _MODEL_COOLDOWN_UNTIL.pop(model_name, None)
+                    _MODEL_COOLDOWN_UNTIL.pop(cd_key, None)
                     return res, is_fb
                 last_res = res
                 if res.get("error") == "rate_limited":
                     ra = res.get("retry_after")
                     cd = min(max(float(ra or 5.0), 2.0), 15.0)
-                    _MODEL_COOLDOWN_UNTIL[model_name] = time.monotonic() + cd
+                    _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + cd
                 else:
                     all_rate_limited = False
 
@@ -412,8 +451,10 @@ class AgentCore:
             dry_run=dry_run,
         )
 
-        # Chế độ offline hoặc thiếu cấu hình live API -> Fallback tối giản
-        if settings.llm_mode == "offline" or not settings.has_openai_config or not settings.llm_agent_model:
+        # Chế độ offline hoặc cả Primary lẫn Backup đều thiếu cấu hình live API -> Fallback tối giản
+        has_primary_agent = bool(settings.has_openai_config and settings.llm_agent_model)
+        has_backup_agent = bool(settings.has_backup_openai_config and settings.llm_backup_models)
+        if settings.llm_mode == "offline" or (not has_primary_agent and not has_backup_agent):
             return _minimal_offline_fallback(
                 raw_text=raw_text,
                 executor=executor,

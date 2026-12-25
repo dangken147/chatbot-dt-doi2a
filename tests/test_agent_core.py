@@ -62,6 +62,9 @@ def _enable_live_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(agent_core.settings, "llm_mode", "live")
     monkeypatch.setattr(agent_core.settings, "llm_base_url", "https://api.groq.com/openai/v1")
     monkeypatch.setattr(agent_core.settings, "llm_api_key", "gsk_test")
+    monkeypatch.setattr(agent_core.settings, "llm_backup_base_url", "")
+    monkeypatch.setattr(agent_core.settings, "llm_backup_api_key", "")
+    monkeypatch.setattr(agent_core.settings, "llm_backup_model", "")
     monkeypatch.setattr(agent_core.settings, "_raw_llm_agent_model", "llama-3.3-70b-versatile")
     monkeypatch.setattr(agent_core.settings, "_raw_llm_fallback_model", "openai/gpt-oss-120b")
 

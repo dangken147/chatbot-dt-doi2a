@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from app.config import settings
+from app.llm_client import _unwrap_openai_payload
 
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 ALLOWED_IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp"}
@@ -249,16 +250,22 @@ async def _extract_with_openai_compatible(
         "temperature": 0.0,
         ("max_completion_tokens" if provider == "groq" else "max_tokens"): 260,
     }
-    endpoint = f"{settings.llm_base_url}/chat/completions"
+    if provider == "groq":
+        base_url, api_key = settings.groq_credentials
+        if not (base_url and api_key):
+            return {"ok": False, "reason": "vision_missing_groq_config"}
+    else:
+        base_url, api_key = settings.llm_base_url, settings.llm_api_key
+    endpoint = f"{base_url}/chat/completions"
     headers = {
-        "Authorization": f"Bearer {settings.llm_api_key}",
+        "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
     try:
         async with httpx.AsyncClient(timeout=max(float(settings.llm_timeout_sec or 8.0), 10.0)) as client:
             resp = await client.post(endpoint, headers=headers, json=payload)
             resp.raise_for_status()
-            data = resp.json()
+            data = _unwrap_openai_payload(resp.json())
         raw_content = (
             data.get("choices", [{}])[0]
             .get("message", {})

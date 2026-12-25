@@ -32,6 +32,9 @@ ALLOWED_ENV_KEYS = {
     "LLM_BASE_URL",
     "LLM_API_KEY",
     "LLM_MODEL",
+    "LLM_BACKUP_BASE_URL",
+    "LLM_BACKUP_API_KEY",
+    "LLM_BACKUP_MODEL",
     "LLM_AGENT_MODEL",
     "LLM_FALLBACK_MODEL",
     "LLM_AGENT_PRIMARY_TIMEOUT_SEC",
@@ -62,6 +65,7 @@ ALLOWED_ENV_KEYS = {
 
 SECRET_ENV_KEYS = {
     "LLM_API_KEY",
+    "LLM_BACKUP_API_KEY",
     "UPBASE_API_KEY",
     "META_PAGE_ACCESS_TOKEN",
     "META_APP_SECRET",
@@ -170,6 +174,9 @@ class Settings:
         self.llm_base_url: str = os.getenv("LLM_BASE_URL", "").strip().rstrip("/")
         self.llm_api_key: str = os.getenv("LLM_API_KEY", "").strip()
         self.llm_model: str = os.getenv("LLM_MODEL", "").strip()
+        self.llm_backup_base_url: str = os.getenv("LLM_BACKUP_BASE_URL", "").strip().rstrip("/")
+        self.llm_backup_api_key: str = os.getenv("LLM_BACKUP_API_KEY", "").strip()
+        self.llm_backup_model: str = os.getenv("LLM_BACKUP_MODEL", "").strip()
         self._raw_llm_agent_model: str = os.getenv("LLM_AGENT_MODEL", "").strip()
         self._raw_llm_fallback_model: str = os.getenv("LLM_FALLBACK_MODEL", "").strip()
         self.llm_agent_primary_timeout_sec: float = _safe_float_env(
@@ -247,23 +254,30 @@ class Settings:
         return bool(self.llm_base_url and self.llm_api_key)
 
     @property
+    def has_backup_openai_config(self) -> bool:
+        return bool(self.llm_backup_base_url and self.llm_backup_api_key)
+
+    @property
     def has_upbase_config(self) -> bool:
         return bool(self.upbase_base_url and self.upbase_api_key)
 
     @property
     def has_live_llm_config(self) -> bool:
-        return self.has_openai_config or self.has_upbase_config
+        return self.has_openai_config or self.has_backup_openai_config or self.has_upbase_config
 
     def active_provider_order(self) -> list[str]:
         """Trả thứ tự provider đủ cấu hình theo Primary và tùy chọn Dự phòng."""
-        secondary = "upbase" if self.llm_primary_provider == "openai" else "openai"
         candidates = [self.llm_primary_provider]
         if self.llm_fallback_enabled:
-            candidates.append(secondary)
+            if self.llm_primary_provider == "upbase":
+                candidates.extend(["openai", "openai_backup"])
+            else:
+                candidates.extend(["openai_backup", "upbase"])
         return [
             p
             for p in candidates
             if (p == "openai" and self.has_openai_config)
+            or (p == "openai_backup" and self.has_backup_openai_config)
             or (p == "upbase" and self.has_upbase_config)
         ]
 
@@ -274,6 +288,34 @@ class Settings:
     @property
     def is_groq_llm_endpoint(self) -> bool:
         return urlparse(self.llm_base_url).hostname == "api.groq.com"
+
+    @property
+    def is_groq_backup_endpoint(self) -> bool:
+        return urlparse(self.llm_backup_base_url).hostname == "api.groq.com"
+
+    @property
+    def groq_credentials(self) -> tuple[str, str]:
+        """Tìm endpoint & API key Groq từ Primary hoặc Backup để Vision không gãy khi đảo FPT lên chính."""
+        if self.has_openai_config and self.is_groq_llm_endpoint:
+            return (self.llm_base_url, self.llm_api_key)
+        if self.has_backup_openai_config and self.is_groq_backup_endpoint:
+            return (self.llm_backup_base_url, self.llm_backup_api_key)
+        return ("", "")
+
+    @property
+    def llm_backup_models(self) -> list[str]:
+        """Danh sách model cho Backup provider (tự xoay vòng 3 model đang sống nếu Backup là Groq)."""
+        out: list[str] = []
+        if self.llm_backup_model:
+            for m in self.llm_backup_model.split(","):
+                ms = m.strip()
+                if ms and ms not in out:
+                    out.append(ms)
+        if self.is_groq_backup_endpoint:
+            for cand in ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
+                if cand not in out:
+                    out.append(cand)
+        return out
 
     @property
     def llm_agent_model(self) -> str:
@@ -314,7 +356,7 @@ class Settings:
             return self.vision_provider
         if self.has_gemini_vision_config:
             return "gemini"
-        if self.has_openai_config and self.is_groq_llm_endpoint:
+        if self.has_groq_vision_config:
             # Keep custom legacy model IDs working; otherwise prefer Groq's current vision model.
             if self.vision_model and not self.vision_model.startswith("qwen/"):
                 return "openai_compatible"
@@ -323,7 +365,8 @@ class Settings:
 
     @property
     def has_groq_vision_config(self) -> bool:
-        return bool(self.has_openai_config and self.is_groq_llm_endpoint)
+        base_url, api_key = self.groq_credentials
+        return bool(base_url and api_key)
 
     @property
     def has_vision_config(self) -> bool:
@@ -371,6 +414,10 @@ class Settings:
             "LLM_API_KEY": mask_secret(self.llm_api_key),
             "LLM_API_KEY_SET": bool(self.llm_api_key),
             "LLM_MODEL": self.llm_model,
+            "LLM_BACKUP_BASE_URL": self.llm_backup_base_url,
+            "LLM_BACKUP_API_KEY": mask_secret(self.llm_backup_api_key),
+            "LLM_BACKUP_API_KEY_SET": bool(self.llm_backup_api_key),
+            "LLM_BACKUP_MODEL": self.llm_backup_model,
             "LLM_AGENT_MODEL": self.llm_agent_model,
             "LLM_FALLBACK_MODEL": self.llm_fallback_model,
             "LLM_AGENT_PRIMARY_TIMEOUT_SEC": self.llm_agent_primary_timeout_sec,
@@ -387,6 +434,7 @@ class Settings:
             "VISION_API_KEY": mask_secret(self.vision_api_key),
             "VISION_API_KEY_SET": bool(self.vision_api_key),
             "EFFECTIVE_VISION_MODEL": self.effective_vision_model,
+            "HAS_GROQ_VISION": self.has_groq_vision_config,
             "LLM_TIMEOUT_SEC": self.llm_timeout_sec,
             "LLM_CACHE_TTL_SEC": self.llm_cache_ttl_sec,
             "COMPACT_AFTER_MESSAGES": self.compact_after_messages,

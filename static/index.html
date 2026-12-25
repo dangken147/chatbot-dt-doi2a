@@ -5322,11 +5322,12 @@
       if (!grid || !state.settings) return;
       const s = state.settings;
       const openaiOk = Boolean(s.LLM_BASE_URL && (s.LLM_API_KEY_SET || s.LLM_API_KEY));
+      const backupOk = Boolean(s.LLM_BACKUP_BASE_URL && (s.LLM_BACKUP_API_KEY_SET || s.LLM_BACKUP_API_KEY));
       const upbaseOk = Boolean(s.UPBASE_BASE_URL && (s.UPBASE_API_KEY_SET || s.UPBASE_API_KEY));
       const vp = s.VISION_PROVIDER || "auto";
       const visionOk = vp === "gemini"
         ? Boolean(s.VISION_API_KEY_SET || s.VISION_API_KEY)
-        : (vp === "groq" ? openaiOk : Boolean(s.VISION_API_KEY_SET || s.VISION_API_KEY || openaiOk));
+        : (vp === "groq" ? Boolean(s.HAS_GROQ_VISION) : Boolean(s.VISION_API_KEY_SET || s.VISION_API_KEY || s.HAS_GROQ_VISION || openaiOk));
       const metaOk = Boolean(s.META_VERIFY_TOKEN && (s.META_PAGE_ACCESS_TOKEN_SET || s.META_PAGE_ACCESS_TOKEN));
       const metaHmac = Boolean(s.META_APP_SECRET_SET || s.META_APP_SECRET);
       const zaloOk = Boolean(s.ZALO_BOT_CONFIGURED || ((s.ZALO_BOT_TOKEN_SET || s.ZALO_BOT_TOKEN) && (s.ZALO_BOT_WEBHOOK_SECRET_SET || s.ZALO_BOT_WEBHOOK_SECRET) && s.ZALO_BOT_WEBHOOK_URL));
@@ -5335,11 +5336,18 @@
 
       const cards = [
         {
-          key: "openai", title: "OpenAI / Groq Chat", desc: "Lõi hội thoại đa lượt & dự phòng",
+          key: "openai", title: "AI Chính (FPT / OpenAI / Groq)", desc: "Lõi hội thoại Native Tool-Calling chính",
           tone: openaiOk ? "ok" : "muted",
           badge: openaiOk ? (s.LLM_PRIMARY_PROVIDER === "openai" ? "AI chính" : "Dự phòng") : "Chưa cấu hình",
           lines: [`Model: ${s.LLM_MODEL || "Chưa đặt"}`, `URL: ${s.LLM_BASE_URL || "Chưa đặt"}`],
           testFn: "testLlmConn('openai')",
+        },
+        {
+          key: "openai_backup", title: "AI Dự phòng (Groq / OpenAI)", desc: "Failover chéo provider khi AI chính lỗi/429 & cấp Vision Groq",
+          tone: backupOk ? "ok" : "muted",
+          badge: backupOk ? "Dự phòng sẵn sàng" : "Chưa cấu hình",
+          lines: [`Model: ${s.LLM_BACKUP_MODEL || "Chưa đặt"}`, `URL: ${s.LLM_BACKUP_BASE_URL || "Chưa đặt"}`],
+          testFn: "testLlmConn('openai_backup')",
         },
         {
           key: "upbase", title: "Upbase Managed AI", desc: "Cụm AI doanh nghiệp ai.upbase.vn",
@@ -5432,12 +5440,19 @@
       let testKey = key;
 
       if (key === "openai") {
-        title = "OpenAI / Groq Chat";
-        sub = "Base URL, Model và API Key cho luồng OpenAI-compatible.";
+        title = "AI Chính (FPT / OpenAI / Groq)";
+        sub = "Base URL, Model và API Key cho luồng AI chính OpenAI-compatible.";
         fieldsHtml =
-          _textInputHtml("LLM_BASE_URL", "setLlmUrl", "Base URL (OpenAI / Groq)", "http://.../v1", "url") +
-          _textInputHtml("LLM_MODEL", "setLlmModel", "Model Chat", "VD: qwen-4b") +
-          _secretInputHtml("LLM_API_KEY", "setLlmKey", "API Key (OpenAI / Groq)", "Nhập key mới (giữ chuỗi che nếu không đổi)");
+          _textInputHtml("LLM_BASE_URL", "setLlmUrl", "Base URL (FPT / OpenAI / Groq)", "https://token-api.fpt.ai/v1", "url") +
+          _textInputHtml("LLM_MODEL", "setLlmModel", "Model Chat", "VD: Qwen4-35B-A3B") +
+          _secretInputHtml("LLM_API_KEY", "setLlmKey", "API Key (FPT / OpenAI / Groq)", "Nhập key mới (giữ chuỗi che nếu không đổi)");
+      } else if (key === "openai_backup") {
+        title = "AI Dự phòng (Groq / OpenAI-compatible)";
+        sub = "Tự động tiếp quản khi AI chính lỗi/429/timeout và tự cung cấp khóa cho Vision Groq.";
+        fieldsHtml =
+          _textInputHtml("LLM_BACKUP_BASE_URL", "setLlmBackupUrl", "Backup Base URL (Groq / OpenAI)", "https://api.groq.com/openai/v1", "url") +
+          _textInputHtml("LLM_BACKUP_MODEL", "setLlmBackupModel", "Backup Model", "VD: openai/gpt-oss-120b") +
+          _secretInputHtml("LLM_BACKUP_API_KEY", "setLlmBackupKey", "Backup API Key", "Nhập key mới (giữ chuỗi che nếu không đổi)");
       } else if (key === "upbase") {
         title = "Upbase Managed AI";
         sub = "Endpoint và khóa doanh nghiệp ai.upbase.vn.";
@@ -5543,6 +5558,7 @@
     async function testFromApiDrawer() {
       const key = state.apiDrawerKey;
       if (key === "openai") await testLlmConn("openai");
+      else if (key === "openai_backup") await testLlmConn("openai_backup");
       else if (key === "upbase") await testUpbaseConn();
       else if (key === "vision") await testVisionConn();
       else if (key === "meta") await testMetaConn();
@@ -5571,12 +5587,15 @@
       const llmMode = s.LLM_MODE || "auto";
       const llmUrl = String(s.LLM_BASE_URL || "").trim();
       const llmKey = String(s.LLM_API_KEY || "").trim();
+      const backupUrl = String(s.LLM_BACKUP_BASE_URL || "").trim();
+      const backupKey = String(s.LLM_BACKUP_API_KEY || "").trim();
       const upbaseUrl = String(s.UPBASE_BASE_URL || "").trim();
       const upbaseKey = String(s.UPBASE_API_KEY || "").trim();
       const compactAfter = Number(s.COMPACT_AFTER_MESSAGES ?? 6);
       const compactKeep = Number(s.COMPACT_KEEP_RECENT ?? 4);
 
       const openaiReady = Boolean(llmUrl && (llmKey || s.LLM_API_KEY_SET));
+      const backupReady = Boolean(backupUrl && (backupKey || s.LLM_BACKUP_API_KEY_SET));
       const upbaseReady = Boolean(upbaseUrl && (upbaseKey || s.UPBASE_API_KEY_SET));
       if (llmMode === "live") {
         const priReady = pri === "upbase" ? upbaseReady : openaiReady;
@@ -5585,7 +5604,7 @@
           openApiDrawer(pri);
           return false;
         }
-        if (fallback && !openaiReady && !upbaseReady) {
+        if (fallback && !openaiReady && !backupReady && !upbaseReady) {
           toast("Chế độ live yêu cầu nhập đủ Base URL và API Key của ít nhất 1 cụm AI.");
           openApiDrawer(pri);
           return false;
@@ -5620,6 +5639,9 @@
               VISION_API_KEY: String(s.VISION_API_KEY || "").trim(),
               LLM_BASE_URL: llmUrl,
               LLM_API_KEY: llmKey,
+              LLM_BACKUP_BASE_URL: backupUrl,
+              LLM_BACKUP_API_KEY: backupKey,
+              LLM_BACKUP_MODEL: String(s.LLM_BACKUP_MODEL || "").trim(),
               UPBASE_BASE_URL: upbaseUrl,
               UPBASE_API_KEY: upbaseKey,
               COMPACT_AFTER_MESSAGES: compactAfter,
@@ -5657,9 +5679,11 @@
     }
 
     async function testLlmConn(provider = "primary") {
-      const targetKey = provider === "upbase" ? "upbase" : "openai";
+      const targetKey = provider === "upbase" ? "upbase" : (provider === "openai_backup" ? "openai_backup" : "openai");
       const el = document.getElementById("connTestResult");
-      if (el) el.textContent = provider === "upbase" ? "Đang kiểm tra Upbase AI..." : "Đang kiểm tra AI...";
+      if (el) el.textContent = provider === "upbase"
+        ? "Đang kiểm tra Upbase AI..."
+        : (provider === "openai_backup" ? "Đang kiểm tra AI Dự phòng..." : "Đang kiểm tra AI chính...");
       try {
         const qs = provider && provider !== "primary" ? `?provider=${encodeURIComponent(provider)}` : "";
         const res = await api(`/api/settings/test-llm${qs}`, { method: "POST" });
@@ -5720,13 +5744,14 @@
     async function testAllConns() {
       await Promise.all([
         testLlmConn("openai"),
+        testLlmConn("openai_backup"),
         testUpbaseConn(),
         testVisionConn(),
         testMetaConn(),
         testZaloConn(),
         testGsheetConn(),
       ]);
-      const keys = ["openai", "upbase", "vision", "meta", "zalo", "storage"];
+      const keys = ["openai", "openai_backup", "upbase", "vision", "meta", "zalo", "storage"];
       const okCount = keys.filter(k => state.connStatuses[k]?.ok).length;
       const el = document.getElementById("connTestResult");
       if (el) {

@@ -50,6 +50,7 @@ from app.engine import ChatEngine, format_compact_summary
 from app.llm_client import (
     MAX_AGENT_REPLY_CHARS,
     MAX_LLM_REPLY_CHARS,
+    _unwrap_openai_payload,
     build_llm_payload,
     clear_llm_cache,
     close_llm_http_clients,
@@ -330,6 +331,9 @@ class SettingsUpdate(BaseModel):
     LLM_BASE_URL: str | None = None
     LLM_API_KEY: str | None = None
     LLM_MODEL: str | None = None
+    LLM_BACKUP_BASE_URL: str | None = None
+    LLM_BACKUP_API_KEY: str | None = None
+    LLM_BACKUP_MODEL: str | None = None
     LLM_AGENT_MODEL: str | None = None
     LLM_FALLBACK_MODEL: str | None = None
     LLM_AGENT_PRIMARY_TIMEOUT_SEC: str | float | None = None
@@ -493,6 +497,7 @@ async def api_ai_topology() -> dict[str, Any]:
     is_vision_auto = bool(not settings.vision_model and eff_vision)
     is_offline_mode = settings.llm_mode == "offline"
     openai_ready = bool(settings.has_openai_config and eff_chat_model)
+    backup_ready = bool(settings.has_backup_openai_config and settings.llm_backup_models)
     upbase_ready = bool(settings.has_upbase_config)
     primary_ready = upbase_ready if settings.llm_primary_provider == "upbase" else openai_ready
     chat_status = (
@@ -500,7 +505,7 @@ async def api_ai_topology() -> dict[str, Any]:
         if is_offline_mode
         else (
             "active"
-            if (primary_ready or (settings.llm_fallback_enabled and (openai_ready or upbase_ready)))
+            if (primary_ready or (settings.llm_fallback_enabled and (openai_ready or backup_ready or upbase_ready)))
             else "warn"
         )
     )
@@ -739,6 +744,12 @@ async def health_check() -> dict[str, Any]:
         "llm_mode": settings.llm_mode,
         "llm_configured": settings.has_live_llm_config,
         "llm_model": settings.llm_agent_model or settings.llm_model,
+        "backup_llm_configured": settings.has_backup_openai_config,
+        "llm_backup_model": (
+            settings.llm_backup_models[0]
+            if settings.llm_backup_models
+            else settings.llm_backup_model
+        ),
         "meta_configured": settings.has_meta_token,
         "zalo_bot_configured": settings.has_zalo_bot_config,
         "zalo_webhook_ready": settings.has_zalo_webhook_config,
@@ -1199,7 +1210,7 @@ async def _probe_openai_conn() -> dict[str, Any]:
             "ok": False,
             "provider": "openai",
             "mode": "offline_hybrid",
-            "message": "Chưa cấu hình LLM_BASE_URL hoặc LLM_API_KEY (OpenAI/Groq).",
+            "message": "Chưa cấu hình LLM_BASE_URL hoặc LLM_API_KEY (FPT/OpenAI/Groq).",
         }
     endpoint = f"{settings.llm_base_url}/chat/completions"
     headers = {
@@ -1212,12 +1223,13 @@ async def _probe_openai_conn() -> dict[str, Any]:
         messages=[{"role": "user", "content": "Chào bạn, trả lời đúng 1 chữ: OK"}],
         max_tokens=64,
         temperature=0.0,
+        base_url=settings.llm_base_url,
     )
     try:
         async with httpx.AsyncClient(timeout=settings.llm_timeout_sec) as client:
             resp = await client.post(endpoint, headers=headers, json=payload)
             if resp.status_code == 200:
-                data = resp.json()
+                data = _unwrap_openai_payload(resp.json())
                 sample = (
                     data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
                 )
@@ -1238,7 +1250,68 @@ async def _probe_openai_conn() -> dict[str, Any]:
             "ok": False,
             "provider": "openai",
             "mode": "offline_hybrid",
-            "message": f"Không kết nối được tới {endpoint} ({exc}). Bot sẽ tự rơi êm về Offline Hybrid.",
+            "message": f"Không kết nối được tới {endpoint} ({exc}). Bot sẽ tự rơi êm về dự phòng/Offline.",
+        }
+
+
+async def _probe_backup_openai_conn() -> dict[str, Any]:
+    if not settings.has_backup_openai_config:
+        return {
+            "ok": False,
+            "provider": "openai_backup",
+            "mode": "offline_hybrid",
+            "message": "Chưa cấu hình LLM_BACKUP_BASE_URL hoặc LLM_BACKUP_API_KEY.",
+        }
+    probe_model = (
+        settings.llm_backup_models[0]
+        if settings.llm_backup_models
+        else settings.llm_backup_model
+    )
+    if not probe_model:
+        return {
+            "ok": False,
+            "provider": "openai_backup",
+            "mode": "offline_hybrid",
+            "message": "Chưa đặt LLM_BACKUP_MODEL cho AI Dự phòng.",
+        }
+    endpoint = f"{settings.llm_backup_base_url}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {settings.llm_backup_api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = build_llm_payload(
+        model=probe_model,
+        messages=[{"role": "user", "content": "Chào bạn, trả lời đúng 1 chữ: OK"}],
+        max_tokens=64,
+        temperature=0.0,
+        base_url=settings.llm_backup_base_url,
+    )
+    try:
+        async with httpx.AsyncClient(timeout=settings.llm_timeout_sec) as client:
+            resp = await client.post(endpoint, headers=headers, json=payload)
+            if resp.status_code == 200:
+                data = _unwrap_openai_payload(resp.json())
+                sample = (
+                    data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                )
+                return {
+                    "ok": True,
+                    "provider": "openai_backup",
+                    "mode": "live_llm_fallback",
+                    "message": f"Kết nối AI Dự phòng ({probe_model}) thành công! Phản hồi thử: {sample or 'OK'}",
+                }
+            return {
+                "ok": False,
+                "provider": "openai_backup",
+                "mode": "live_llm_fallback",
+                "message": f"AI Dự phòng trả mã {resp.status_code}: {resp.text[:200]}",
+            }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "provider": "openai_backup",
+            "mode": "offline_hybrid",
+            "message": f"Không kết nối được AI Dự phòng tới {endpoint} ({exc}).",
         }
 
 
@@ -1298,13 +1371,20 @@ async def api_test_llm(provider: str = Query("primary")) -> dict[str, Any]:
     target = (provider or "primary").strip().lower()
     if target == "all":
         r_open = await _probe_openai_conn()
+        r_backup = await _probe_backup_openai_conn()
         r_up = await _probe_upbase_conn()
         return {
-            "ok": bool(r_open["ok"] or r_up["ok"]),
+            "ok": bool(r_open["ok"] or r_backup["ok"] or r_up["ok"]),
             "mode": "dual_probe",
-            "results": {"openai": r_open, "upbase": r_up},
-            "message": f"OpenAI/Groq: {r_open['message']} | Upbase AI: {r_up['message']}",
+            "results": {"openai": r_open, "openai_backup": r_backup, "upbase": r_up},
+            "message": (
+                f"AI Chính: {r_open['message']} | "
+                f"AI Dự phòng: {r_backup['message']} | "
+                f"Upbase AI: {r_up['message']}"
+            ),
         }
+    if target in {"openai_backup", "backup"}:
+        return await _probe_backup_openai_conn()
     if target == "upbase" or (target == "primary" and settings.llm_primary_provider == "upbase"):
         return await _probe_upbase_conn()
     return await _probe_openai_conn()
