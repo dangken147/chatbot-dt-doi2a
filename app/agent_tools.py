@@ -600,7 +600,9 @@ class AgentToolExecutor:
 
         # 2. Khuyến mãi chung
         if topic == "promo" or any(k in norm for k in ("khuyen mai", "uu dai", "giam gia", "tang kem", "mua may tang")):
-            promo_txt = answer_promo_claim(query, self.promotions, products=self.products, keep_all_categories=True)
+            promo_txt = answer_promo_claim(
+                norm, self.promotions, self.identity, raw_text=query, keep_all_categories=True
+            )
             if promo_txt:
                 parts.append(promo_txt)
                 sources.append("promotions")

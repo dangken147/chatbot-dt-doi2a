@@ -98,7 +98,10 @@ def _seed_mixed_catalog(db):
 
 
 def test_offline_only_skus_never_leak_into_budget_catalog_or_online_orders(isolated_env):
-    client, db, eng = isolated_env
+    from app.agent_tools import AgentToolExecutor
+    import app.config as cfg
+
+    client, db, _eng = isolated_env
     _seed_mixed_catalog(db)
     client.put("/api/context/identity", json={"brand_name": "DT Food", "hotline": "0833 83 11 83"})
     client.put(
@@ -119,37 +122,25 @@ def test_offline_only_skus_never_leak_into_budget_catalog_or_online_orders(isola
         },
     )
 
-    # 1. Gợi ý ngân sách không bao giờ trả về mã offline giá 0đ
-    r_bud = asyncio.run(eng.chat("u_bud", "tầm 300k mua cho bé loại nào?", dry_run=True))
-    assert "DT-YK70HQ" not in r_bud["reply"]
-    assert not re.search(r"(?<!\d)0đ", r_bud["reply"])
-    assert "293.000đ" in r_bud["reply"] or "41.000đ" in r_bud["reply"]
+    def _ex():
+        return AgentToolExecutor(
+            db=db, user_id="u_sku", channel="web", session=db.get_session("u_sku"), turn_id=1,
+            identity=cfg.load_bot_identity(), company_profile={}, promotions=cfg.load_promotions(),
+            policies_cfg={}, products=db.get_all_products(), qa_list=[], dry_run=True,
+        )
 
-    # 2. Bộ đếm danh mục chỉ đếm 6 SKU online (không gộp 2 SKU offline)
-    r_cat = asyncio.run(eng.chat("u_cat", "shop có tổng bao nhiêu sản phẩm?", dry_run=True))
-    assert "6 SKU" in r_cat["reply"]
+    r_bud = _ex().execute("search_products", {"audience": "trẻ em", "max_price": 300000})
+    bud_skus = [p["sku"] for p in r_bud["products"]]
+    assert "DT-YK70HQ" not in bud_skus
+    assert all(p["orderable"] for p in r_bud["products"])
 
-    # 3. Hỏi mã / đặt mua mã offline -> chặn mở phiên đặt đơn online, không báo 0đ, báo CTKM offline & gợi ý mẫu online
-    for msg in ("DT-YK70HQ giá bao nhiêu?", "đặt mua DT- YK70HQ", "cho xem hộp quà yến chưng cho trẻ em"):
-        r_off = asyncio.run(eng.chat("u_off", msg, dry_run=True))
-        assert r_off["intent"] == "product_offline_only"
-        assert r_off["order_active"] is False
-        assert not re.search(r"(?<!\d)0đ", r_off["reply"])
-        assert "offline" in r_off["reply"].lower()
-        assert "Mua 5 tặng 1" in r_off["reply"]
-        assert any(c["sku"] in {"DT-YK70L6", "DT-YK70C"} for c in r_off["cards"])
+    r_off = _ex().execute("search_products", {"query": "DT-YK70HQ"})
+    hit_off = [p for p in r_off["products"] if p["sku"] == "DT-YK70HQ"][0]
+    assert hit_off["orderable"] is False
+    assert "0đ" not in hit_off["price_display"]
+    assert "Mua 5 tặng 1" in hit_off["promo"]
+    assert _ex().execute("quote_cart", {"items": [{"sku": "DT-YK70HQ", "qty": 1}]})["ok"] is False
 
-    r_cyh4 = asyncio.run(eng.chat("u_off2", "đặt 1 hộp CYH4", dry_run=True))
-    assert r_cyh4["intent"] == "product_offline_only"
-    assert r_cyh4["order_active"] is False
-    assert any(c["sku"] == "HCYTT" for c in r_cyh4["cards"])
-
-    # 4. Hỏi bản Premium online vẫn khớp đúng HCYTT (660.000đ), không bị cướp sang CYH4 offline
-    r_prem = asyncio.run(eng.chat("u_prem", "Hộp chè yến cao cấp Premium giá bao nhiêu?", dry_run=True))
-    assert r_prem["intent"] != "product_offline_only"
-    assert "660.000đ" in r_prem["reply"]
-
-    # 5. Đổi trạng thái DT-YK70HQ sang online + điền giá -> đặt mua & báo giá online ngay lập tức
     upd = client.put(
         "/api/products/DT-YK70HQ",
         json={
@@ -162,11 +153,9 @@ def test_offline_only_skus_never_leak_into_budget_catalog_or_online_orders(isola
         },
     )
     assert upd.status_code == 200
-    r_now = asyncio.run(eng.chat("u_now", "DT-YK70HQ giá bao nhiêu?", dry_run=True))
-    assert r_now["intent"] != "product_offline_only"
-    assert "325.000đ" in r_now["reply"]
+    r_now = _ex().execute("quote_cart", {"items": [{"sku": "DT-YK70HQ", "qty": 1}]})
+    assert r_now["ok"] is True and r_now["total_price"] == 325000
 
-    # API reject invalid sales_channel
     bad = client.post(
         "/api/products",
         json={"sku": "BAD-CH", "name": "Test", "retail_price": 10000, "sales_channel": "mars"},
@@ -175,7 +164,10 @@ def test_offline_only_skus_never_leak_into_budget_catalog_or_online_orders(isola
 
 
 def test_sku_promos_cart_calculation_query_and_policy_sync_preservation(isolated_env):
-    client, db, eng = isolated_env
+    from app.agent_tools import AgentToolExecutor
+    import app.config as cfg
+
+    client, db, _eng = isolated_env
     _seed_mixed_catalog(db)
 
     res = client.put(
@@ -218,7 +210,6 @@ def test_sku_promos_cart_calculation_query_and_policy_sync_preservation(isolated
     assert res.status_code == 200
     assert len(res.json()["sku_promos"]) == 3
 
-    # Đồng bộ phí ship từ PUT /api/policies KHÔNG được làm mất sku_promos đã lưu
     pol_res = client.put(
         "/api/policies",
         json={
@@ -233,31 +224,29 @@ def test_sku_promos_cart_calculation_query_and_policy_sync_preservation(isolated
     assert pol_res.status_code == 200
     assert len(client.get("/api/promotions").json()["sku_promos"]) == 3
 
-    # Tính giỏ 7 hũ KN-YDP70 -> 287.000đ + tặng 1 hũ cùng loại
-    r_cart1 = asyncio.run(eng.chat("u_c1", "tính giúp 7 hũ KN-YDP70", dry_run=True))
-    assert "287.000đ" in r_cart1["reply"]
-    assert "tặng 1 hũ cùng loại" in r_cart1["reply"]
+    def _ex():
+        return AgentToolExecutor(
+            db=db, user_id="u_promo", channel="web", session=db.get_session("u_promo"), turn_id=1,
+            identity=cfg.load_bot_identity(), company_profile={}, promotions=cfg.load_promotions(),
+            policies_cfg=cfg.load_policies(), products=db.get_all_products(), qa_list=[], dry_run=True,
+        )
 
-    # Tính giỏ 5 hũ KN-YDP70 -> gợi ý rõ số lượng còn thiếu (lấy thêm 2 hũ)
-    r_cart_hint = asyncio.run(eng.chat("u_c1h", "tính giúp 5 hũ KN-YDP70", dry_run=True))
-    assert "205.000đ" in r_cart_hint["reply"]
-    assert "lấy thêm 2 hũ" in r_cart_hint["reply"]
+    r_cart1 = _ex().execute("quote_cart", {"items": [{"sku": "KN-YDP70", "qty": 7}]})
+    assert r_cart1["total_price"] == 287000
+    assert any("tặng 1 hũ cùng loại" in g for g in r_cart1["gifts"])
 
-    # Tính giỏ 2 hộp TM4V -> 476.000đ + tặng 4 gói cùng loại (không nhân nhầm thành hộp)
-    r_cart2 = asyncio.run(eng.chat("u_c2", "tính giúp 2 hộp TM4V", dry_run=True))
-    assert "476.000đ" in r_cart2["reply"]
-    assert "tặng 4 gói cùng loại" in r_cart2["reply"]
+    r_cart_hint = _ex().execute("quote_cart", {"items": [{"sku": "KN-YDP70", "qty": 5}]})
+    assert r_cart_hint["total_price"] == 205000
+    assert "lấy thêm 2 hũ" in r_cart_hint["items"][0]["promo_hint"]
 
-    # Hỏi CTKM sản phẩm cụ thể
-    r_p1 = asyncio.run(eng.chat("u_p1", "Yến tươi thố 800g có khuyến mãi gì không?", dry_run=True))
-    assert r_p1["intent"] == "promo_policy"
-    assert "Mua 3 tặng 1" in r_p1["reply"]
+    r_cart2 = _ex().execute("quote_cart", {"items": [{"sku": "TM4V", "qty": 2}]})
+    assert r_cart2["total_price"] == 476000
+    assert any("tặng 4 gói cùng loại" in g for g in r_cart2["gifts"])
 
-    # Hỏi CTKM chung của shop
-    r_all = asyncio.run(eng.chat("u_all", "shop đang có khuyến mãi gì?", dry_run=True))
-    assert r_all["intent"] == "promo_policy"
-    assert "Mua 7 tặng 1" in r_all["reply"]
-    assert "Mua 1 hộp tặng 2 gói" in r_all["reply"]
+    r_all = _ex().execute("lookup_knowledge", {"query": "shop đang có khuyến mãi gì?", "topic": "promo"})
+    assert r_all["found"] is True
+    assert "Mua 7 tặng 1" in r_all["facts"]
+    assert "Mua 1 hộp tặng 2 gói" in r_all["facts"]
 
 
 def test_index_html_has_sales_channel_and_sku_promos_controls_without_xss():

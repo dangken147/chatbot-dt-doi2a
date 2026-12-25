@@ -298,10 +298,7 @@ def test_engine_logs_warning_when_order_sheet_sync_fails(
     monkeypatch.setattr(cfg.settings, "admin_password", "")
     monkeypatch.setattr(cfg.settings, "meta_app_secret", "")
 
-    async def fake_llm(user_text: str, *args, **kwargs):
-        return "[LLM_FALLBACK]", "live_llm_fallback"
-
-    monkeypatch.setattr(engine_mod, "generate_llm_reply", fake_llm)
+    monkeypatch.setattr(cfg.settings, "llm_mode", "offline")
     monkeypatch.setattr(
         engine_mod,
         "sync_order_to_sheet",
@@ -329,15 +326,15 @@ def test_engine_logs_warning_when_order_sheet_sync_fails(
         "u_sheet_fail_log",
         [],
         order_state={
-            "active": True,
-            "step": "confirm",
-            "product_sku": "SP02",
-            "product_name": "Sản phẩm thử nghiệm SP02",
-            "unit_price": 150000,
-            "quantity": 1,
-            "customer_name": "Nguyễn Văn C",
-            "phone": "0912345678",
-            "address": "123 Lê Lợi, Q1, TP.HCM",
+            "turn_id": 1,
+            "draft_order": {
+                "items": [{"sku": "SP02", "qty": 1}],
+                "customer_name": "Nguyễn Văn C",
+                "phone": "0912345678",
+                "address": "123 Lê Lợi, Q1, TP.HCM",
+                "awaiting_confirmation": True,
+                "summary_turn_id": 1,
+            },
         },
         last_products=["SP02"],
     )

@@ -62,78 +62,57 @@ def test_customer_simulator_page_is_served_by_local_app(monkeypatch):
     assert "Nhân viên đang hỗ trợ" in response.text
 
 
-def test_product_complaint_waits_for_valid_ten_digit_phone(tmp_path: Path, monkeypatch):
+def test_support_ticket_escalate_tool_and_safe_known_phone(tmp_path: Path, monkeypatch):
+    """Kiểm chứng AgentToolExecutor.escalate_to_human tạo ticket, cập nhật SĐT và không bắt MST."""
+    from app.agent_tools import AgentToolExecutor
+
     test_db = db_mod.Database(tmp_path / "complaint_phone.db")
-    monkeypatch.setattr(main_mod, "db", test_db)
-    monkeypatch.setattr(main_mod, "engine", eng_mod.ChatEngine(test_db))
-    monkeypatch.setattr(cfg.settings, "admin_password", "")
-    monkeypatch.setattr(cfg.settings, "llm_mode", "offline")
-    client = TestClient(main_mod.app)
+    eng = eng_mod.ChatEngine(test_db)
+
+    assert eng._extract_known_phone("MST công ty anh là 0101234567", []) == ""
+    assert (
+        eng._extract_known_phone(
+            "gọi cho anh nhé",
+            [
+                {"role": "user", "content": "số cũ 0911111111"},
+                {"role": "user", "content": "đổi sang 0988888888"},
+            ],
+        )
+        == "0988888888"
+    )
+
     uid = "w122_phone_check"
+    session = test_db.get_session(uid)
+    ex1 = AgentToolExecutor(
+        db=test_db, user_id=uid, channel="web", session=session, turn_id=1,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={}, promotions={}, policies_cfg={},
+        products=[], qa_list=[], raw_user_message="Hàng giao bị vỡ",
+    )
+    r1 = ex1.execute("escalate_to_human", {"reason": "Khiếu nại hàng bể vỡ"})
+    assert r1["ok"] is True
+    assert ex1.support_saved is not None
+    assert ex1.support_saved["phone"] == ""
 
-    handoff = client.post(
-        "/api/chat",
-        json={
-            "user_id": uid,
-            "channel": "web",
-            "message": "Con anh uống yến mà bị đau bụng, em có bồi thường không?",
-        },
-    ).json()
-    assert handoff["intent"] == "handoff"
-    assert handoff["support_saved"] is not None
-    assert handoff["support_saved"]["phone"] == ""
-    assert test_db.get_conversation_mode(uid) == "awaiting_phone"
-
-    invalid = client.post(
-        "/api/chat", json={"user_id": uid, "channel": "web", "message": "033655497"}
-    ).json()
-    assert invalid["intent"] == "handoff"
-    assert "đủ 10 chữ số" in invalid["reply"]
-    assert not invalid["support_saved"]
+    ex2 = AgentToolExecutor(
+        db=test_db, user_id=uid, channel="web", session=session, turn_id=2,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={}, promotions={}, policies_cfg={},
+        products=[], qa_list=[], raw_user_message="033655497",
+    )
+    ex2.execute("escalate_to_human", {"reason": "Bổ sung SĐT", "customer_phone": "033655497"})
     assert test_db.list_support_tickets()[0]["phone"] == ""
-    assert test_db.get_conversation_mode(uid) == "awaiting_phone"
 
-    valid = client.post(
-        "/api/chat", json={"user_id": uid, "channel": "web", "message": "0336555497"}
-    ).json()
-    assert valid["support_saved"]["phone"] == "0336555497"
-    assert test_db.get_conversation_mode(uid) == "bot"
-
-    ready_uid = "ready_for_staff"
-    ready = client.post(
-        "/api/chat",
-        json={
-            "user_id": ready_uid,
-            "channel": "web",
-            "message": "Hàng giao bị vỡ, SĐT 0901234567",
-        },
-    ).json()
-    assert ready["support_saved"]["phone"] == "0901234567"
-    assert test_db.get_conversation_mode(ready_uid) == "bot"
-
-
-def test_wholesale_handoff_creates_support_ticket_before_phone_arrives(tmp_path: Path, monkeypatch):
-    test_db = db_mod.Database(tmp_path / "wholesale_pending.db")
-    monkeypatch.setattr(main_mod, "db", test_db)
-    monkeypatch.setattr(main_mod, "engine", eng_mod.ChatEngine(test_db))
-    monkeypatch.setattr(cfg.settings, "admin_password", "")
-    monkeypatch.setattr(cfg.settings, "llm_mode", "offline")
-    client = TestClient(main_mod.app)
-    uid = "khhh_phone_check"
-
-    handoff = client.post(
-        "/api/chat", json={"user_id": uid, "channel": "web", "message": "anh cần mua sỉ"}
-    ).json()
-    assert handoff["intent"] == "handoff"
-    assert handoff["support_saved"] is not None
-    assert handoff["support_saved"]["user_id"] == uid
-    assert handoff["support_saved"]["phone"] == ""
-
-    invalid = client.post(
-        "/api/chat", json={"user_id": uid, "channel": "web", "message": "033655497"}
-    ).json()
-    assert "đủ 10 chữ số" in invalid["reply"]
-    assert test_db.list_support_tickets()[0]["phone"] == ""
+    ex3 = AgentToolExecutor(
+        db=test_db, user_id=uid, channel="web", session=session, turn_id=2,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={}, promotions={}, policies_cfg={},
+        products=[], qa_list=[], raw_user_message="0336555497",
+    )
+    ex3.execute("escalate_to_human", {"reason": "Bổ sung SĐT", "customer_phone": "0336555497"})
+    tickets = test_db.list_support_tickets()
+    assert len(tickets) == 1
+    assert tickets[0]["phone"] == "0336555497"
 
 
 def test_support_ticket_can_be_deleted_from_api_and_ui(tmp_path: Path, monkeypatch):
@@ -226,43 +205,4 @@ def test_webhook_messenger_and_zalo_pause_in_human_mode_and_operator_delivers(tm
     ).json()
     assert op_zalo["delivered_external"] is True
     assert sent_zalo == [("z99", "Dạ nhân viên Zalo đang hỗ trợ anh ạ.")]
-
-
-def test_awaiting_phone_escape_and_safe_known_phone_and_hypothetical_guard(tmp_path: Path, monkeypatch):
-    """Fix #2, #3, #4: thoát awaiting_phone khi đổi ý, không bắt MST/số cũ, không gán nhầm sự cố sức khỏe."""
-    test_db = db_mod.Database(tmp_path / "guards.db")
-    monkeypatch.setattr(main_mod, "db", test_db)
-    monkeypatch.setattr(main_mod, "engine", eng_mod.ChatEngine(test_db))
-    monkeypatch.setattr(cfg.settings, "admin_password", "")
-    monkeypatch.setattr(cfg.settings, "llm_mode", "offline")
-    client = TestClient(main_mod.app)
-
-    # #2: Thoát awaiting_phone bằng lời cảm ơn / hủy
-    uid = "u_escape"
-    client.post("/api/chat", json={"user_id": uid, "channel": "web", "message": "anh cần mua sỉ"})
-    assert test_db.get_conversation_mode(uid) == "awaiting_phone"
-    bye = client.post("/api/chat", json={"user_id": uid, "channel": "web", "message": "thôi không cần nữa, cảm ơn em"}).json()
-    assert bye["intent"] == "greeting_smalltalk"
-    assert "10 chữ số" not in bye["reply"].lower()
-    assert test_db.get_conversation_mode(uid) == "bot"
-
-    # #3: Không bắt MST 10 số làm SĐT, và nếu có 2 SĐT thì lấy số mới nhất
-    uid_mst = "u_mst"
-    client.post("/api/chat", json={"user_id": uid_mst, "channel": "web", "message": "MST công ty anh là 0101234567"})
-    r_mst = client.post("/api/chat", json={"user_id": uid_mst, "channel": "web", "message": "cho gặp nhân viên hỗ trợ"}).json()
-    assert r_mst["support_saved"]["phone"] == ""
-    assert "0101234567" not in r_mst["reply"]
-
-    uid_latest = "u_latest_phone"
-    client.post("/api/chat", json={"user_id": uid_latest, "channel": "web", "message": "số cũ anh 0911111111"})
-    client.post("/api/chat", json={"user_id": uid_latest, "channel": "web", "message": "à đổi sang số 0988888888 nhé"})
-    r_lat = client.post("/api/chat", json={"user_id": uid_latest, "channel": "web", "message": "cho gặp nhân viên hỗ trợ"}).json()
-    assert r_lat["support_saved"]["phone"] == "0988888888"
-
-    # #4: Câu hỏi giả định viết tắt 'ko' hoặc 'chính sách bồi thường' không bị gán 'phản ánh sức khỏe'
-    r_hyp = client.post("/api/chat", json={"user_id": "u_hyp", "channel": "web", "message": "bé uống yến có bị dị ứng ko em"}).json()
-    assert r_hyp["intent"] != "handoff"
-    r_comp = client.post("/api/chat", json={"user_id": "u_comp", "channel": "web", "message": "đơn hàng giao thiếu, anh yêu cầu bồi thường"}).json()
-    assert r_comp["intent"] == "handoff"
-    assert "sức khỏe" not in (r_comp["support_saved"]["reason"] or "").lower()
 

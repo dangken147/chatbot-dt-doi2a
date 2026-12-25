@@ -66,13 +66,10 @@ def policy_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     db = Database(db_path=tmp_path / "test_policy.db")
 
-    async def fake_llm(user_text: str, context_block: str, history, draft_answer: str, **kwargs):
-        return draft_answer, "offline_hybrid"
-
     monkeypatch.setattr(main_mod, "db", db)
     monkeypatch.setattr(main_mod, "engine", ChatEngine(db))
     monkeypatch.setattr(cfg.settings, "admin_password", "")
-    monkeypatch.setattr(engine_mod, "generate_llm_reply", fake_llm)
+    monkeypatch.setattr(cfg.settings, "llm_mode", "offline")
 
     client = TestClient(main_mod.app)
     try:
@@ -180,7 +177,12 @@ def test_policies_api_roundtrip_and_shipping_sync(policy_client):
 
 
 def test_policy_routing_active_vs_disabled_and_no_mst_hijack(policy_client):
+    from app.agent_tools import AgentToolExecutor
+    from app.guardrails import detect_policy_query
+    from app.pricing import normalize_text
+
     client, _ = policy_client
+    db = main_mod.db
     client.put(
         "/api/policies",
         json={
@@ -198,55 +200,38 @@ def test_policy_routing_active_vs_disabled_and_no_mst_hijack(policy_client):
             }
         },
     )
+    policies_cfg = cfg.load_policies()
+    identity = cfg.load_bot_identity()
+    profile = cfg.load_company_profile()
+    ex = AgentToolExecutor(
+        db=db, user_id="u_pol", channel="web", session=db.get_session("u_pol"), turn_id=1,
+        identity=identity, company_profile=profile, promotions=cfg.load_promotions(),
+        policies_cfg=policies_cfg, products=[], qa_list=[], dry_run=True,
+    )
 
-    r_pay = client.post(
-        "/api/chat",
-        json={"user_id": "u_pol_1", "message": "Cho xin STK chuyển khoản trước?", "dry_run": True},
-    ).json()
-    assert r_pay["intent"] == "policy_thanh_toan"
-    assert "114808088888" in r_pay["reply"]
+    r_pay = ex.execute("lookup_knowledge", {"query": "Cho xin STK chuyển khoản trước?", "topic": "payment"})
+    assert r_pay["found"] is True and "114808088888" in r_pay["facts"]
 
-    r_doc = client.post(
-        "/api/chat",
-        json={"user_id": "u_pol_2", "message": "Khi giao hàng có kèm hóa đơn tài chính hay phiếu xuất kho không?", "dry_run": True},
-    ).json()
-    assert r_doc["intent"] == "policy_van_chuyen"
-    assert "hóa đơn tài chính" in r_doc["reply"].lower()
+    r_doc = ex.execute("lookup_knowledge", {"query": "Khi giao hàng có kèm hóa đơn tài chính hay phiếu xuất kho không?", "topic": "shipping"})
+    assert r_doc["found"] is True and "hóa đơn tài chính" in r_doc["facts"].lower()
 
-    r_dmg = client.post(
-        "/api/chat",
-        json={"user_id": "u_pol_3", "message": "Hàng bị hư hỏng trong quá trình vận chuyển thì ai xử lý?", "dry_run": True},
-    ).json()
-    assert r_dmg["intent"] == "policy_van_chuyen"
-    assert "đối tác vận chuyển" in r_dmg["reply"].lower()
+    r_dmg = ex.execute("lookup_knowledge", {"query": "Hàng bị hư hỏng trong quá trình vận chuyển thì ai xử lý?"})
+    assert r_dmg["found"] is True and "đối tác vận chuyển" in r_dmg["facts"].lower()
 
-    # Mảng tắt -> hẹn chuyển Nhân viên / Hotline, không bịa điều khoản
-    r_ret = client.post(
-        "/api/chat",
-        json={"user_id": "u_pol_4", "message": "Mua về không hợp muốn đổi trả hoàn tiền thì sao?", "dry_run": True},
-    ).json()
-    assert r_ret["intent"] == "policy_doi_tra"
-    assert r_ret["mode_used"] == "deterministic_policy_handoff"
-    assert "0833 83 11 83" in r_ret["reply"]
-    assert "14 ngày" not in r_ret["reply"]
+    r_ret = ex.execute("lookup_knowledge", {"query": "Mua về không hợp muốn đổi trả hoàn tiền thì sao?"})
+    assert r_ret["found"] is True and "0833 83 11 83" in r_ret["facts"] and "14 ngày" not in r_ret["facts"]
 
-    # Không cướp nhánh company_profile khi khách hỏi mã số thuế
-    r_mst = client.post(
-        "/api/chat",
-        json={"user_id": "u_pol_5", "message": "mã số thuế công ty là gì", "dry_run": True},
-    ).json()
-    assert r_mst["intent"] == "company_profile"
-    assert "4201794039" in r_mst["reply"]
+    r_mst = ex.execute("lookup_knowledge", {"query": "mã số thuế công ty là gì"})
+    assert r_mst["found"] is True and "4201794039" in r_mst["facts"]
 
-    # Không bắt nhầm chữ 'code' thành 'cod'
-    r_code = client.post(
-        "/api/chat",
-        json={"user_id": "u_pol_6", "message": "cho xin voucher code nha shop", "dry_run": True},
-    ).json()
-    assert r_code["intent"] != "policy_thanh_toan"
+    pol_code = detect_policy_query("cho xin voucher code nha shop", normalize_text("cho xin voucher code nha shop"), policies_cfg, identity)
+    assert pol_code is None or pol_code["key"] != "thanh_toan"
 
 
 def test_empty_shell_disabled_policies_never_leak_dt_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from app.guardrails import detect_policy_query
+    from app.pricing import normalize_text
+
     data_dir = tmp_path / "empty_data"
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "bot_identity.json").write_text(
@@ -259,23 +244,16 @@ def test_empty_shell_disabled_policies_never_leak_dt_data(tmp_path: Path, monkey
         encoding="utf-8",
     )
     monkeypatch.setattr(cfg, "DATA_DIR", data_dir)
-
-    db = Database(db_path=tmp_path / "empty_pol.db")
-    monkeypatch.setattr(main_mod, "db", db)
-    monkeypatch.setattr(main_mod, "engine", ChatEngine(db))
-    monkeypatch.setattr(cfg.settings, "admin_password", "")
-
-    client = TestClient(main_mod.app)
-    try:
-        for msg in (
-            "Đổi trả hoàn tiền sao shop?",
-            "Chính sách bảo hành thế nào?",
-            "Cho mình xem kiểm hàng trước khi trả tiền",
-            "Chuyển khoản STK nào shop?",
-        ):
-            r = client.post("/api/chat", json={"user_id": "u_empty_p", "message": msg, "dry_run": True}).json()
-            assert "0833" not in r["reply"]
-            assert "114808088888" not in r["reply"]
-            assert "DT Food" not in r["reply"]
-    finally:
-        client.close()
+    policies_cfg = cfg.load_policies()
+    identity = cfg.load_bot_identity()
+    for msg in (
+        "Đổi trả hoàn tiền sao shop?",
+        "Chính sách bảo hành thế nào?",
+        "Cho mình xem kiểm hàng trước khi trả tiền",
+        "Chuyển khoản STK nào shop?",
+    ):
+        pol = detect_policy_query(msg, normalize_text(msg), policies_cfg, identity)
+        assert pol is not None and pol["enabled"] is False
+        assert "0833" not in pol["reply"]
+        assert "114808088888" not in pol["reply"]
+        assert "DT Food" not in pol["reply"]

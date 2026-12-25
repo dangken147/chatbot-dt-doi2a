@@ -16,7 +16,13 @@ from app.llm_client import (
     strip_unsolicited_sku,
     verify_agent_reply,
 )
-from app.pricing import format_sku_promo_label, format_vnd, get_sku_promo, normalize_text
+from app.pricing import (
+    detect_and_solve_promo_trap,
+    format_sku_promo_label,
+    format_vnd,
+    get_sku_promo,
+    normalize_text,
+)
 from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 
 MAX_TOOL_ROUNDS = 4
@@ -320,6 +326,24 @@ class AgentCore:
                 "intent": "guardrail_trap",
                 "matched_level": "pre_guard_injection",
                 "mode_used": "deterministic_guardrail",
+                "cards": [],
+                "order_saved": None,
+                "support_saved": None,
+                "tool_calls_log": [],
+            }
+
+        # Pre-Guard 0ms: Bẫy toán khuyến mãi có giá trần cụ thể (vd "2 món 22k + 1 món 42k")
+        promo_trap = detect_and_solve_promo_trap(
+            raw_text,
+            promotions=promotions,
+            brand_name=str(identity.get("brand_name") or ""),
+        )
+        if promo_trap and promo_trap.get("reply"):
+            return {
+                "reply": str(promo_trap["reply"]),
+                "intent": "hard_pricing_promo_trap",
+                "matched_level": "pre_guard_math",
+                "mode_used": "deterministic_pricing",
                 "cards": [],
                 "order_saved": None,
                 "support_saved": None,

@@ -324,13 +324,17 @@ class ChatEngine:
         pronoun_locked = bool(compact_state.get("_admin_pronoun_locked"))
         region_locked = bool(compact_state.get("_admin_region_locked"))
         draft_name = str((order_state.get("draft_order") or {}).get("customer_name") or "")
+        name_hint = customer_name if proxy_signal else (customer_name or draft_name)
+        if not name_hint and raw_text and "?" not in raw_text and 2 <= len(raw_text.split()) <= 4:
+            if not re.search(r"\d", raw_text):
+                name_hint = raw_text
         customer_pronoun: str = (
             (session.get("customer_pronoun") or "")
             if pronoun_locked
             else resolve_pronoun(
                 session.get("customer_pronoun") or "",
                 raw_text,
-                customer_name if proxy_signal else (customer_name or draft_name),
+                name_hint,
             )
         )
         customer_region: str = (
