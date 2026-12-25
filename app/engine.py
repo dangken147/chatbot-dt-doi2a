@@ -1423,15 +1423,23 @@ class ChatEngine:
 
         session = self.db.get_session(user_id)
         history: list[dict[str, str]] = session["history"]
-        # Reuse a phone number the customer already shared earlier in this conversation.
-        history_text = " ".join(
-            str(m.get("content") or "") for m in history if m.get("role") == "user"
-        )
-        known_phone_match = re.search(
-            r"(?<!\d)(0\d{9})(?!\d)",
-            re.sub(r"[\s.\-]", "", f"{history_text} {raw_text}"),
-        )
-        known_customer_phone = known_phone_match.group(1) if known_phone_match else ""
+        # Reuse the most recent valid VN mobile phone number the customer shared earlier (never MST or cross-message join).
+        known_customer_phone = ""
+        for _cand_msg in [raw_text] + [
+            str(m.get("content") or "") for m in reversed(history) if m.get("role") == "user"
+        ]:
+            _cand_norm = normalize_text(_cand_msg)
+            if re.search(r"\b(?:mst|ma so thue)\b", _cand_norm) and not re.search(
+                r"\b(?:sdt|so dien thoai|dien thoai|lien he|goi)\b", _cand_norm
+            ):
+                continue
+            _found_phones = re.findall(
+                r"(?<!\d)(0[35789]\d{8})(?!\d)",
+                re.sub(r"[\s.\-]", "", _cand_msg),
+            )
+            if _found_phones:
+                known_customer_phone = _found_phones[-1]
+                break
         order_state: dict[str, Any] = session["order_state"]
         last_products: list[str] = session["last_products"]
         # Preserve the exact SKU order shown in a numbered list for the next turn.
@@ -2149,11 +2157,12 @@ class ChatEngine:
                     )
                 )
                 asks_hypothetical_symptom = bool(
-                    re.search(r"\bco bi\b.*\bkhong\b", norm_query_raw)
+                    re.search(r"\bco\s+(?:de\s+)?bi\b.*\b(?:khong|ko|k|kh)\b", norm_query_raw)
                 )
-                adverse_product_reaction = bool(
-                    (symptom_after_use and not asks_hypothetical_symptom)
-                    or re.search(r"\bboi thuong\b", norm_query_raw)
+                adverse_health_reaction = bool(symptom_after_use and not asks_hypothetical_symptom)
+                compensation_complaint = bool(
+                    re.search(r"\bboi thuong\b", norm_query_raw)
+                    and not re.search(r"\b(?:chinh sach|lo|neu|gia su|truong hop)\b", norm_query_raw)
                 )
                 explicit_staff_request = bool(
                     re.search(
@@ -2161,16 +2170,25 @@ class ChatEngine:
                         norm_query_raw,
                     )
                 )
-                if adverse_product_reaction or explicit_staff_request:
+                if adverse_health_reaction or compensation_complaint or explicit_staff_request:
                     route = {
                         **route,
                         "branch": "handoff",
+                        "qa_match": None,
                         "trigger": (
                             "Khách phản ánh sức khỏe sau khi dùng sản phẩm"
-                            if adverse_product_reaction
-                            else "Khách yêu cầu nhân viên hỗ trợ"
+                            if adverse_health_reaction
+                            else (
+                                "Khách yêu cầu khiếu nại / bồi thường"
+                                if compensation_complaint
+                                else "Khách yêu cầu nhân viên hỗ trợ"
+                            )
                         ),
-                        "sub_intent": "product_complaint" if adverse_product_reaction else "human_request",
+                        "sub_intent": (
+                            "product_complaint"
+                            if (adverse_health_reaction or compensation_complaint)
+                            else "human_request"
+                        ),
                     }
                 intent = route["branch"]
                 matched_level = route["matched_level"]
@@ -4037,19 +4055,28 @@ class ChatEngine:
                                     k in prev_assistant.lower()
                                     for k in ("chưa có thông tin khớp", "chưa hiểu đúng ý", "chưa hiểu rõ ý")
                                 )
-                                prev_was_handoff = any(
-                                    k in prev_assistant.lower()
-                                    for k in (
-                                        "đã chuyển cho nhân viên hỗ trợ",
-                                        "đã chuyển nhân viên hỗ trợ",
-                                        "đã được chuyển cho nhân viên hỗ trợ",
-                                        "chuyển thông tin sang phòng kinh doanh",
-                                        "phòng kinh doanh",
-                                        "xin phép chuyển nhân viên",
-                                        "tiếp nhận yêu cầu hỗ trợ",
-                                        "cho em xin sđt",
+                                is_awaiting_phone_mode = self.db.get_conversation_mode(user_id) == "awaiting_phone"
+                                is_handoff_exit = bool(
+                                    norm in CANCEL_WORDS
+                                    or any(w in norm for w in CANCEL_SUBSTRINGS)
+                                    or re.search(r"\b(?:khong can nua|ko can nua|thoi khoi|khong gap nua|thoi bo qua)\b", norm)
+                                )
+                                prev_was_handoff = (
+                                    any(
+                                        k in prev_assistant.lower()
+                                        for k in (
+                                            "đã chuyển cho nhân viên hỗ trợ",
+                                            "đã chuyển nhân viên hỗ trợ",
+                                            "đã được chuyển cho nhân viên hỗ trợ",
+                                            "chuyển thông tin sang phòng kinh doanh",
+                                            "phòng kinh doanh",
+                                            "xin phép chuyển nhân viên",
+                                            "tiếp nhận yêu cầu hỗ trợ",
+                                            "cho em xin sđt",
+                                        )
                                     )
-                                ) or self.db.get_conversation_mode(user_id) == "awaiting_phone"
+                                    or is_awaiting_phone_mode
+                                )
                                 is_polite_closing = bool(
                                     re.fullmatch(
                                         r"(?:ok|oke|okie|uk|uh|uhm|vang|da|u|thoi|duoc roi|dc roi|khong sao|ko sao|cam on|cam on em|cam on shop|cam on ad|bye|tam biet)"
@@ -4082,6 +4109,13 @@ class ChatEngine:
                                     intent = "greeting_smalltalk"
                                     mode_used = "deterministic_guardrail"
                                     draft = f"Dạ em chào anh/chị ạ! Mình cần tư vấn sản phẩm hay đặt hàng của {brand_lbl} cứ nhắn em hỗ trợ ngay nhé!"
+                                elif is_awaiting_phone_mode and (is_polite_closing or is_handoff_exit):
+                                    if not dry_run:
+                                        self.db.set_conversation_mode(user_id, "bot", source="bot")
+                                    brand_lbl = brand_name or "DT Food — DT Group"
+                                    intent = "greeting_smalltalk"
+                                    mode_used = "deterministic_guardrail"
+                                    draft = f"Dạ không sao ạ! Khi nào cần xem sản phẩm hay hỗ trợ từ {brand_lbl}, anh/chị cứ nhắn em nhé!"
                                 elif is_polite_closing and not prev_was_handoff:
                                     brand_lbl = brand_name or "DT Food — DT Group"
                                     intent = "greeting_smalltalk"
@@ -4454,19 +4488,23 @@ class ChatEngine:
                 latency_ms=latency_ms,
             )
 
-        if support_saved and not dry_run:
+        if not dry_run:
             current_conversation_mode = self.db.get_conversation_mode(user_id)
-            has_ticket_phone = bool(re.fullmatch(r"0\d{9}", re.sub(r"\D+", "", str(support_saved.get("phone") or ""))))
-            normalized_reply = normalize_text(reply)
-            explicitly_waiting_for_phone = bool(
-                not has_ticket_phone
-                and ("sdt" in normalized_reply or "so dien thoai" in normalized_reply)
-                and re.search(r"\b(?:xin|de lai|gui lai|gui|cho)\b", normalized_reply)
-            )
-            if explicitly_waiting_for_phone:
-                self.db.set_conversation_mode(user_id, "awaiting_phone", source="bot")
-            elif current_conversation_mode == "awaiting_phone" and has_ticket_phone:
-                # A completed support ticket stays in the queue until a staff member clicks Take over.
+            if support_saved:
+                has_ticket_phone = bool(re.fullmatch(r"0\d{9}", re.sub(r"\D+", "", str(support_saved.get("phone") or ""))))
+                normalized_reply = normalize_text(reply)
+                explicitly_waiting_for_phone = bool(
+                    not has_ticket_phone
+                    and ("sdt" in normalized_reply or "so dien thoai" in normalized_reply)
+                    and re.search(r"\b(?:xin|de lai|gui lai|gui|cho)\b", normalized_reply)
+                )
+                if explicitly_waiting_for_phone:
+                    self.db.set_conversation_mode(user_id, "awaiting_phone", source="bot")
+                elif current_conversation_mode == "awaiting_phone" and has_ticket_phone:
+                    # A completed support ticket stays in the queue until a staff member clicks Take over.
+                    self.db.set_conversation_mode(user_id, "bot", source="bot")
+            elif current_conversation_mode == "awaiting_phone" and intent != "handoff":
+                # Khách đã chuyển sang chủ đề khác (xem sản phẩm, đặt đơn, chào tạm biệt...) -> không kẹt awaiting_phone.
                 self.db.set_conversation_mode(user_id, "bot", source="bot")
 
         out = {

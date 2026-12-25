@@ -739,6 +739,21 @@ async def health_check() -> dict[str, Any]:
 # =========================================================================
 # CHAT API (Headless API cho Nhóm 1 & Kiểm thử nội bộ)
 # =========================================================================
+async def _record_human_mode_inbound(user_id: str, channel: str, message: str) -> None:
+    """Lưu tin nhắn khách khi nhân viên đang tiếp quản hội thoại (không kích hoạt bot)."""
+    async with engine._get_user_lock(user_id):
+        session = db.get_session(user_id)
+        history = session.get("history") or []
+        history.append({"role": "user", "content": message})
+        db.save_session(
+            user_id, history, session.get("order_state") or {},
+            session.get("last_products") or [], session.get("compact_state") or {},
+            customer_pronoun=session.get("customer_pronoun") or "",
+            customer_region=session.get("customer_region") or "",
+        )
+        db.append_chat_message(user_id, channel, "user", message, mode_used="human_handoff")
+
+
 @app.post("/api/chat")
 async def api_chat(req: ChatRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
     img = (req.image_url or "").strip()
@@ -748,17 +763,7 @@ async def api_chat(req: ChatRequest, background_tasks: BackgroundTasks) -> dict[
         message = req.message.strip()
         if not message:
             raise HTTPException(status_code=400, detail="Tin nhắn không được để trống.")
-        async with engine._get_user_lock(req.user_id):
-            session = db.get_session(req.user_id)
-            history = session.get("history") or []
-            history.append({"role": "user", "content": message})
-            db.save_session(
-                req.user_id, history, session.get("order_state") or {},
-                session.get("last_products") or [], session.get("compact_state") or {},
-                customer_pronoun=session.get("customer_pronoun") or "",
-                customer_region=session.get("customer_region") or "",
-            )
-            db.append_chat_message(req.user_id, req.channel, "user", message, mode_used="human_handoff")
+        await _record_human_mode_inbound(req.user_id, req.channel, message)
         return {"reply": "", "intent": "human_handoff", "mode_used": "human_handoff", "support_saved": None}
     return await engine.chat(
         user_id=req.user_id,
@@ -1509,7 +1514,24 @@ async def api_operator_message(user_id: str, body: OperatorMessage) -> dict[str,
         message_id = db.append_chat_message(
             user_id, channel, "agent", message, intent="human_handoff", mode_used="operator"
         )
-    return {"id": message_id, "user_id": user_id, "message": message, "channel": channel}
+    delivered_external = False
+    send_error = ""
+    if channel == "messenger" and user_id.startswith("fb_") and settings.has_meta_token:
+        delivered_external = await _send_meta_message(user_id[3:], message)
+    elif channel == "zalo" and user_id.startswith("zalo_") and settings.has_zalo_bot_config:
+        try:
+            await zalo_send_text(user_id[5:], message)
+            delivered_external = True
+        except ZaloBotError as exc:
+            send_error = str(exc)
+    return {
+        "id": message_id,
+        "user_id": user_id,
+        "message": message,
+        "channel": channel,
+        "delivered_external": delivered_external,
+        "send_error": send_error,
+    }
 
 
 @app.get("/api/conversations/{user_id}/updates")
@@ -1997,8 +2019,25 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
             if not sender_id or (not text and not image_urls and not is_sticker):
                 continue
 
+            fb_user_id = f"fb_{sender_id}"
+            if db.get_conversation_mode(fb_user_id) == "human":
+                inbound_label = text or ("[Khách gửi hình ảnh]" if image_urls else "[Nhãn dán]")
+                await _record_human_mode_inbound(fb_user_id, "messenger", inbound_label)
+                processed.append(
+                    {
+                        "sender_id": sender_id,
+                        "user_id": fb_user_id,
+                        "reply": "",
+                        "intent": "human_handoff",
+                        "mode_used": "human_handoff",
+                        "latency_ms": 0,
+                        "sent_to_meta": False,
+                    }
+                )
+                continue
+
             res = await engine.chat(
-                user_id=f"fb_{sender_id}",
+                user_id=fb_user_id,
                 message=text,
                 channel="messenger",
                 image_urls=image_urls or None,
@@ -2102,6 +2141,21 @@ async def _process_zalo_update(body: dict[str, Any], send_live: bool = True) -> 
         return None
 
     user_id = f"zalo_{chat_id}"
+    if db.get_conversation_mode(user_id) == "human":
+        inbound_label = upd["text"] or "[Khách gửi hình ảnh]"
+        await _record_human_mode_inbound(user_id, "zalo", inbound_label)
+        return {
+            "chat_id": chat_id,
+            "user_id": user_id,
+            "display_name": upd["display_name"],
+            "event_name": upd["event_name"],
+            "reply": "",
+            "intent": "human_handoff",
+            "mode_used": "human_handoff",
+            "latency_ms": 0,
+            "sent_to_zalo": False,
+            "send_error": "",
+        }
     res = await engine.chat(
         user_id=user_id,
         message=upd["text"],

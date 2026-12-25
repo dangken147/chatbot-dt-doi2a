@@ -125,11 +125,13 @@ async function main() {
   assert.equal(intervalMs, 2500);
   const branches = [
     ["sticker_greeting", 1, "greeting"],
+    ["greeting_smalltalk", 1, "greeting"],
     ["product_catalog", 2, "product"],
     ["hard_pricing_promo_trap", 3, "promotion"],
     ["promo_policy", 3, "promotion"],
     ["order_flow", 4, "order"],
     ["handoff", 5, "staff"],
+    ["human_handoff", 5, "staff"],
     ["trap_off_topic", 6, "outside"]
   ];
   for (const [intent, branch, node] of branches) {

@@ -900,9 +900,9 @@
       const user = normVi(turn.userText || ""), reply = normVi(turn.botText || "");
       let branch = 0;
       const greeting = /^(xin chao|chao|hello|hi|alo)(\s+(shop|em|ban|anh|chi))?[!,.?\s]*$/.test(user);
-      if (mode === "deterministic_greeting" || intent === "empty" || intent === "sticker_greeting" || greeting) branch = 1;
+      if (mode === "deterministic_greeting" || intent === "greeting_smalltalk" || intent === "empty" || intent === "sticker_greeting" || greeting) branch = 1;
       else if (intent === "order_flow" || mode === "deterministic_state_machine") branch = 4;
-      else if (intent === "handoff" || mode === "deterministic_handoff" || mode === "vision_fallback_handoff") branch = 5;
+      else if (intent === "handoff" || intent === "human_handoff" || mode === "deterministic_handoff" || mode === "vision_fallback_handoff" || mode === "operator") branch = 5;
       else if (intent === "trap_medical_competitor" || intent === "trap_off_topic" ||
         (mode === "deterministic_fallback" && reply.includes("chua co thong tin khop"))) branch = 6;
       else if (intent === "hard_pricing_promo_trap" || intent === "promo_policy" || /chiet khau|giam gia|khuyen mai|voucher|ngan sach|tam gia|duoi \d|khoang \d/.test(user)) branch = 3;

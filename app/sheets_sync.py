@@ -338,8 +338,7 @@ def sync_support_to_sheet(ticket: dict[str, Any]) -> dict[str, Any]:
                 if row_id in existing_ids:
                     row_num = existing_ids.index(row_id) + 1
                     values = _format_support_row(ticket, has_id_col)
-                    for col_num, value in enumerate(values, start=1):
-                        ws.update_cell(row_num, col_num, value)
+                    ws.update(f"A{row_num}", [values], value_input_option="RAW")
                     return {
                         "synced": True,
                         "mode": "google_sheets",

@@ -11,7 +11,10 @@ from pathlib import Path
 import pytest
 import uvicorn
 
-from test_end_to_end import isolated_env  # pytest fixture
+try:
+    from tests.test_end_to_end import isolated_env  # pytest fixture
+except ImportError:
+    from test_end_to_end import isolated_env  # type: ignore[no-redef]
 import app.config as cfg
 import app.main as main_mod
 
