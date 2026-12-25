@@ -45,6 +45,7 @@ from app.config import (
     settings,
 )
 from app.database import BUG_CATEGORIES, BUG_STATUSES, Database
+from app.debouncer import MessageDebouncer
 from app.engine import ChatEngine, format_compact_summary
 from app.llm_client import (
     MAX_LLM_REPLY_CHARS,
@@ -91,6 +92,7 @@ async def _lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        await _webhook_debouncer.flush_all()
         await close_llm_http_clients()
 
 
@@ -192,6 +194,10 @@ class _WebhookDeduper:
 _auth_fail_limiter = _SlidingWindowCounter(limit=15, window_sec=300.0)
 _chat_rate_limiter = _SlidingWindowCounter(limit=240, window_sec=60.0)
 _webhook_deduper = _WebhookDeduper(ttl_sec=600.0, max_items=2000)
+_webhook_debouncer = MessageDebouncer(
+    idle_sec=settings.webhook_debounce_sec,
+    max_wait_sec=settings.webhook_debounce_max_sec,
+)
 
 
 @app.middleware("http")
@@ -1972,6 +1978,20 @@ async def meta_webhook_verify(
     raise HTTPException(status_code=403, detail="Sai hoặc chưa cấu hình META_VERIFY_TOKEN")
 
 
+async def _send_meta_typing_on(recipient_id: str) -> None:
+    """Gửi hiệu ứng đang gõ phím (typing_on) ngay khi gom tin nhắn rời trên Messenger."""
+    if not settings.meta_page_access_token:
+        return
+    url = "https://graph.facebook.com/v21.0/me/messages"
+    params = {"access_token": settings.meta_page_access_token}
+    payload = {"recipient": {"id": recipient_id}, "sender_action": "typing_on"}
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            await client.post(url, params=params, json=payload)
+    except Exception:
+        pass
+
+
 async def _send_meta_message(recipient_id: str, reply_text: str) -> bool:
     """Bắn HTTP POST về Graph API /me/messages nếu đã cấu hình META_PAGE_ACCESS_TOKEN."""
     if not settings.meta_page_access_token:
@@ -2030,6 +2050,49 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
                         "reply": "",
                         "intent": "human_handoff",
                         "mode_used": "human_handoff",
+                        "latency_ms": 0,
+                        "sent_to_meta": False,
+                    }
+                )
+                continue
+
+            if send_live and settings.has_meta_token and settings.webhook_debounce_sec > 0:
+                _webhook_debouncer.configure(
+                    settings.webhook_debounce_sec, settings.webhook_debounce_max_sec
+                )
+                await _send_meta_typing_on(sender_id)
+
+                async def _meta_debounced_cb(
+                    merged_text: str,
+                    merged_imgs: list[str],
+                    merged_sticker: bool,
+                    _sid: str = sender_id,
+                    _uid: str = fb_user_id,
+                ) -> None:
+                    r_deb = await engine.chat(
+                        user_id=_uid,
+                        message=merged_text,
+                        channel="messenger",
+                        image_urls=merged_imgs or None,
+                        is_sticker=merged_sticker,
+                    )
+                    if r_deb.get("reply"):
+                        await _send_meta_message(_sid, r_deb["reply"])
+
+                await _webhook_debouncer.enqueue(
+                    fb_user_id,
+                    text,
+                    images=image_urls or None,
+                    is_sticker=is_sticker,
+                    callback=_meta_debounced_cb,
+                )
+                processed.append(
+                    {
+                        "sender_id": sender_id,
+                        "user_id": fb_user_id,
+                        "reply": "",
+                        "intent": "debounced",
+                        "mode_used": "debounced",
                         "latency_ms": 0,
                         "sent_to_meta": False,
                     }
@@ -2156,6 +2219,51 @@ async def _process_zalo_update(body: dict[str, Any], send_live: bool = True) -> 
             "sent_to_zalo": False,
             "send_error": "",
         }
+    if send_live and settings.has_zalo_bot_config and settings.webhook_debounce_sec > 0:
+        _webhook_debouncer.configure(
+            settings.webhook_debounce_sec, settings.webhook_debounce_max_sec
+        )
+
+        async def _zalo_debounced_cb(
+            merged_text: str,
+            merged_imgs: list[str],
+            _merged_sticker: bool,
+            _cid: str = chat_id,
+            _uid: str = user_id,
+            _dname: str = upd["display_name"],
+        ) -> None:
+            r_deb = await engine.chat(
+                user_id=_uid,
+                message=merged_text,
+                channel="zalo",
+                customer_name=_dname,
+                image_urls=merged_imgs or None,
+            )
+            if r_deb.get("reply"):
+                try:
+                    await zalo_send_text(_cid, r_deb["reply"])
+                except ZaloBotError:
+                    pass
+
+        await _webhook_debouncer.enqueue(
+            user_id,
+            upd["text"],
+            images=upd["image_urls"] or None,
+            callback=_zalo_debounced_cb,
+        )
+        return {
+            "chat_id": chat_id,
+            "user_id": user_id,
+            "display_name": upd["display_name"],
+            "event_name": upd["event_name"],
+            "reply": "",
+            "intent": "debounced",
+            "mode_used": "debounced",
+            "latency_ms": 0,
+            "sent_to_zalo": False,
+            "send_error": "",
+        }
+
     res = await engine.chat(
         user_id=user_id,
         message=upd["text"],
