@@ -32,6 +32,12 @@ ALLOWED_ENV_KEYS = {
     "LLM_BASE_URL",
     "LLM_API_KEY",
     "LLM_MODEL",
+    "LLM_AGENT_MODEL",
+    "LLM_FALLBACK_MODEL",
+    "LLM_AGENT_PRIMARY_TIMEOUT_SEC",
+    "LLM_AGENT_FALLBACK_TIMEOUT_SEC",
+    "WEBHOOK_DEBOUNCE_SEC",
+    "WEBHOOK_DEBOUNCE_MAX_SEC",
     "UPBASE_BASE_URL",
     "UPBASE_API_KEY",
     "VISION_PROVIDER",
@@ -164,6 +170,20 @@ class Settings:
         self.llm_base_url: str = os.getenv("LLM_BASE_URL", "").strip().rstrip("/")
         self.llm_api_key: str = os.getenv("LLM_API_KEY", "").strip()
         self.llm_model: str = os.getenv("LLM_MODEL", "").strip()
+        self._raw_llm_agent_model: str = os.getenv("LLM_AGENT_MODEL", "").strip()
+        self._raw_llm_fallback_model: str = os.getenv("LLM_FALLBACK_MODEL", "").strip()
+        self.llm_agent_primary_timeout_sec: float = _safe_float_env(
+            "LLM_AGENT_PRIMARY_TIMEOUT_SEC", 4.0, 1.0, 30.0
+        )
+        self.llm_agent_fallback_timeout_sec: float = _safe_float_env(
+            "LLM_AGENT_FALLBACK_TIMEOUT_SEC", 3.0, 1.0, 30.0
+        )
+        self.webhook_debounce_sec: float = _safe_float_env(
+            "WEBHOOK_DEBOUNCE_SEC", 2.8, 0.0, 15.0
+        )
+        self.webhook_debounce_max_sec: float = _safe_float_env(
+            "WEBHOOK_DEBOUNCE_MAX_SEC", 7.0, 0.0, 30.0
+        )
         self.upbase_base_url: str = (
             os.getenv("UPBASE_BASE_URL", "https://ai.upbase.vn/v1").strip()
             or "https://ai.upbase.vn/v1"
@@ -253,6 +273,25 @@ class Settings:
         return urlparse(self.llm_base_url).hostname == "api.groq.com"
 
     @property
+    def llm_agent_model(self) -> str:
+        if self._raw_llm_agent_model:
+            return self._raw_llm_agent_model
+        if self.is_groq_llm_endpoint:
+            return "llama-3.3-70b-versatile"
+        return self.llm_model
+
+    @property
+    def llm_fallback_model(self) -> str:
+        if self._raw_llm_fallback_model:
+            return self._raw_llm_fallback_model
+        primary = self.llm_agent_model
+        if self.llm_model and self.llm_model != primary:
+            return self.llm_model
+        if self.is_groq_llm_endpoint:
+            return "llama-3.1-8b-instant" if primary != "llama-3.1-8b-instant" else "qwen/qwen3-32b"
+        return primary
+
+    @property
     def effective_vision_provider(self) -> str:
         """Resolve Vision provider without changing the configured chat provider."""
         if self.vision_provider != "auto":
@@ -316,6 +355,12 @@ class Settings:
             "LLM_API_KEY": mask_secret(self.llm_api_key),
             "LLM_API_KEY_SET": bool(self.llm_api_key),
             "LLM_MODEL": self.llm_model,
+            "LLM_AGENT_MODEL": self.llm_agent_model,
+            "LLM_FALLBACK_MODEL": self.llm_fallback_model,
+            "LLM_AGENT_PRIMARY_TIMEOUT_SEC": self.llm_agent_primary_timeout_sec,
+            "LLM_AGENT_FALLBACK_TIMEOUT_SEC": self.llm_agent_fallback_timeout_sec,
+            "WEBHOOK_DEBOUNCE_SEC": self.webhook_debounce_sec,
+            "WEBHOOK_DEBOUNCE_MAX_SEC": self.webhook_debounce_max_sec,
             "UPBASE_BASE_URL": self.upbase_base_url,
             "UPBASE_API_KEY": mask_secret(self.upbase_api_key),
             "UPBASE_API_KEY_SET": bool(self.upbase_api_key),

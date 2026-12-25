@@ -20,7 +20,15 @@ from app.pricing import SKU_CODE_RE, normalize_text
 from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 
 MAX_LLM_REPLY_CHARS = 450
+MAX_AGENT_REPLY_CHARS = 900
 _L2_CACHE_MAX_SIZE = 256
+_INTERNAL_LEAK_RE = re.compile(
+    r"\b(?:search_products|quote_cart|lookup_knowledge|prepare_order_summary|"
+    r"confirm_order|cancel_order|escalate_to_human|tool_calls?)\b|\{\s*\"(?:sku|items|action|status)\"",
+    re.IGNORECASE,
+)
+_FORBIDDEN_COPY_RE = re.compile(r"\bquy\s+cach\b", re.IGNORECASE)
+_HEAVY_MARKDOWN_RE = re.compile(r"\*\*|```|^#{1,6}\s", re.MULTILINE)
 
 _L2_CACHE: OrderedDict[str, tuple[float, str, str]] = OrderedDict()
 _L2_CACHE_GEN: int = 0
@@ -436,6 +444,79 @@ def verify_llm_output(
     return True, "ok"
 
 
+def verify_agent_reply(
+    reply: str,
+    allowed_tool_facts: str,
+    *,
+    allow_long_summary: bool = True,
+) -> tuple[bool, str]:
+    """Hậu kiểm phân tầng cho Agent: khóa cứng 0% chữa bệnh, 0% bịa giá/KM, 0% lộ tool/quy cách; không chặn vặt tuổi/số thứ tự."""
+    text = (reply or "").strip()
+    if not text:
+        return False, "empty_output"
+    max_chars = MAX_AGENT_REPLY_CHARS if allow_long_summary else MAX_LLM_REPLY_CHARS
+    if len(text) > max_chars:
+        return False, "too_long"
+
+    if _INTERNAL_LEAK_RE.search(text):
+        return False, "internal_leak"
+    if _HEAVY_MARKDOWN_RE.search(text):
+        return False, "markdown_forbidden"
+
+    cand_norm = _strip_accents_keep_punct(text).lower()
+    src_norm = _strip_accents_keep_punct(allowed_tool_facts or "").lower()
+    if _FORBIDDEN_COPY_RE.search(cand_norm):
+        return False, "forbidden_term:quy_cach"
+
+    for term in ("say kho", "yen kho", "yen tho", "to yen tho", "yen tinh che"):
+        if re.search(rf"\b{term}\b", cand_norm) and not re.search(rf"\b{term}\b", src_norm):
+            return False, f"unverified_product_form:{term}"
+    if (
+        "rong nho" in src_norm
+        and re.search(r"\b(?:va nho|qua nho|trai nho|hat nho)\b", cand_norm)
+        and not re.search(r"\b(?:qua nho|trai nho)\b", src_norm)
+    ):
+        return False, "unverified_ingredient:nho"
+
+    raw_cand_low = text.lower()
+    raw_src_low = (allowed_tool_facts or "").lower()
+
+    for phrase in UNSAFE_MEDICAL_PHRASES:
+        if _has_affirmative_phrase(cand_norm, raw_cand_low, phrase):
+            return False, f"unsafe_medical:{phrase}"
+
+    for promo in PROMO_CLAIM_PHRASES:
+        if _has_affirmative_phrase(src_norm, raw_src_low, promo):
+            continue
+        if _has_affirmative_phrase(cand_norm, raw_cand_low, promo):
+            return False, f"hallucinated_promo:{promo}"
+
+    for m_bg in _PROMO_BUY_GET_RE.finditer(cand_norm):
+        bg_phrase = m_bg.group(0)
+        if not _has_affirmative_phrase(src_norm, raw_src_low, bg_phrase) and not _is_negated_in_clause(
+            cand_norm, raw_cand_low, m_bg.start()
+        ):
+            return False, f"hallucinated_promo:{bg_phrase}"
+
+    cand_nums = _extract_canonical_numbers(text)
+    if cand_nums:
+        src_nums = _extract_canonical_numbers(allowed_tool_facts or "")
+        src_money_vals = {
+            v for v, g in src_nums if g == "money" or (g == "bare" and v.isdigit() and int(v) >= 1000)
+        }
+        src_percent_vals = {v for v, g in src_nums if g == "percent"}
+        for num, group in cand_nums:
+            if group == "money" and num not in src_money_vals:
+                return False, f"unverified_price:{num}"
+            if group == "percent" and num not in src_percent_vals:
+                return False, f"unverified_percent:{num}"
+
+    if _BAD_PRICE_PLUS_RE.search(cand_norm):
+        return False, "bad_price_separator"
+
+    return True, "ok"
+
+
 _UNSOLICITED_SKU_PAREN_RE = re.compile(
     r"\s*\(\s*(?:(?:mã(?:\s+(?:hàng|sp|sản\s+phẩm|sku))?|sku)\s*[:\-]?\s*)?([A-Z]{2,6}(?:-[A-Z0-9]{2,10})+|[A-Z]{2,5}\d{2,6}[A-Z0-9]*)\s*\)",
     re.IGNORECASE,
@@ -769,6 +850,154 @@ def _record_provider_usage(data: Any) -> None:
         _CACHE_METRICS["provider_cached_tokens"] += cached_tokens
     if completion_tokens > 0:
         _CACHE_METRICS["provider_completion_tokens"] += completion_tokens
+
+
+async def call_openai_with_tools(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None,
+    *,
+    model: str,
+    timeout_sec: float,
+    max_tokens: int = 512,
+    temperature: float = 0.2,
+) -> dict[str, Any]:
+    """Gọi OpenAI-compatible /chat/completions hỗ trợ Native Function Calling + bắt lỗi Groq 400/429/timeout sạch."""
+    if not (settings.llm_base_url and settings.llm_api_key and model):
+        return {
+            "ok": False,
+            "content": "",
+            "tool_calls": [],
+            "model": model,
+            "status_code": None,
+            "error": "missing_config",
+        }
+    endpoint = f"{settings.llm_base_url}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {settings.llm_api_key}",
+        "Content-Type": "application/json",
+    }
+    reasoning = is_reasoning_model(model)
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max(max_tokens, 768) if reasoning else max_tokens,
+    }
+    if reasoning:
+        payload["reasoning_effort"] = "low"
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+
+    try:
+        client = _get_http_client()
+        resp = await client.post(
+            endpoint,
+            headers=headers,
+            json=payload,
+            timeout=max(1.0, float(timeout_sec)),
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        _record_provider_usage(data)
+    except httpx.TimeoutException:
+        return {
+            "ok": False,
+            "content": "",
+            "tool_calls": [],
+            "model": model,
+            "status_code": None,
+            "error": "timeout",
+        }
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code if exc.response is not None else None
+        err_code = f"http_{status}" if status else "http_error"
+        if status == 429:
+            err_code = "rate_limited"
+        elif exc.response is not None:
+            try:
+                body = exc.response.json()
+                err_obj = body.get("error") if isinstance(body, dict) else None
+                if isinstance(err_obj, dict):
+                    raw_code = str(err_obj.get("code") or "").strip().lower()
+                    raw_msg = str(err_obj.get("message") or "").lower()
+                    if raw_code == "tool_use_failed" or "tool_use_failed" in raw_msg or "failed to call a function" in raw_msg:
+                        err_code = "tool_use_failed"
+            except Exception:
+                pass
+        return {
+            "ok": False,
+            "content": "",
+            "tool_calls": [],
+            "model": model,
+            "status_code": status,
+            "error": err_code,
+        }
+    except Exception:
+        return {
+            "ok": False,
+            "content": "",
+            "tool_calls": [],
+            "model": model,
+            "status_code": None,
+            "error": "network_error",
+        }
+
+    msg = (data.get("choices") or [{}])[0].get("message") or {}
+    content = str(msg.get("content") or "").strip()
+    raw_tcs = msg.get("tool_calls") or []
+    parsed_tcs: list[dict[str, Any]] = []
+    for idx, tc in enumerate(raw_tcs):
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+        fn_name = str(fn.get("name") or "").strip()
+        raw_args = fn.get("arguments")
+        if not fn_name:
+            continue
+        if isinstance(raw_args, dict):
+            args_dict = raw_args
+            raw_args_str = json.dumps(raw_args, ensure_ascii=False)
+        else:
+            raw_args_str = str(raw_args or "{}").strip() or "{}"
+            try:
+                loaded = json.loads(raw_args_str)
+                if not isinstance(loaded, dict):
+                    return {
+                        "ok": False,
+                        "content": content,
+                        "tool_calls": [],
+                        "model": model,
+                        "status_code": 200,
+                        "error": "invalid_tool_json",
+                    }
+                args_dict = loaded
+            except Exception:
+                return {
+                    "ok": False,
+                    "content": content,
+                    "tool_calls": [],
+                    "model": model,
+                    "status_code": 200,
+                    "error": "invalid_tool_json",
+                }
+        parsed_tcs.append(
+            {
+                "id": str(tc.get("id") or f"call_{idx + 1}"),
+                "name": fn_name,
+                "arguments": args_dict,
+                "raw_arguments": raw_args_str,
+            }
+        )
+
+    return {
+        "ok": True,
+        "content": content,
+        "tool_calls": parsed_tcs,
+        "model": model,
+        "status_code": 200,
+        "error": None,
+    }
 
 
 async def _call_openai_chat(messages: list[dict[str, str]]) -> str | None:
