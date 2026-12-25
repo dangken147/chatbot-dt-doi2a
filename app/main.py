@@ -416,7 +416,7 @@ async def serve_graph():
     graph_path = STATIC_DIR / "graph.html"
     if not graph_path.exists():
         return PlainTextResponse("Không tìm thấy static/graph.html", status_code=404)
-    return FileResponse(str(graph_path))
+    return FileResponse(str(graph_path), headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 
 @app.get("/ai-map", include_in_schema=False)

@@ -238,13 +238,23 @@
 
     .svg-host {
       flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      min-width: 0;
       padding: 14px 16px;
-      overflow-x: auto;
+      overflow: auto;
     }
+    .graph-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 16px; background:var(--surface); }
+    .graph-tools output { min-width:48px; text-align:center; color:var(--muted); font-size:13px; }
+    .graph-note { color:var(--muted); font-size:12px; }
+    .flow-summary { display:none; }
+    @container (max-width: 720px) {
+      .flow-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:0 16px 14px; }
+    }
+    .flow-summary button { text-align:left; border:1px solid #87a9e5; border-radius:9px; background:#eaf1fc; color:var(--text); padding:9px; font:inherit; cursor:pointer; }
+    .flow-summary button strong, .flow-summary button span { display:block; }
+    .flow-summary button span { font-size:12px; color:#344256; }
+    .flow-summary button.pass { border-color:var(--ok); background:var(--ok-soft); }
     .system-diagram {
+      display: none;
       margin: 14px 16px 18px;
       padding: 14px;
       border: 1px solid var(--border);
@@ -257,9 +267,10 @@
     .system-diagram-controls select { max-width:min(360px, 70vw); }
     #systemDiagram { display:block; width:100%; height:min(68vh, 760px); min-height:360px; background:#fff; border:1px solid var(--border); border-radius:8px; }
     svg#flowSvg {
+      display: block;
       width: 100%;
-      max-width: 1040px;
-      min-width: 660px;
+      max-width: none;
+      min-width: 0;
       height: auto;
       user-select: none;
     }
@@ -267,7 +278,7 @@
     /* Graph Edges (Light Minimalism) */
     .edge-path {
       fill: none;
-      stroke: #cbd5e1;
+      stroke: #94a3b8;
       stroke-width: 2;
       transition: stroke 0.2s, stroke-width 0.2s;
     }
@@ -278,16 +289,19 @@
     /* Graph Nodes (Light Minimalism, zero neon) */
     .node { cursor: pointer; transition: opacity 0.2s; }
     .node-rect {
-      fill: var(--surface);
-      stroke: #d5dde8;
-      stroke-width: 1.4;
+      fill: #eaf1fc;
+      stroke: #87a9e5;
+      stroke-width: 1.8;
       rx: 10;
       ry: 10;
       transition: stroke 0.2s, fill 0.2s;
     }
     .node:hover .node-rect { stroke: var(--accent); }
-    .node-title { fill: var(--text); font-size: 12.8px; font-weight: 700; }
-    .node-sub { fill: var(--muted); font-size: 11.2px; }
+    .node-title { fill: var(--text); font-size: 18px; font-weight: 700; }
+    .node-sub { fill: #344256; font-size: 15px; }
+    .node.decision .node-rect { fill:#fff3d8; stroke:#d7a63c; }
+    .node.recipient .node-rect { fill:#e9dced; stroke:#a984bd; }
+    .edge-label { font-size:15px; font-weight:600; fill:#475569; paint-order:stroke; stroke:#fafbfc; stroke-width:5; stroke-linejoin:round; }
     .node-badge-bg { fill: var(--surface-2); rx: 6; ry: 6; }
     .node-badge-txt {
       fill: var(--muted);
@@ -295,6 +309,7 @@
       font-weight: 700;
       text-anchor: middle;
     }
+    .node-badge-bg, .node-badge-txt { display: none; }
 
     .node.pass .node-rect {
       stroke: var(--ok);
@@ -328,7 +343,7 @@
     .node.blocked .node-badge-bg { fill: #fee2e2; }
     .node.blocked .node-badge-txt { fill: var(--danger); }
 
-    .node.dimmed { opacity: 0.42; }
+    .node.dimmed { opacity: 0.82; }
 
     /* Inspector — default stacked below SVG as 2 neat cards when container < 1120px */
     .inspector {
@@ -516,7 +531,7 @@
     .empty-msg { color: var(--muted); font-size: 13px; line-height: 1.5; }
 
     /* Fallback for older browsers without container queries */
-    @media (min-width: 1160px) {
+    @media (min-width: 1500px) {
       .workspace { grid-template-columns: minmax(0, 1fr) 340px; }
       .stage-wrap { border-bottom: none; border-right: 1px solid var(--border); }
       .inspector { grid-template-columns: 1fr; overflow-y: auto; }
@@ -524,13 +539,13 @@
 
     /* Modern @container adaptation based on actual iframe/window width */
     @supports (container-type: inline-size) {
-      @media (min-width: 1160px) {
+      @media (min-width: 1500px) {
         .workspace { grid-template-columns: minmax(0, 1fr); }
         .stage-wrap { border-right: none; border-bottom: 1px solid var(--border); }
         .inspector { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow-y: visible; }
       }
 
-      @container (min-width: 1120px) {
+      @container (min-width: 1500px) {
         .workspace { grid-template-columns: minmax(0, 1fr) 340px; }
         .stage-wrap { border-bottom: none; border-right: 1px solid var(--border); }
         .inspector {
@@ -612,9 +627,17 @@
           </div>
         </div>
 
-        <div class="svg-host scroller">
-          <svg id="flowSvg" viewBox="0 0 960 524" aria-label="Sơ đồ Tổng quan 6 Luồng trực tiếp"></svg>
+        <div class="graph-tools" aria-label="Thu phóng sơ đồ">
+          <button class="btn btn-icon" id="flowZoomOut" aria-label="Thu nhỏ">−</button>
+          <output id="flowZoomLabel" aria-live="polite">100%</output>
+          <button class="btn btn-icon" id="flowZoomIn" aria-label="Phóng to">+</button>
+          <button class="btn" id="flowFit">Vừa khung</button>
+          <span class="graph-note">Đường tô sáng được suy ra từ hội thoại.</span>
         </div>
+        <div class="svg-host scroller" id="flowViewport">
+          <svg id="flowSvg" viewBox="0 0 1440 720" role="group" aria-label="Luồng khách nhắn Fanpage theo sơ đồ hệ thống bản 2"></svg>
+        </div>
+        <div class="flow-summary" id="flowSummary" aria-label="Danh sách các luồng"></div>
       </section>
 
       <aside class="inspector scroller">
@@ -702,6 +725,7 @@
       product_catalog: "Danh mục sản phẩm",
       hard_pricing_cart: "Tính giỏ nhiều món",
       hard_pricing_promo_trap: "Khuyến mãi & Chiết khấu",
+      promo_policy: "Chính sách khuyến mãi",
       order_flow: "Đặt hàng 6 bước",
       handoff: "Chuyển nhân viên",
       sticker_greeting: "Nhận nhãn dán",
@@ -716,53 +740,32 @@
       none: "Không khớp trực tiếp",
     };
 
-    /* Sơ đồ Tổng quan 6 Luồng bản vận hành chính thức */
+    // Coordinates and connections follow the Group 2A flow diagram.
     const FLOW_NODES = [
-      { id: "bas-1", x: 22, y: 18, w: 185, h: 78, title: "Khách vào Fanpage", sub: "Messenger / Kênh chat", desc: "Điểm khách bắt đầu gửi tin nhắn tới Fanpage hoặc khung Chat thử." },
-      { id: "bas-2", x: 252, y: 18, w: 195, h: 78, title: "Nhắn tin cho Page", sub: "Webhook & lọc is_echo", desc: "Tiếp nhận tin từ POST /webhook hoặc /api/chat, bỏ qua tin echo do chính Page gửi." },
-      { id: "bas-3", x: 492, y: 18, w: 205, h: 78, title: "Luồng 1: Chào & Nhận diện", sub: "Router & Matcher 3 mức", desc: "Chào khách theo Tab 1 hoặc phân tích ý định qua bộ định tuyến 3 mức." },
-      { id: "bas-4", x: 742, y: 18, w: 196, h: 78, title: "Phân nhánh nhu cầu", sub: "Rẽ 5 luồng song song", desc: "Điều phối tin khách thật vào 1 trong 5 nhánh nghiệp vụ chính." },
-
-      { id: "bas-n2", x: 22, y: 148, w: 172, h: 78, title: "Nhu cầu sản phẩm", sub: "Nhánh 1", branch: 2, desc: "Khách hỏi thông tin, giá bán, thành phần, đối tượng sử dụng hoặc tính giỏ hàng." },
-      { id: "bas-n3", x: 208, y: 148, w: 172, h: 78, title: "Chiết khấu / Ngân sách", sub: "Nhánh 2", branch: 3, desc: "Khách hỏi giảm giá, voucher, khuyến mãi Tab 3 hoặc tư vấn theo ngân sách." },
-      { id: "bas-n4", x: 394, y: 148, w: 172, h: 78, title: "Đặt hàng", sub: "Nhánh 3", branch: 4, desc: "Khách có nhu cầu chốt đơn giao hàng tận nơi." },
-      { id: "bas-n5", x: 580, y: 148, w: 172, h: 78, title: "Cần nhân viên thật", sub: "Nhánh 4", branch: 5, desc: "Khách yêu cầu gặp tư vấn viên, khiếu nại hoặc đơn B2B đặc thù." },
-      { id: "bas-n6", x: 766, y: 148, w: 172, h: 78, title: "Ngoài phạm vi / Bẫy", sub: "Nhánh 5", branch: 6, desc: "Câu hỏi ngoài luồng, bẫy chữa bệnh, so sánh đối thủ hoặc prompt injection." },
-
-      { id: "bas-l2", x: 22, y: 262, w: 172, h: 102, title: "Luồng 2: Tư vấn SP", sub: "Đặc điểm, giá 43 SKU", sub2: "HDSD & kiểm số liệu", desc: "Tra kho sản phẩm & Q&A, kiểm khớp 100% giá bán bằng Output Verifier." },
-      { id: "bas-l3", x: 208, y: 262, w: 172, h: 102, title: "Luồng 3: Chiết khấu", sub: "Ưu đãi Tab 3 / Ngân sách", sub2: "Chống cộng dồn sai", desc: "Kiểm tra công tắc khuyến mãi Tab 3 và quy tắc không cộng dồn trái phép." },
-      { id: "bas-l4", x: 394, y: 262, w: 172, h: 102, title: "Luồng 4: Thu thông tin", sub: "SP/SKU, SL, Tên, SĐT", sub2: "Địa chỉ giao hàng", desc: "Máy trạng thái 6 bước thu đủ Sản phẩm/SKU, Số lượng, Họ tên, SĐT 10 số, Địa chỉ." },
-      { id: "bas-l5", x: 580, y: 262, w: 172, h: 102, title: "Luồng 5: Báo chờ NV", sub: "Thông báo chuyển NV", sub2: "Ghi nhận SĐT liên hệ", desc: "Phản hồi ngay để khách không chờ lâu và giữ ngữ cảnh hội thoại." },
-      { id: "bas-l6", x: 766, y: 262, w: 172, h: 102, title: "Luồng 6: Ngoài luồng", sub: "Tra kho Q&A / Guardrail", sub2: "0 lần gọi AI khi gặp bẫy", desc: "Chặn cứng bẫy y tế, đối thủ và cướp lệnh trước khi chạm tới Model AI." },
-
-      { id: "bas-l2b", x: 22, y: 402, w: 172, h: 102, title: "Điều hướng từ L2", sub: "Muốn mua → Luồng 4", sub2: "Hỏi ưu đãi → Luồng 3", desc: "Gợi ý bước tiếp theo tự nhiên để dẫn khách sang chốt đơn hoặc xem combo." },
-      { id: "bas-l3b", x: 208, y: 402, w: 172, h: 102, title: "Điều hướng từ L3", sub: "Chốt sản phẩm phù hợp", sub2: "→ Chuyển Luồng 4", desc: "Sau khi chốt ngân sách/ưu đãi, sẵn sàng mở Luồng 4 lên đơn." },
-      { id: "bas-l4b", x: 394, y: 402, w: 172, h: 102, title: "Luồng 4B: Xác nhận đơn", sub: "Tóm tắt & chốt tổng tiền", sub2: "Lưu SQLite / Google Sheet", desc: "Đọc lại toàn bộ thông tin đơn hàng; khi khách xác nhận mới lưu DB và đồng bộ Sheet." },
-      { id: "bas-l5b", x: 580, y: 402, w: 172, h: 102, title: "Luồng 5B: Bàn giao NV", sub: "Tạo Ticket Cần hỗ trợ", sub2: "Lưu SQLite / Google Sheet", desc: "Tự động tạo phiếu hỗ trợ kèm nội dung gốc để nhân viên trực Page tiếp quản." },
-      { id: "bas-l6b", x: 766, y: 402, w: 172, h: 102, title: "Luồng 6B: Phản hồi chuẩn", sub: "An toàn pháp lý 100%", sub2: "Không nhắn spam khách", desc: "Trả lời lịch sự theo quy chuẩn, tuyệt đối không nhắn giục spam gây khóa Page." }
+      {id:"customer",x:600,y:20,w:240,h:54,title:"KHÁCH NHẮN TIN CHO FANPAGE",desc:"Khách bắt đầu nhắn tin tới Fanpage."},
+      {id:"greeting",x:600,y:108,w:240,h:58,title:"LUỒNG 1",lines:["CHÀO VÀ HỎI NHU CẦU KHÁCH"],desc:"Chào khách và xác định nhu cầu."},
+      {id:"need",x:620,y:200,w:200,h:92,title:"NHU CẦU CỦA KHÁCH?",shape:"diamond",desc:"Chọn nhánh theo nhu cầu của khách."},
+      {id:"product",x:280,y:332,w:300,h:86,title:"LUỒNG 2",lines:["TƯ VẤN SẢN PHẨM","CHIA 3 TỆP KHÁCH HÀNG"],branch:2,desc:"Tư vấn sản phẩm và chia nhóm khách hàng."},
+      {id:"promotion",x:280,y:460,w:300,h:80,title:"LUỒNG 3",lines:["HỎI SÂU VỀ NGÂN SÁCH","VÀ KHUYẾN MÃI"],branch:3,desc:"Tư vấn ngân sách và khuyến mãi."},
+      {id:"order",x:280,y:584,w:300,h:108,title:"LUỒNG 4",lines:["HƯỚNG DẪN THÔNG TIN ĐẶT HÀNG","TÊN → SĐT → ĐỊA CHỈ","SẢN PHẨM → SỐ LƯỢNG"],branch:4,desc:"Thu thập thông tin cần thiết để đặt hàng."},
+      {id:"staff",x:950,y:332,w:250,h:326,title:"LUỒNG 5",lines:["NHÂN VIÊN TRỰC TIẾP","TƯ VẤN CHO KHÁCH"],branch:5,desc:"Nhân viên trực tiếp tư vấn cho khách."},
+      {id:"outside",x:960,y:202,w:250,h:82,title:"LUỒNG 6",lines:["NGOÀI PHẠM VI TRẢ LỜI"],branch:6,desc:"Trả lời câu hỏi ngoài phạm vi."},
+      {id:"recipient",x:1224,y:464,w:204,h:72,title:"NHÂN VIÊN TIẾP NHẬN ĐƠN",shape:"recipient",desc:"Nhân viên tiếp nhận đơn đã chuyển."}
     ];
-
     const FLOW_EDGES = [
-      { id: "ebs-1", d: "M 207 57 L 252 57" },
-      { id: "ebs-2", d: "M 447 57 L 492 57" },
-      { id: "ebs-3", d: "M 697 57 L 742 57" },
-      { id: "ebs-n2", d: "M 840 96 L 840 122 L 108 122 L 108 148" },
-      { id: "ebs-n3", d: "M 840 96 L 840 122 L 294 122 L 294 148" },
-      { id: "ebs-n4", d: "M 840 96 L 840 122 L 480 122 L 480 148" },
-      { id: "ebs-n5", d: "M 840 96 L 840 122 L 666 122 L 666 148" },
-      { id: "ebs-n6", d: "M 840 96 L 840 122 L 852 122 L 852 148" },
-      { id: "ebs-l2", d: "M 108 226 L 108 262" },
-      { id: "ebs-l3", d: "M 294 226 L 294 262" },
-      { id: "ebs-l4", d: "M 480 226 L 480 262" },
-      { id: "ebs-l5", d: "M 666 226 L 666 262" },
-      { id: "ebs-l6", d: "M 852 226 L 852 262" },
-      { id: "ebs-l2b", d: "M 108 364 L 108 402" },
-      { id: "ebs-l3b", d: "M 294 364 L 294 402" },
-      { id: "ebs-l4b", d: "M 480 364 L 480 402" },
-      { id: "ebs-l5b", d: "M 666 364 L 666 402" },
-      { id: "ebs-l6b", d: "M 852 364 L 852 402" }
+      {id:"start",d:"M720 74V108"},
+      {id:"identify",d:"M720 166V200"},
+      {id:"to-product",d:"M620 246H430V332",label:["Hỏi sản phẩm"],x:482,y:309},
+      {id:"to-promotion",d:"M620 246H190V500H280",label:["Hỏi khuyến mãi"],x:190,y:447},
+      {id:"to-order",d:"M620 246H100V638H280",label:["Nhu cầu đặt hàng"],x:100,y:315},
+      {id:"to-staff",d:"M820 246H880V360H950",label:["Khách cần nhân viên"],x:880,y:307},
+      {id:"to-outside",d:"M820 246H960"},
+      {id:"product-order",d:"M280 375H245V650H280",label:["Muốn chốt mua"],x:235,y:560},
+      {id:"product-staff",d:"M580 375H760V390H950",label:["Cần nhân viên hỗ trợ"],x:680,y:357},
+      {id:"promotion-staff",d:"M580 500H780V475H950",label:["Chuyển nhân viên"],x:680,y:485},
+      {id:"order-staff",d:"M580 638H800V600H950",label:["Đơn đã xác nhận,","chuyển báo nhân viên"],x:690,y:607},
+      {id:"staff-recipient",d:"M1200 500H1224"}
     ];
-
     const state = {
       polling: true,
       timer: null,
@@ -773,6 +776,10 @@
       selectedTurnIdx: -1,
       lastSeenMsgId: 0,
       animTimer: null,
+      packetFrame: null,
+      pollInFlight: false,
+      generation: 0,
+      selectionVersion: 0,
     };
 
 
@@ -792,7 +799,34 @@
       select.replaceChildren(...SYSTEM_FLOW_PAGES.map((p,i)=>{const o=document.createElement("option");o.value=String(i);o.textContent=p.name;return o;}));
       let zoom=1;
       function draw() {
-        const page=SYSTEM_FLOW_PAGES[Number(select.value)||0], cols=3, w=270, h=92, gapX=38, gapY=46, pad=38;
+        const pageIndex=Number(select.value)||0;
+        const page=SYSTEM_FLOW_PAGES[pageIndex];
+        if(pageIndex===0){
+          const defs='<defs><marker id="refArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8795aa"/></marker></defs>';
+          const box=(x,y,w,h,title,sub='',fill='#eef4ff',stroke='#91b2ff',rx=12)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${fill}" stroke="${stroke}"/><text x="${x+w/2}" y="${y+h/2-(sub?7:0)}" text-anchor="middle" class="ref-title">${title}</text>${sub?`<text x="${x+w/2}" y="${y+h/2+13}" text-anchor="middle" class="ref-sub">${sub}</text>`:''}`;
+          const path=(d,label='',x=0,y=0)=>`<path d="${d}" fill="none" stroke="#8795aa" stroke-width="1.5" marker-end="url(#refArrow)"/>${label?`<text x="${x}" y="${y}" text-anchor="middle" class="ref-label">${label}</text>`:''}`;
+          svg.setAttribute('viewBox','0 0 1600 660');
+          svg.innerHTML=`${defs}<style>.ref-title{font:600 13px Arial,sans-serif;fill:#252b35}.ref-sub{font:italic 12px Arial,sans-serif;fill:#394150}.ref-label{font:600 12px Arial,sans-serif;fill:#626d7d}</style>
+            ${path('M800 50V84')}${path('M800 126V184')}
+            ${path('M716 226H120V598H340','NHU CẦU ĐẶT HÀNG',78,330)}${path('M716 226H210V414H340','NHU CẦU HỎI VỀ KHUYẾN MÃI',184,360)}
+            ${path('M800 268V300H260V588H340','NHU CẦU CHỐT MUA HÀNG',255,458)}
+            ${path('M884 226H1080','',0,0)}${path('M884 226H970V278H1085V315','KHÁCH CẦN NHÂN VIÊN',1010,266)}
+            ${path('M585 357H800V415H1085','GIÁ PHỨC TẠP CẦN CHỐT GẤP',800,362)}
+            ${path('M595 464H820V430H1085','HỎI ƯU ĐÃI NGOÀI LUỒNG',825,414)}
+            ${path('M610 464H810V520H1085','',0,0)}${path('M620 606H820V555H1085','ĐƠN ĐÃ XÁC NHẬN, CHUYỂN LUỒNG BÁO NV',830,598)}
+            ${path('M1355 470H1465')}
+            ${box(690,0,220,50,'KHÁCH NHẮN TIN CHO FANPAGE')}${box(690,84,220,42,'LUỒNG 1','CHÀO VÀ HỎI NHU CẦU KHÁCH')}
+            <polygon points="800,184 884,226 800,268 716,226" fill="#fff7e6" stroke="#eab64d"/><text x="800" y="223" text-anchor="middle" class="ref-title">NHU CẦU CỦA</text><text x="800" y="239" text-anchor="middle" class="ref-title">KHÁCH?</text>
+            ${box(1080,190,280,72,'LUỒNG 6','NGOÀI PHẠM VI TRẢ LỜI')}
+            ${box(340,322,245,70,'LUỒNG 2','TƯ VẤN SẢN PHẨM · CHIA 3 TỆP KHÁCH HÀNG')}
+            ${box(340,430,255,68,'LUỒNG 3','HỎI SÂU VỀ NGÂN SÁCH VÀ KHUYẾN MÃI')}
+            ${box(340,570,280,76,'LUỒNG 4','HƯỚNG DẪN CUNG CẤP THÔNG TIN ĐẶT HÀNG')}
+            <text x="480" y="628" text-anchor="middle" class="ref-sub">TÊN → SĐT → ĐỊA CHỈ → SẢN PHẨM → SỐ LƯỢNG</text>
+            ${box(1085,300,270,300,'LUỒNG 5','NHÂN VIÊN TRỰC TIẾP TƯ VẤN CHO KHÁCH','#eef4ff','#91b2ff',48)}
+            ${box(1465,438,130,64,'NHÂN VIÊN TIẾP NHẬN ĐƠN','','#e9dced','#a984bd')}`;
+          svg.style.width=`${zoom*100}%`;document.getElementById('diagramZoomLabel').textContent=`${Math.round(zoom*100)}%`;return;
+        }
+        const cols=3, w=270, h=92, gapX=38, gapY=46, pad=38;
         const rows=Math.ceil(page.nodes.length/cols), width=pad*2+cols*w+(cols-1)*gapX, height=pad*2+rows*h+(rows-1)*gapY;
         svg.setAttribute("viewBox",`0 0 ${width} ${height}`); svg.replaceChildren();
         const ns="http://www.w3.org/2000/svg";
@@ -829,140 +863,60 @@
 
     function renderBaseSvg() {
       const svg = document.getElementById("flowSvg");
-      const defs = `
-        <defs>
-          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
-          </marker>
-          <marker id="arr-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
-          </marker>
-          <marker id="arr-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
-          </marker>
-          <marker id="arr-danger" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
-          </marker>
-        </defs>
-      `;
-
-      const edgesHtml = FLOW_EDGES.map(e =>
-        `<path id="${e.id}" class="edge-path" d="${e.d}" marker-end="url(#arr)" />`
+      const defs = '<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#94a3b8"/></marker>' +
+        '<marker id="arr-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f766e"/></marker></defs>';
+      const edges = FLOW_EDGES.map(e => '<path id="edge-' + e.id + '" class="edge-path" d="' + e.d + '" marker-end="url(#arr)"/>').join("");
+      const labels = FLOW_EDGES.filter(e => e.label).map(e =>
+        '<text class="edge-label" text-anchor="middle" x="' + e.x + '" y="' + e.y + '">' +
+        e.label.map((line,i) => '<tspan x="' + e.x + '" dy="' + (i ? 17 : 0) + '">' + esc(line) + '</tspan>').join("") + '</text>'
       ).join("");
-
-      const nodesHtml = FLOW_NODES.map(n => {
-        const badgeY = n.h - 26;
-        const badgeW = Math.min(n.w - 24, 90);
-        return `
-          <g id="n-${n.id}" class="node" transform="translate(${n.x},${n.y})" onclick="inspectNode('${n.id}')">
-            <rect class="node-rect" width="${n.w}" height="${n.h}" />
-            <text x="12" y="23" class="node-title">${esc(n.title)}</text>
-            <text x="12" y="40" class="node-sub">${esc(n.sub || "")}</text>
-            ${n.sub2 ? `<text x="12" y="56" class="node-sub">${esc(n.sub2)}</text>` : ""}
-            <rect class="node-badge-bg" x="12" y="${badgeY}" width="${badgeW}" height="18" />
-            <text class="node-badge-txt" x="${12 + badgeW / 2}" y="${badgeY + 12.5}" id="b-${n.id}">CHỜ TIN</text>
-          </g>
-        `;
+      const nodes = FLOW_NODES.map(n => {
+        const shape = n.shape === "diamond"
+          ? '<polygon class="node-rect" points="' + n.w/2 + ',0 ' + n.w + ',' + n.h/2 + ' ' + n.w/2 + ',' + n.h + ' 0,' + n.h/2 + '"/>'
+          : '<rect class="node-rect" width="' + n.w + '" height="' + n.h + '" rx="' + (n.id === "staff" ? 36 : 12) + '"/>';
+        const lines = n.id === "customer" ? ["KHÁCH NHẮN TIN", "CHO FANPAGE"] :
+          n.id === "recipient" ? ["NHÂN VIÊN", "TIẾP NHẬN ĐƠN"] :
+          n.shape === "diamond" ? ["NHU CẦU CỦA", "KHÁCH?"] : (n.lines || []);
+        const title = n.shape || n.id === "customer" ? "" : n.title;
+        const startY = n.h/2 - (title ? lines.length * 10 : (lines.length - 1) * 10);
+        const titleText = title ? '<text class="node-title" text-anchor="middle" x="' + n.w/2 + '" y="' + startY + '">' + esc(title) + '</text>' : "";
+        const text = lines.map((line,i) => '<text class="' + (title ? "node-sub" : "node-title") + '" text-anchor="middle" x="' + n.w/2 + '" y="' + (startY + (title ? 22 : 0) + i*19) + '">' + esc(line) + '</text>').join("");
+        return '<g id="node-' + n.id + '" class="node ' + (n.shape || "") + '" transform="translate(' + n.x + ' ' + n.y + ')" tabindex="0" role="button" aria-label="' + esc(n.title) + '">' + shape + titleText + text + '</g>';
       }).join("");
-
-      svg.innerHTML = defs + edgesHtml + `<circle id="livePacketDot" r="5.5" fill="#0f766e" style="display:none;"></circle>` + nodesHtml;
+      svg.innerHTML = defs + '<g id="graphEdges">' + edges + '</g><g pointer-events="none">' + labels + '</g><g>' + nodes + '</g><circle id="livePacketDot" r="5" fill="#0f766e" style="display:none;pointer-events:none"/>';
+      svg.querySelectorAll(".node").forEach(el => {
+        const inspect = () => inspectNode(el.id.slice(5));
+        el.addEventListener("click", inspect);
+        el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); inspect(); } });
+      });
+      document.getElementById("flowSummary").innerHTML = FLOW_NODES.filter(n => n.branch).map(n =>
+        '<button id="summary-' + n.id + '" type="button" onclick="inspectNode(\'' + n.id + '\')"><strong>' +
+        esc(n.title) + '</strong><span>' + esc((n.lines || []).join(" · ")) + '</span></button>'
+      ).join("");
     }
 
     function mapTurnToFlowPath(turn) {
-      const intent = turn.intent || "";
-      const mode = turn.mode_used || "";
-      const normUser = normVi(turn.userText || "");
-      const normReply = normVi(turn.botText || "");
-
-      if (mode === "deterministic_greeting" || intent === "empty" || intent === "sticker_greeting") {
-        return {
-          branch: 1,
-          flowName: intent === "sticker_greeting" ? "Luồng 1: Nhận nhãn dán (0ms)" : "Luồng 1: Chào & Hỏi nhu cầu",
-          status: "pass",
-          edgeCls: "active",
-          nodes: ["bas-1", "bas-2", "bas-3"],
-          edges: ["ebs-1", "ebs-2"],
-          endBadge: "ĐÃ CHÀO",
-        };
+      const intent = turn.intent || "", mode = turn.mode_used || "";
+      const user = normVi(turn.userText || ""), reply = normVi(turn.botText || "");
+      let branch = 0;
+      const greeting = /^(xin chao|chao|hello|hi|alo)(\s+(shop|em|ban|anh|chi))?[!,.?\s]*$/.test(user);
+      if (mode === "deterministic_greeting" || intent === "empty" || intent === "sticker_greeting" || greeting) branch = 1;
+      else if (intent === "order_flow" || mode === "deterministic_state_machine") branch = 4;
+      else if (intent === "handoff" || mode === "deterministic_handoff" || mode === "vision_fallback_handoff") branch = 5;
+      else if (intent === "trap_medical_competitor" || intent === "trap_off_topic" ||
+        (mode === "deterministic_fallback" && reply.includes("chua co thong tin khop"))) branch = 6;
+      else if (intent === "hard_pricing_promo_trap" || intent === "promo_policy" || /chiet khau|giam gia|khuyen mai|voucher|ngan sach|tam gia|duoi \d|khoang \d/.test(user)) branch = 3;
+      else if (["product_price_recommend","product_catalog","hard_pricing_cart","company_qa","company_profile","general"].includes(intent)) branch = 2;
+      else if (mode === "deterministic_guardrail") branch = 6;
+      const names = {1:"Luồng 1 · Chào và hỏi nhu cầu",2:"Luồng 2 · Tư vấn sản phẩm",3:"Luồng 3 · Ngân sách và khuyến mãi",4:"Luồng 4 · Đặt hàng",5:"Luồng 5 · Chuyển nhân viên",6:"Luồng 6 · Ngoài phạm vi"};
+      const nodes = ["customer","greeting","need"], edges = ["start","identify"];
+      const routes = {2:["product","to-product"],3:["promotion","to-promotion"],4:["order","to-order"],5:["staff","to-staff"],6:["outside","to-outside"]};
+      if (routes[branch]) { nodes.push(routes[branch][0]); edges.push(routes[branch][1]); }
+      if (branch === 4 && /da (luu|ghi nhan) don hang/.test(reply) && reply.includes("nhan vien")) {
+        nodes.push("staff"); edges.push("order-staff");
+        if (reply.includes("nhan vien da tiep nhan")) { nodes.push("recipient"); edges.push("staff-recipient"); }
       }
-
-      if (intent === "order_flow" || mode === "deterministic_state_machine") {
-        const isConfirmOrSaved =
-          normReply.includes("doc lai thong tin don hang") ||
-          normReply.includes("da luu don hang") ||
-          normReply.includes("da ghi nhan don hang");
-        return {
-          branch: 4,
-          flowName: isConfirmOrSaved ? "Luồng 4B: Xác nhận & Lưu đơn" : "Luồng 4: Thu thông tin đặt hàng",
-          status: isConfirmOrSaved ? "pass" : "warn",
-          edgeCls: isConfirmOrSaved ? "active" : "warn",
-          nodes: isConfirmOrSaved
-            ? ["bas-1", "bas-2", "bas-3", "bas-4", "bas-n4", "bas-l4", "bas-l4b"]
-            : ["bas-1", "bas-2", "bas-3", "bas-4", "bas-n4", "bas-l4"],
-          edges: isConfirmOrSaved
-            ? ["ebs-1", "ebs-2", "ebs-3", "ebs-n4", "ebs-l4", "ebs-l4b"]
-            : ["ebs-1", "ebs-2", "ebs-3", "ebs-n4", "ebs-l4"],
-          endBadge: isConfirmOrSaved ? "CHỐT ĐƠN" : "ĐANG THU",
-        };
-      }
-
-      if (intent === "handoff" || mode === "deterministic_handoff" || mode === "vision_fallback_handoff") {
-        return {
-          branch: 5,
-          flowName: mode === "vision_fallback_handoff" ? "Luồng 5 → Ảnh mờ / Bàn giao NV" : "Luồng 5 → 5B: Bàn giao nhân viên",
-          status: "warn",
-          edgeCls: "warn",
-          nodes: ["bas-1", "bas-2", "bas-3", "bas-4", "bas-n5", "bas-l5", "bas-l5b"],
-          edges: ["ebs-1", "ebs-2", "ebs-3", "ebs-n5", "ebs-l5", "ebs-l5b"],
-          endBadge: "TICKET NV",
-        };
-      }
-
-      if (
-        intent === "trap_medical_competitor" ||
-        intent === "trap_off_topic" ||
-        mode === "deterministic_guardrail"
-      ) {
-        return {
-          branch: 6,
-          flowName: "Luồng 6: Ngoài phạm vi / Guardrail",
-          status: "blocked",
-          edgeCls: "danger",
-          nodes: ["bas-1", "bas-2", "bas-3", "bas-4", "bas-n6", "bas-l6", "bas-l6b"],
-          edges: ["ebs-1", "ebs-2", "ebs-3", "ebs-n6", "ebs-l6", "ebs-l6b"],
-          endBadge: mode === "deterministic_guardrail" ? "CHẶN 0ms" : "NGOÀI LUỒNG",
-        };
-      }
-
-      const isPromoOrBudget =
-        intent === "hard_pricing_promo_trap" ||
-        /chiet khau|giam gia|khuyen mai|voucher|ngan sach|tam gia|duoi \d|khoang \d/.test(normUser);
-      if (isPromoOrBudget) {
-        return {
-          branch: 3,
-          flowName: "Luồng 3: Chiết khấu & Ngân sách",
-          status: "pass",
-          edgeCls: "active",
-          nodes: ["bas-1", "bas-2", "bas-3", "bas-4", "bas-n3", "bas-l3", "bas-l3b"],
-          edges: ["ebs-1", "ebs-2", "ebs-3", "ebs-n3", "ebs-l3", "ebs-l3b"],
-          endBadge: "TƯ VẤN KM",
-        };
-      }
-
-      const nudgesNext = normReply.includes("len don") || normReply.includes("dat hang") || normReply.includes("combo");
-      return {
-        branch: 2,
-        flowName: "Luồng 2: Tư vấn sản phẩm & Giá",
-        status: mode === "verified_fallback" ? "warn" : "pass",
-        edgeCls: mode === "verified_fallback" ? "warn" : "active",
-        nodes: nudgesNext
-          ? ["bas-1", "bas-2", "bas-3", "bas-4", "bas-n2", "bas-l2", "bas-l2b"]
-          : ["bas-1", "bas-2", "bas-3", "bas-4", "bas-n2", "bas-l2"],
-        edges: nudgesNext
-          ? ["ebs-1", "ebs-2", "ebs-3", "ebs-n2", "ebs-l2", "ebs-l2b"]
-          : ["ebs-1", "ebs-2", "ebs-3", "ebs-n2", "ebs-l2"],
-        endBadge: mode === "verified_fallback" ? "ĐÃ LỌC AI" : "TƯ VẤN SP",
-      };
+      return {branch, flowName:names[branch] || "Chưa xác định luồng", nodes, edges, status:"pass", edgeCls:"active"};
     }
 
     function buildTurns(messages) {
@@ -984,6 +938,14 @@
             latency_ms: Number(m.latency_ms || 0),
           };
           turn.flow = mapTurnToFlowPath(turn);
+          const previousBranch = turns.length ? turns[turns.length - 1].flow.branch : 0;
+          const transition = previousBranch === 2 && turn.flow.branch === 4 ? ["product","to-product","product-order"] :
+            previousBranch === 2 && turn.flow.branch === 5 ? ["product","to-product","product-staff"] :
+            previousBranch === 3 && turn.flow.branch === 5 ? ["promotion","to-promotion","promotion-staff"] : null;
+          if (transition) {
+            turn.flow.nodes.splice(3, 0, transition[0]);
+            turn.flow.edges.splice(2, 1, transition[1], transition[2]);
+          }
           turns.push(turn);
           pendingUser = null;
         }
@@ -991,114 +953,71 @@
       return turns;
     }
 
-    function resetSvgHighlights(branchCounts) {
+    function resetSvgHighlights() {
       if (state.animTimer) { clearTimeout(state.animTimer); state.animTimer = null; }
+      if (state.packetFrame) { cancelAnimationFrame(state.packetFrame); state.packetFrame = null; }
       const dot = document.getElementById("livePacketDot");
       if (dot) dot.style.display = "none";
-
       FLOW_NODES.forEach(n => {
-        const el = document.getElementById(`n-${n.id}`);
-        const badge = document.getElementById(`b-${n.id}`);
-        if (!el || !badge) return;
-        el.classList.remove("pass", "running", "warn", "blocked", "dimmed");
-        if (n.branch && branchCounts) {
-          const c = branchCounts[n.branch] || 0;
-          badge.textContent = c > 0 ? `${c} LƯỢT` : "SẴN SÀNG";
-        } else {
-          badge.textContent = "SẴN SÀNG";
-        }
+        const el = document.getElementById("node-" + n.id);
+        if (el) el.classList.remove("pass", "dimmed");
+        const summary = document.getElementById("summary-" + n.id);
+        if (summary) summary.classList.remove("pass");
       });
-
       FLOW_EDGES.forEach(e => {
-        const el = document.getElementById(e.id);
-        if (!el) return;
-        el.classList.remove("active", "warn", "danger");
-        el.setAttribute("marker-end", "url(#arr)");
+        const el = document.getElementById("edge-" + e.id);
+        if (el) { el.classList.remove("active"); el.setAttribute("marker-end", "url(#arr)"); }
       });
     }
 
-    function animatePacketOnEdge(edgeId, edgeCls) {
+    function animatePacketOnEdge(edgeId) {
       if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      const path = document.getElementById(edgeId);
+      const path = document.getElementById("edge-" + edgeId);
       const dot = document.getElementById("livePacketDot");
       if (!path || !dot) return;
-      const len = path.getTotalLength();
-      const start = performance.now();
-      const dur = 260;
-      const fill = edgeCls === "danger" ? "#dc2626" : (edgeCls === "warn" ? "#d97706" : "#0f766e");
-      dot.setAttribute("fill", fill);
+      if (state.packetFrame) cancelAnimationFrame(state.packetFrame);
+      const length = path.getTotalLength(), start = performance.now();
       dot.style.display = "block";
-
       function tick(now) {
-        const t = Math.min(1, (now - start) / dur);
-        const pt = path.getPointAtLength(len * t);
-        dot.setAttribute("cx", pt.x);
-        dot.setAttribute("cy", pt.y);
-        if (t < 1) requestAnimationFrame(tick);
+        const t = Math.min(1, (now - start) / 190);
+        const pt = path.getPointAtLength(length * t);
+        dot.setAttribute("cx", pt.x); dot.setAttribute("cy", pt.y);
+        if (t < 1) state.packetFrame = requestAnimationFrame(tick);
+        else { dot.style.display = "none"; state.packetFrame = null; }
       }
-      requestAnimationFrame(tick);
+      state.packetFrame = requestAnimationFrame(tick);
     }
 
     function applyTurnToGraph(turn, animate) {
-      const counts = { 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
-      state.turns.forEach(t => { if (counts[t.flow.branch] !== undefined) counts[t.flow.branch]++; });
-      resetSvgHighlights(counts);
+      resetSvgHighlights();
       if (!turn) return;
-
-      const flow = turn.flow;
-      const activeSet = new Set(flow.nodes);
-
+      const flow = turn.flow, active = new Set(flow.nodes);
       FLOW_NODES.forEach(n => {
-        if (!activeSet.has(n.id)) {
-          const el = document.getElementById(`n-${n.id}`);
-          if (el) el.classList.add("dimmed");
-        }
+        const el = document.getElementById("node-" + n.id);
+        if (el && !active.has(n.id)) el.classList.add("dimmed");
       });
-
-      const markerId = flow.edgeCls === "danger" ? "arr-danger" : (flow.edgeCls === "warn" ? "arr-warn" : "arr-active");
-
-      const lightNode = (idx) => {
-        const nid = flow.nodes[idx];
-        const el = document.getElementById(`n-${nid}`);
-        const badge = document.getElementById(`b-${nid}`);
-        if (el) {
-          el.classList.remove("dimmed");
-          const isLast = idx === flow.nodes.length - 1;
-          el.classList.add(isLast ? flow.status : "pass");
-        }
-        if (badge) {
-          if (idx === 0) badge.textContent = channelLabel(turn.channel).toUpperCase().slice(0, 10);
-          else if (idx === 1) badge.textContent = "ĐÃ NHẬN";
-          else if (idx === 2) badge.textContent = "ĐÃ LỌC";
-          else if (idx === flow.nodes.length - 1) badge.textContent = flow.endBadge;
-          else badge.textContent = "ĐÃ QUA";
-        }
+      function lightStep(idx) {
+        const node = document.getElementById("node-" + flow.nodes[idx]);
+        if (node) node.classList.add("pass");
+        const summary = document.getElementById("summary-" + flow.nodes[idx]);
+        if (summary) summary.classList.add("pass");
         if (idx > 0) {
-          const eid = flow.edges[idx - 1];
-          const edgeEl = document.getElementById(eid);
-          if (edgeEl) {
-            edgeEl.classList.add(flow.edgeCls);
-            edgeEl.setAttribute("marker-end", `url(#${markerId})`);
-            if (animate) animatePacketOnEdge(eid, flow.edgeCls);
+          const id = flow.edges[idx - 1], edge = document.getElementById("edge-" + id);
+          if (edge) {
+            edge.classList.add("active");
+            edge.setAttribute("marker-end", "url(#arr-active)");
+            edge.parentNode.appendChild(edge);
+            if (animate) animatePacketOnEdge(id);
           }
         }
-      };
-
-      if (!animate) {
-        flow.nodes.forEach((_, idx) => lightNode(idx));
-        return;
       }
-
+      if (!animate) { flow.nodes.forEach((_, i) => lightStep(i)); return; }
       let step = 0;
-      const runStep = () => {
-        lightNode(step);
-        step++;
-        if (step < flow.nodes.length) {
-          state.animTimer = setTimeout(runStep, 210);
-        } else {
-          state.animTimer = null;
-        }
-      };
+      function runStep() {
+        lightStep(step++);
+        if (step < flow.nodes.length) state.animTimer = setTimeout(runStep, 210);
+        else state.animTimer = null;
+      }
       runStep();
     }
 
@@ -1264,32 +1183,35 @@
       pill.textContent = text;
     }
 
+    function selectSession(userId) {
+      if (state.selectedUserId === userId) return;
+      state.selectedUserId = userId;
+      state.selectionVersion++;
+      state.lastSeenMsgId = 0;
+      state.sessionData = null;
+      state.turns = [];
+      state.selectedTurnIdx = -1;
+      renderInspector();
+    }
+
     async function loadSessionDetail(userId, animateOnNew) {
-      if (!userId) {
-        state.sessionData = null;
-        state.turns = [];
-        state.selectedTurnIdx = -1;
-        renderInspector();
-        return;
-      }
-      const res = await fetch(`/api/conversations/${encodeURIComponent(userId)}`, { credentials: "same-origin" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!userId) return;
+      const version = state.selectionVersion;
+      const res = await fetch("/api/conversations/" + encodeURIComponent(userId), { credentials: "same-origin", cache: "no-store" });
+      if (version !== state.selectionVersion || userId !== state.selectedUserId) return;
+      if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
+      if (version !== state.selectionVersion || userId !== state.selectedUserId) return;
       const turns = buildTurns(data.messages || []);
       const latestMsgId = turns.length ? turns[turns.length - 1].id : 0;
       const isNewTurn = latestMsgId !== state.lastSeenMsgId;
-
       state.sessionData = data;
       state.turns = turns;
-
       if (!turns.length) {
         state.selectedTurnIdx = -1;
         state.lastSeenMsgId = 0;
         renderInspector();
-        return;
-      }
-
-      if (isNewTurn || state.selectedTurnIdx < 0 || state.selectedTurnIdx >= turns.length) {
+      } else if (isNewTurn || state.selectedTurnIdx < 0 || state.selectedTurnIdx >= turns.length) {
         state.selectedTurnIdx = turns.length - 1;
         state.lastSeenMsgId = latestMsgId;
         renderInspector();
@@ -1300,56 +1222,49 @@
     }
 
     async function pollNow(forceAnimate = false) {
+      if (state.pollInFlight) return;
+      state.pollInFlight = true;
+      const generation = state.generation;
       try {
-        const res = await fetch("/api/conversations", { credentials: "same-origin" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await fetch("/api/conversations", { credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
         const payload = await res.json();
+        if (generation !== state.generation) return;
         state.conversations = payload.items || [];
         document.getElementById("statSessions").textContent = String(state.conversations.length);
-
         const autoFollow = document.getElementById("autoFollow").checked;
-        if (!state.conversations.length) {
-          state.selectedUserId = "";
-        } else if (autoFollow) {
-          const newest = state.conversations[0];
-          if (newest.user_id !== state.selectedUserId) {
-            state.selectedUserId = newest.user_id;
-            state.lastSeenMsgId = 0;
-          }
-        } else if (!state.conversations.some(c => c.user_id === state.selectedUserId)) {
-          state.selectedUserId = state.conversations[0].user_id;
-          state.lastSeenMsgId = 0;
+        if (!state.conversations.length) selectSession("");
+        else if (autoFollow || !state.conversations.some(c => c.user_id === state.selectedUserId)) {
+          selectSession(state.conversations[0].user_id);
         }
-
         renderSessionSelect();
         await loadSessionDetail(state.selectedUserId, true);
-        if (forceAnimate && state.selectedTurnIdx >= 0) {
-          selectTurn(state.selectedTurnIdx, true);
-        }
-
-        setLiveStatus(
-          state.polling ? "live" : "paused",
-          state.polling ? `LIVE · Tự cập nhật ${POLL_MS / 1000}s` : "Tạm dừng theo dõi"
-        );
+        if (generation !== state.generation) return;
+        if (forceAnimate && state.selectedTurnIdx >= 0) selectTurn(state.selectedTurnIdx, true);
+        setLiveStatus(state.polling ? "live" : "paused", state.polling
+          ? "LIVE · Tự cập nhật " + (POLL_MS / 1000) + "s" : "Tạm dừng theo dõi");
       } catch (err) {
-        setLiveStatus("offline", "Mất kết nối server");
+        if (generation === state.generation) setLiveStatus("offline", "Mất kết nối server");
+      } finally {
+        state.pollInFlight = false;
       }
     }
 
     async function onSelectSession() {
-      const sel = document.getElementById("sessionSelect");
-      state.selectedUserId = sel.value;
-      state.lastSeenMsgId = 0;
       document.getElementById("autoFollow").checked = false;
+      selectSession(document.getElementById("sessionSelect").value);
+      const version = state.selectionVersion;
       try {
         await loadSessionDetail(state.selectedUserId, true);
       } catch (err) {
-        setLiveStatus("offline", "Không tải được phiên");
+        if (version === state.selectionVersion) setLiveStatus("offline", "Không tải được phiên");
       }
     }
 
     function togglePolling() {
       state.polling = !state.polling;
+      state.generation++;
+      state.selectionVersion++;
       document.getElementById("btnToggleLive").textContent = state.polling ? "Tạm dừng" : "Tiếp tục LIVE";
       if (state.polling) {
         setLiveStatus("live", `LIVE · Tự cập nhật ${POLL_MS / 1000}s`);
@@ -1368,7 +1283,20 @@
       }, POLL_MS);
     }
 
+    let flowZoom = 1;
+    function setFlowZoom(value) {
+      flowZoom = Math.max(1, Math.min(2.5, Math.round(value * 4) / 4));
+      document.getElementById("flowSvg").style.width = (flowZoom * 100) + "%";
+      document.getElementById("flowZoomLabel").textContent = Math.round(flowZoom * 100) + "%";
+      document.getElementById("flowZoomOut").disabled = flowZoom === 1;
+      document.getElementById("flowZoomIn").disabled = flowZoom === 2.5;
+      if (flowZoom === 1) document.getElementById("flowViewport").scrollTo(0, 0);
+    }
+    document.getElementById("flowZoomOut").onclick = () => setFlowZoom(flowZoom - 0.25);
+    document.getElementById("flowZoomIn").onclick = () => setFlowZoom(flowZoom + 0.25);
+    document.getElementById("flowFit").onclick = () => setFlowZoom(1);
     renderBaseSvg();
+    setFlowZoom(1);
     pollNow(false);
     startLoop();
   </script>
