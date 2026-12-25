@@ -1423,6 +1423,15 @@ class ChatEngine:
 
         session = self.db.get_session(user_id)
         history: list[dict[str, str]] = session["history"]
+        # Reuse a phone number the customer already shared earlier in this conversation.
+        history_text = " ".join(
+            str(m.get("content") or "") for m in history if m.get("role") == "user"
+        )
+        known_phone_match = re.search(
+            r"(?<!\d)(0\d{9})(?!\d)",
+            re.sub(r"[\s.\-]", "", f"{history_text} {raw_text}"),
+        )
+        known_customer_phone = known_phone_match.group(1) if known_phone_match else ""
         order_state: dict[str, Any] = session["order_state"]
         last_products: list[str] = session["last_products"]
         # Preserve the exact SKU order shown in a numbered list for the next turn.
@@ -2133,6 +2142,36 @@ class ChatEngine:
                 norm_query_raw = normalize_text(text)
                 resolved_text, pronoun_products = self._resolve_pronoun_query(text, norm_query_raw, last_products, products)
                 route = route_message(resolved_text, qa_list, products)
+                symptom_after_use = bool(
+                    re.search(
+                        r"\b(?:uong|an|su dung)\b.*\b(?:dau bung|di ung|buon non|non|ngua|phat ban|kho tho|choang|met moi)\b",
+                        norm_query_raw,
+                    )
+                )
+                asks_hypothetical_symptom = bool(
+                    re.search(r"\bco bi\b.*\bkhong\b", norm_query_raw)
+                )
+                adverse_product_reaction = bool(
+                    (symptom_after_use and not asks_hypothetical_symptom)
+                    or re.search(r"\bboi thuong\b", norm_query_raw)
+                )
+                explicit_staff_request = bool(
+                    re.search(
+                        r"\b(?:can gap nhan vien|muon gap nhan vien|gap nhan vien|nhan vien ho tro|noi chuyen voi nguoi that|can tu van vien)\b",
+                        norm_query_raw,
+                    )
+                )
+                if adverse_product_reaction or explicit_staff_request:
+                    route = {
+                        **route,
+                        "branch": "handoff",
+                        "trigger": (
+                            "Khách phản ánh sức khỏe sau khi dùng sản phẩm"
+                            if adverse_product_reaction
+                            else "Khách yêu cầu nhân viên hỗ trợ"
+                        ),
+                        "sub_intent": "product_complaint" if adverse_product_reaction else "human_request",
+                    }
                 intent = route["branch"]
                 matched_level = route["matched_level"]
                 qa_match = route.get("qa_match")
@@ -2685,7 +2724,8 @@ class ChatEngine:
                 elif intent == "handoff":
                     handoff_policy = (
                         None
-                        if is_wholesale_context(norm_query_raw)
+                        if route.get("sub_intent") in {"product_complaint", "human_request"}
+                        or is_wholesale_context(norm_query_raw)
                         or any(
                             k in norm_query_raw
                             for k in ("gap nhan vien", "nhan vien that", "noi chuyen voi nguoi that", "goi tu van vien")
@@ -2725,8 +2765,12 @@ class ChatEngine:
                             self._apply_brand(qa_match["answer"], identity)
                             if qa_match
                             else (
-                                f"Dạ em đã chuyển cho nhân viên hỗ trợ{brand_part} rồi ạ. "
-                                f"Anh/chị có thể để lại SĐT{contact_part} để nhân viên liên hệ trực tiếp nhé!"
+                                (
+                                    f"Dạ em đã ghi nhận yêu cầu và chuyển cho nhân viên hỗ trợ{brand_part} rồi ạ. "
+                                    f"Nhân viên sẽ liên hệ anh/chị qua SĐT {known_customer_phone} nhé!"
+                                    if known_customer_phone
+                                    else f"Dạ em đã tiếp nhận yêu cầu hỗ trợ{brand_part} ạ. Anh/chị cho em xin SĐT để nhân viên liên hệ xử lý nhé!"
+                                )
                             )
                         )
                         if route.get("sub_intent") == "b2b_partnership" and not qa_match:
@@ -2762,13 +2806,12 @@ class ChatEngine:
                                 )
                         mode_used = "deterministic_handoff"
                     if not dry_run and should_create_ticket:
-                        phone_m = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", text))
                         ticket = self.db.create_support_ticket(
                             {
                                 "user_id": user_id,
                                 "reason": route.get("trigger", "Chuyển nhân viên"),
                                 "original_message": text,
-                                "phone": phone_m.group(0) if phone_m else "",
+                                "phone": known_customer_phone,
                                 "status": "Chờ xử lý",
                             }
                         )
@@ -4003,8 +4046,10 @@ class ChatEngine:
                                         "chuyển thông tin sang phòng kinh doanh",
                                         "phòng kinh doanh",
                                         "xin phép chuyển nhân viên",
+                                        "tiếp nhận yêu cầu hỗ trợ",
+                                        "cho em xin sđt",
                                     )
-                                )
+                                ) or self.db.get_conversation_mode(user_id) == "awaiting_phone"
                                 is_polite_closing = bool(
                                     re.fullmatch(
                                         r"(?:ok|oke|okie|uk|uh|uhm|vang|da|u|thoi|duoc roi|dc roi|khong sao|ko sao|cam on|cam on em|cam on shop|cam on ad|bye|tam biet)"
@@ -4119,21 +4164,59 @@ class ChatEngine:
                                         )
                                         support_saved = ticket
                                 elif prev_was_handoff:
-                                    phone_m = re.search(r"0\d{9}", re.sub(r"[\s\.\-]", "", text))
+                                    phone_candidate = re.search(r"(?<!\d)0[\d\s().-]{6,15}(?!\d)", text)
+                                    candidate_digits = re.sub(r"\D+", "", phone_candidate.group(0)) if phone_candidate else ""
+                                    phone_m = re.fullmatch(r"0\d{9}", candidate_digits)
+                                    malformed_phone_m = bool(candidate_digits and not phone_m)
                                     hot_part = f" hoặc gọi Hotline {hotline}" if hotline else ""
                                     if phone_m:
                                         if not dry_run:
-                                            self.db.update_latest_support_ticket_phone(
+                                            updated_ticket_id = self.db.update_latest_support_ticket_phone(
                                                 user_id, phone_m.group(0)
                                             )
+                                            if updated_ticket_id is not None:
+                                                updated_ticket = next(
+                                                    (ticket for ticket in self.db.list_support_tickets()
+                                                     if ticket.get("id") == updated_ticket_id),
+                                                    None,
+                                                )
+                                                if updated_ticket:
+                                                    await self._schedule_sheet_sync(
+                                                        background_tasks,
+                                                        self._run_support_sheet_sync,
+                                                        updated_ticket,
+                                                    )
+                                                    support_saved = updated_ticket
+                                            else:
+                                                prior_request = next(
+                                                    (str(m.get("content") or "") for m in reversed(history)
+                                                     if m.get("role") == "user"),
+                                                    "Yêu cầu hỗ trợ từ khách",
+                                                )
+                                                ticket = self.db.create_support_ticket({
+                                                    "user_id": user_id,
+                                                    "reason": "Khách bổ sung SĐT cho yêu cầu hỗ trợ",
+                                                    "original_message": prior_request,
+                                                    "phone": phone_m.group(0),
+                                                    "status": "Chờ xử lý",
+                                                })
+                                                await self._schedule_sheet_sync(
+                                                    background_tasks, self._run_support_sheet_sync, ticket
+                                                )
+                                                support_saved = ticket
                                         draft = (
                                             f"Dạ em đã ghi nhận SĐT {phone_m.group(0)} và chuyển kèm yêu cầu trước đó cho nhân viên hỗ trợ rồi ạ.\n"
                                             f"Nhân viên sẽ liên hệ anh/chị trong thời gian sớm nhất{hot_part} nhé!"
                                         )
+                                    elif malformed_phone_m:
+                                        draft = (
+                                            "Dạ số điện thoại anh/chị vừa gửi chưa đúng định dạng 10 chữ số ạ. "
+                                            "Anh/chị gửi lại giúp em số điện thoại đủ 10 chữ số để nhân viên liên hệ nhé!"
+                                        )
                                     else:
                                         draft = (
-                                            f"Dạ yêu cầu của anh/chị đã được chuyển cho nhân viên hỗ trợ rồi ạ.\n"
-                                            f"Anh/chị vui lòng để lại SĐT{hot_part} để nhân viên liên hệ phản hồi trực tiếp nhé!"
+                                            f"Dạ em đang chờ SĐT để hoàn tất chuyển yêu cầu sang nhân viên hỗ trợ ạ.\n"
+                                            f"Anh/chị vui lòng để lại SĐT đủ 10 chữ số{hot_part} nhé!"
                                         )
                                     intent = "handoff"
                                     mode_used = "deterministic_handoff"
@@ -4370,6 +4453,21 @@ class ChatEngine:
                 mode_used=mode_used,
                 latency_ms=latency_ms,
             )
+
+        if support_saved and not dry_run:
+            current_conversation_mode = self.db.get_conversation_mode(user_id)
+            has_ticket_phone = bool(re.fullmatch(r"0\d{9}", re.sub(r"\D+", "", str(support_saved.get("phone") or ""))))
+            normalized_reply = normalize_text(reply)
+            explicitly_waiting_for_phone = bool(
+                not has_ticket_phone
+                and ("sdt" in normalized_reply or "so dien thoai" in normalized_reply)
+                and re.search(r"\b(?:xin|de lai|gui lai|gui|cho)\b", normalized_reply)
+            )
+            if explicitly_waiting_for_phone:
+                self.db.set_conversation_mode(user_id, "awaiting_phone", source="bot")
+            elif current_conversation_mode == "awaiting_phone" and has_ticket_phone:
+                # A completed support ticket stays in the queue until a staff member clicks Take over.
+                self.db.set_conversation_mode(user_id, "bot", source="bot")
 
         out = {
             "reply": reply,

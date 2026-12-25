@@ -980,6 +980,13 @@
       color: #ffffff;
       border-bottom-right-radius: 4px;
     }
+    .msg-agent {
+      align-self: flex-end;
+      background: #e4f4f1;
+      border: 1px solid #b8dfd7;
+      color: var(--text);
+      border-bottom-right-radius: 4px;
+    }
     .msg-bot {
       align-self: flex-start;
       background: var(--surface);
@@ -2976,9 +2983,12 @@
                 <h2 id="activeUserLabel" style="margin:0; font-size:14px; font-weight:700;">Chưa chọn khách</h2>
                 <span class="badge badge-fb" id="activeChannelBadge">messenger</span>
                 <span class="badge badge-warn" id="activeOrderBadge" hidden>Đang đặt đơn</span>
+                <span class="badge badge-muted" id="conversationModeBadge" hidden></span>
                 <div class="context-pill-bar" id="contextPillBar" hidden></div>
               </div>
               <div class="row-actions">
+                <button type="button" id="takeoverBtn" class="btn btn-sm btn-primary" onclick="toggleConversationMode()" disabled>Nhận xử lý</button>
+                <button type="button" id="openCustomerSimBtn" class="btn btn-sm" onclick="openCustomerSimulator()" disabled title="Mở cửa sổ giả lập phía khách">Giả lập khách</button>
                 <button type="button" id="resetOrderBtn" class="btn btn-icon btn-sm" onclick="resetActiveOrderState()" title="Reset phiên đặt đơn & bộ nhớ ngắn" aria-label="Reset phiên">
                   <svg class="ic" aria-hidden="true"><use href="#i-rotate"/></svg>
                 </button>
@@ -3059,9 +3069,11 @@
                   <th>#</th>
                   <th>Thời gian</th>
                   <th>ID khách</th>
+                  <th>SĐT</th>
                   <th>Lý do</th>
                   <th>Tin nhắn gốc</th>
                   <th>Trạng thái</th>
+                  <th>Hội thoại</th>
                 </tr>
               </thead>
               <tbody id="supportTbody"></tbody>
@@ -5893,6 +5905,8 @@
         const log = document.getElementById("chatLog");
         const orderBadge = document.getElementById("activeOrderBadge");
         const warnEl = document.getElementById("sandboxWarning");
+        state.conversationMode = res.conversation_mode || "bot";
+        renderConversationModeControls();
 
         const displayName = convMeta?.customer_name ? `${convMeta.customer_name} (${userId})` : userId;
         document.getElementById("activeUserLabel").textContent = displayName;
@@ -5963,11 +5977,63 @@
       }
     }
 
+    function renderConversationModeControls() {
+      const btn = document.getElementById("takeoverBtn");
+      const badge = document.getElementById("conversationModeBadge");
+      const input = document.getElementById("chatInput");
+      const imageBtn = document.getElementById("chatImageBtn");
+      const simBtn = document.getElementById("openCustomerSimBtn");
+      if (!btn || !badge || !input) return;
+      const isHuman = state.conversationMode === "human";
+      const awaitingPhone = state.conversationMode === "awaiting_phone";
+      btn.disabled = !state.activeUserId;
+      if (simBtn) simBtn.disabled = !state.activeUserId;
+      btn.textContent = isHuman ? "Trả hội thoại về bot" : "Nhận xử lý";
+      btn.className = `btn btn-sm ${isHuman ? "" : "btn-primary"}`;
+      badge.hidden = !state.activeUserId;
+      badge.textContent = isHuman ? "Nhân viên đang xử lý" : awaitingPhone ? "Đang chờ SĐT khách" : "Bot đang trả lời";
+      badge.className = `badge ${isHuman || awaitingPhone ? "badge-warn" : "badge-muted"}`;
+      input.placeholder = isHuman
+        ? "Nhập tin nhắn với tư cách nhân viên…"
+        : awaitingPhone
+          ? "Nhập tin khách (bot đang chờ SĐT hợp lệ)…"
+          : "Nhập tin nhắn khách (luồng test)…";
+      if (imageBtn) imageBtn.disabled = isHuman;
+    }
+
+    async function toggleConversationMode() {
+      if (!state.activeUserId) return;
+      const nextMode = state.conversationMode === "human" ? "bot" : "human";
+      try {
+        await api(`/api/conversations/${encodeURIComponent(state.activeUserId)}/mode`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: nextMode }),
+        });
+        state.conversationMode = nextMode;
+        renderConversationModeControls();
+        toast(nextMode === "human" ? "Nhân viên đã nhận xử lý; bot tạm dừng." : "Đã trả hội thoại về bot.");
+      } catch (e) { toast("Không đổi được chế độ hội thoại: " + e.message); }
+    }
+
+    async function openSupportConversation(userId) {
+      const conv = state.conversations.find(c => c.user_id === userId);
+      switchTab("history");
+      switchSubtab("history", "chats", document.querySelector('#tab-history .subtab-btn[data-sub="chats"]'));
+      await selectConversation(userId, conv?.channel || "web");
+    }
+
+    function openCustomerSimulator() {
+      if (!state.activeUserId) return;
+      const url = `/customer-sim?user_id=${encodeURIComponent(state.activeUserId)}`;
+      window.open(url, "_blank", "noopener");
+    }
+
     function renderChatMessageHtml(m) {
       const imagePrefix = "[Khách gửi hình ảnh]";
       const hasImage = m.role === "user" && String(m.message || "").startsWith(imagePrefix);
       const messageText = hasImage ? String(m.message).slice(imagePrefix.length).trim() : String(m.message || "");
-      const metaText = `${esc(m.created_at)}${m.role === "assistant" ? ` · ${fmtIntent(m.intent)} · ${fmtMode(m.mode_used)} · ${m.latency_ms}ms` : ""}`;
+      const metaText = `${esc(m.created_at)}${m.role === "agent" ? " · Nhân viên" : m.role === "assistant" ? ` · ${fmtIntent(m.intent)} · ${fmtMode(m.mode_used)} · ${m.latency_ms}ms` : ""}`;
       const reported = state.activeReportedMessages || {};
       const bugId = m.role === "assistant" ? (reported[m.id] ?? reported[String(m.id)]) : null;
       const bugBtn = m.role === "assistant"
@@ -5975,7 +6041,7 @@
             ? `<button type="button" class="msg-bug-btn is-reported" data-jump-bug="${bugId}" title="Mở Case #${bugId} trong Case lỗi">Đã ghi #${bugId}</button>`
             : `<button type="button" class="msg-bug-btn" data-report-msg="${m.id}">Báo lỗi</button>`)
         : "";
-      const msgClass = `msg ${m.role === "user" ? "msg-user" : "msg-bot"}${m.role === "assistant" && bugId ? " is-reported-msg" : ""}`;
+      const msgClass = `msg ${m.role === "user" ? "msg-user" : m.role === "agent" ? "msg-agent" : "msg-bot"}${m.role === "assistant" && bugId ? " is-reported-msg" : ""}`;
       return `<div class="${msgClass}" data-msg-id="${m.id}">` +
         (hasImage ? '<div class="msg-attachment-badge" aria-label="Tin nhắn có ảnh đính kèm">Ảnh đính kèm</div>' : "") +
         (messageText ? `<div class="msg-body">${esc(messageText)}</div>` : "") +
@@ -6033,6 +6099,8 @@
           }
         });
         const badge = document.getElementById("activeOrderBadge");
+        state.conversationMode = res.conversation_mode || state.conversationMode || "bot";
+        renderConversationModeControls();
         if (badge) {
           badge.hidden = !res.order_active;
           if (res.order_active) badge.textContent = "Đang đặt đơn";
@@ -6791,6 +6859,10 @@
         const btn = event.target.closest("button[data-user-id]");
         if (btn && !btn.disabled) selectConversation(btn.dataset.userId, btn.dataset.channel || "messenger");
       });
+      document.getElementById("supportTbody")?.addEventListener("click", event => {
+        const btn = event.target.closest("button[data-open-support-user]");
+        if (btn) openSupportConversation(btn.dataset.openSupportUser || "");
+      });
       input?.addEventListener("keydown", event => {
         if (event.key === "Enter") {
           event.preventDefault();
@@ -6813,7 +6885,9 @@
       state.activeUserId = uid;
       setChatSendState(true);
       try {
-        if (imageFile) {
+        if (imageFile && state.conversationMode === "human") {
+          throw new Error("Gửi ảnh trong chế độ nhân viên chưa được hỗ trợ.");
+        } else if (imageFile) {
           const form = new FormData();
           form.append("image", imageFile, imageFile.name || "image-upload");
           form.append("user_id", uid);
@@ -6821,6 +6895,12 @@
           form.append("channel", channel);
           form.append("dry_run", "false");
           await api("/api/chat/image", { method: "POST", body: form });
+        } else if (state.conversationMode === "human") {
+          await api(`/api/conversations/${encodeURIComponent(uid)}/messages`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message: msg }),
+          });
         } else {
           await api("/api/chat", {
             method: "POST",
@@ -6904,6 +6984,7 @@
             <td data-label="#">#${t.id}</td>
             <td data-label="Thời gian">${esc(t.created_at)}</td>
             <td data-label="ID khách">${esc(t.user_id)}</td>
+            <td data-label="SĐT">${esc(t.phone || "—")}</td>
             <td data-label="Lý do"><span class="badge badge-warn">${esc(t.reason)}</span></td>
             <td data-label="Tin nhắn gốc">${esc(t.original_message)}</td>
             <td data-label="Trạng thái">
@@ -6912,11 +6993,17 @@
               </select>
               <div style="margin-top:4px;"><span class="badge ${t.sheet_synced ? "badge-ok" : "badge-muted"}">${t.sheet_synced ? "Đã lên Sheet" : "Chưa lên Sheet"}</span></div>
             </td>
+            <td data-label="Hội thoại">
+              <div class="row-actions">
+                <button type="button" class="btn btn-sm" data-open-support-user="${esc(t.user_id || "")}">Mở chat</button>
+                <button type="button" class="btn btn-icon btn-sm btn-danger" onclick="deleteSupportTicket(${t.id})" title="Xóa phiếu hỗ trợ #${t.id}" aria-label="Xóa phiếu hỗ trợ #${t.id}">${IC.trash}</button>
+              </div>
+            </td>
           </tr>
-        `).join("") || '<tr><td colspan="6" class="empty-cell">Chưa có yêu cầu hỗ trợ nào.</td></tr>';
+        `).join("") || '<tr><td colspan="8" class="empty-cell">Chưa có yêu cầu hỗ trợ nào.</td></tr>';
       } catch (e) {
         renderLoadError("ordersTbody", e.message, () => loadOrdersAndSupport(), 7);
-        renderLoadError("supportTbody", e.message, () => loadOrdersAndSupport(), 6);
+        renderLoadError("supportTbody", e.message, () => loadOrdersAndSupport(), 8);
         toast("Không tải được Đơn hàng / Hỗ trợ: " + e.message);
       }
     }
@@ -6951,6 +7038,16 @@
         loadHealth();
         toast(`Đã xóa đơn #${id}.`);
       } catch (e) { toast("Lỗi xóa đơn: " + e.message); }
+    }
+
+    async function deleteSupportTicket(id) {
+      if (!(await confirmDialog({ title: "Xóa phiếu hỗ trợ", message: `Xóa phiếu hỗ trợ #${id}?`, confirmText: "Xóa", danger: true }))) return;
+      try {
+        await api(`/api/support/${id}`, { method: "DELETE" });
+        await loadOrdersAndSupport();
+        await loadHealth();
+        toast(`Đã xóa phiếu hỗ trợ #${id}.`);
+      } catch (e) { toast("Lỗi xóa phiếu hỗ trợ: " + e.message); }
     }
 
     async function updateTicketStatus(id, status) {

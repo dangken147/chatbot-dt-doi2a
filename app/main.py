@@ -257,6 +257,14 @@ class ChatRequest(BaseModel):
     image_url: str = Field("", max_length=6_000_000)
 
 
+class OperatorMessage(BaseModel):
+    message: str = Field(..., min_length=1, max_length=1500)
+
+
+class ConversationModeUpdate(BaseModel):
+    mode: str
+
+
 class ResetRequest(BaseModel):
     user_id: str = "fb_test_user"
 
@@ -393,6 +401,14 @@ async def serve_dashboard():
     if not index_path.exists():
         return PlainTextResponse("Không tìm thấy static/index.html", status_code=404)
     return FileResponse(str(index_path))
+
+
+@app.get("/customer-sim", include_in_schema=False)
+async def serve_customer_simulator():
+    page_path = STATIC_DIR / "customer_sim.html"
+    if not page_path.exists():
+        return PlainTextResponse("Không tìm thấy static/customer_sim.html", status_code=404)
+    return FileResponse(str(page_path))
 
 
 @app.get("/graph", include_in_schema=False)
@@ -726,6 +742,24 @@ async def health_check() -> dict[str, Any]:
 @app.post("/api/chat")
 async def api_chat(req: ChatRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
     img = (req.image_url or "").strip()
+    if not req.dry_run and db.get_conversation_mode(req.user_id) == "human":
+        if img:
+            raise HTTPException(status_code=409, detail="Nhân viên đang tiếp quản hội thoại; gửi ảnh chưa hỗ trợ trong chế độ này.")
+        message = req.message.strip()
+        if not message:
+            raise HTTPException(status_code=400, detail="Tin nhắn không được để trống.")
+        async with engine._get_user_lock(req.user_id):
+            session = db.get_session(req.user_id)
+            history = session.get("history") or []
+            history.append({"role": "user", "content": message})
+            db.save_session(
+                req.user_id, history, session.get("order_state") or {},
+                session.get("last_products") or [], session.get("compact_state") or {},
+                customer_pronoun=session.get("customer_pronoun") or "",
+                customer_region=session.get("customer_region") or "",
+            )
+            db.append_chat_message(req.user_id, req.channel, "user", message, mode_used="human_handoff")
+        return {"reply": "", "intent": "human_handoff", "mode_used": "human_handoff", "support_saved": None}
     return await engine.chat(
         user_id=req.user_id,
         message=req.message,
@@ -759,6 +793,8 @@ async def api_chat_image(
     customer_name: str = Form(""),
 ) -> dict[str, Any]:
     """Nhận ảnh multipart trực tiếp; file chỉ ở bộ nhớ/spool request, không lưu vào DB/thư mục dự án."""
+    if not dry_run and db.get_conversation_mode(user_id) == "human":
+        raise HTTPException(status_code=409, detail="Nhân viên đang tiếp quản hội thoại; gửi ảnh chưa hỗ trợ trong chế độ này.")
     try:
         raw = await image.read(MAX_IMAGE_BYTES + 1)
     finally:
@@ -1427,6 +1463,7 @@ async def api_conversation_detail(user_id: str) -> dict[str, Any]:
     last_id = int(messages[-1]["id"]) if messages else db.get_last_message_id(user_id)
     return {
         "user_id": user_id,
+        "conversation_mode": db.get_conversation_mode(user_id),
         "total": total,
         "order_active": bool(session.get("order_state", {}).get("active")),
         "customer_pronoun": session.get("customer_pronoun") or "anh/chị",
@@ -1440,6 +1477,39 @@ async def api_conversation_detail(user_id: str) -> dict[str, Any]:
             str(k): v for k, v in db.get_reported_message_map(user_id).items()
         },
     }
+
+
+@app.patch("/api/conversations/{user_id}/mode")
+async def api_update_conversation_mode(user_id: str, body: ConversationModeUpdate) -> dict[str, Any]:
+    if body.mode not in {"bot", "human"}:
+        raise HTTPException(status_code=400, detail="mode chỉ nhận bot hoặc human")
+    db.set_conversation_mode(user_id, body.mode)
+    return {"user_id": user_id, "conversation_mode": body.mode}
+
+
+@app.post("/api/conversations/{user_id}/messages")
+async def api_operator_message(user_id: str, body: OperatorMessage) -> dict[str, Any]:
+    message = body.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Tin nhắn không được để trống.")
+    async with engine._get_user_lock(user_id):
+        if db.get_conversation_mode(user_id) != "human":
+            raise HTTPException(status_code=409, detail="Hãy nhận xử lý hội thoại trước khi gửi tin.")
+        messages = db.get_conversation_messages(user_id, limit=1)
+        channel = str(messages[-1].get("channel") or "web") if messages else "web"
+        session = db.get_session(user_id)
+        history = session.get("history") or []
+        history.append({"role": "assistant", "content": message})
+        db.save_session(
+            user_id, history, session.get("order_state") or {},
+            session.get("last_products") or [], session.get("compact_state") or {},
+            customer_pronoun=session.get("customer_pronoun") or "",
+            customer_region=session.get("customer_region") or "",
+        )
+        message_id = db.append_chat_message(
+            user_id, channel, "agent", message, intent="human_handoff", mode_used="operator"
+        )
+    return {"id": message_id, "user_id": user_id, "message": message, "channel": channel}
 
 
 @app.get("/api/conversations/{user_id}/updates")
@@ -1458,6 +1528,7 @@ async def api_conversation_updates(user_id: str, after_id: int = 0) -> dict[str,
     return {
         "user_id": user_id,
         "messages": messages,
+        "conversation_mode": db.get_conversation_mode(user_id),
         "last_id": last_id,
         "total": total,
         "order_active": bool(session.get("order_state", {}).get("active")),
@@ -1594,6 +1665,14 @@ async def api_update_support(
     if settings.has_gsheet_config:
         background_tasks.add_task(update_ticket_status_in_sheet, ticket_id, body.status)
     return {"status": "ok", "id": ticket_id, "ticket_status": body.status}
+
+
+@app.delete("/api/support/{ticket_id}")
+async def api_delete_support(ticket_id: int) -> dict[str, Any]:
+    ok = db.delete_support_ticket(ticket_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy phiếu hỗ trợ #{ticket_id}")
+    return {"status": "deleted", "id": ticket_id}
 
 
 @app.post("/api/orders/sync-sheets")

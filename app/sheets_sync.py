@@ -333,12 +333,18 @@ def sync_support_to_sheet(ticket: dict[str, Any]) -> dict[str, Any]:
         def _do() -> dict[str, Any]:
             ws, has_id_col = _get_worksheet("CanHoTro", SUPPORT_HEADERS)
             row_id = f"#{ticket.get('id', '')}"
-            if has_id_col and row_id in ws.col_values(1):
-                return {
-                    "synced": True,
-                    "mode": "google_sheets",
-                    "detail": f"Đã tồn tại trên tab CanHoTro ({row_id})",
-                }
+            if has_id_col:
+                existing_ids = ws.col_values(1)
+                if row_id in existing_ids:
+                    row_num = existing_ids.index(row_id) + 1
+                    values = _format_support_row(ticket, has_id_col)
+                    for col_num, value in enumerate(values, start=1):
+                        ws.update_cell(row_num, col_num, value)
+                    return {
+                        "synced": True,
+                        "mode": "google_sheets",
+                        "detail": f"Đã cập nhật tab CanHoTro ({row_id})",
+                    }
             ws.append_row(_format_support_row(ticket, has_id_col), value_input_option="RAW")
             return {"synced": True, "mode": "google_sheets", "detail": "Đã ghi tab CanHoTro"}
 

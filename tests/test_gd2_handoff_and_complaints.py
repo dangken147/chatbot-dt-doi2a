@@ -70,9 +70,9 @@ def test_01_natural_delivery_complaints_trigger_handoff_and_ticket(handoff_clien
 
     for idx, msg in enumerate(
         [
-            "hàng giao bị vỡ rồi shop ơi, xử lý giúp mình",
-            "sao đơn mình giao chậm vậy, làm ăn kỳ vậy",
-            "shop giao thiếu hàng rồi kiểm tra giúp chị",
+            "hàng giao bị vỡ rồi shop ơi, xử lý giúp mình, SĐT 0901111222",
+            "sao đơn mình giao chậm vậy, làm ăn kỳ vậy, SĐT 0902222333",
+            "shop giao thiếu hàng rồi kiểm tra giúp chị, SĐT 0903333444",
         ]
     ):
         r = _chat(client, f"cmp_{idx}", msg)
@@ -102,7 +102,7 @@ def test_02_two_turn_uncertain_fallback_escalates_to_staff_and_ticket(handoff_cl
 def test_03_explicit_human_handoff_says_transferred_and_saves_ticket(handoff_client):
     client, _ = handoff_client
 
-    r = _chat(client, "human_1", "gặp nhân viên")
+    r = _chat(client, "human_1", "gặp nhân viên, SĐT 0909111222")
     assert r["intent"] == "handoff", r
     assert r["support_saved"] is not None, r
     assert "chuyển cho nhân viên" in r["reply"].lower(), r
@@ -141,7 +141,6 @@ def test_04_unbacked_contract_escrow_procedure_never_hallucinates_and_escalates(
     r3 = _chat(client, uid, "em kiểm tra giúp anh điều khoản bảo lãnh ngân hàng đó nha")
     assert r3["intent"] == "handoff", r3
     assert r3["mode_used"] == "deterministic_handoff", r3
-    assert "chưa có thông tin khớp" not in r3["reply"].lower(), r3
-    assert "đã được chuyển cho nhân viên hỗ trợ" in r3["reply"].lower(), r3
+    assert "đủ 10 chữ số" in r3["reply"].lower(), r3
     assert r3["support_saved"] is None
     assert len(db.list_support_tickets()) == 1
