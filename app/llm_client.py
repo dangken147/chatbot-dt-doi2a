@@ -150,9 +150,18 @@ PROMO_CLAIM_PHRASES = (
 )
 
 _PROMO_BUY_GET_RE = re.compile(
-    r"\bmua\s+\d+\s+(?:[a-z]+\s+){0,2}tang\s+(?:ngay\s+|them\s+)?\d+\b",
+    r"\bmua\s+(\d+)\s+(?:[a-z]+\s+){0,2}tang\s+(?:ngay\s+|them\s+)?(\d+)\b",
     re.IGNORECASE,
 )
+
+
+def _extract_buy_get_pairs(punct_text: str, raw_lower: str) -> set[tuple[str, str]]:
+    """Trích các cặp (mua_X, tang_Y) khẳng định để không chặn nhầm rút gọn 'mua 1 tặng 2' từ 'Mua 1 hộp tặng 2 gói'."""
+    pairs: set[tuple[str, str]] = set()
+    for m in _PROMO_BUY_GET_RE.finditer(punct_text):
+        if not _is_negated_in_clause(punct_text, raw_lower, m.start()):
+            pairs.add((m.group(1), m.group(2)))
+    return pairs
 _PRODUCT_ATTR_KHONG_RE = re.compile(
     r"\b(?:không|khong)\s+(?:đường|duong|chất\s+bảo\s+quản|chat\s+bao\s+quan|pha|hương\s+liệu|huong\s+lieu|phẩm\s+màu|pham\s+mau|hàn|han|mùi|mui|tanh)\b",
     re.IGNORECASE,
@@ -515,10 +524,14 @@ def verify_agent_reply(
         if _has_affirmative_phrase(cand_norm, raw_cand_low, phrase):
             return False, f"unsafe_medical:{phrase}"
 
+    src_bg_pairs = _extract_buy_get_pairs(src_norm, raw_src_low)
     src_has_gift_promo = bool(re.search(r"\btang\s+\d+\b", src_norm))
     _GIFT_SYNONYM_PHRASES = {"tang kem", "tang them", "tang qua", "tang hop", "tang hu"}
+    _BUY_GET_LITERAL_PAIRS = {"mua 1 tang 1": ("1", "1"), "mua 2 tang 1": ("2", "1")}
     for promo in PROMO_CLAIM_PHRASES:
         if promo in _GIFT_SYNONYM_PHRASES and src_has_gift_promo:
+            continue
+        if promo in _BUY_GET_LITERAL_PAIRS and _BUY_GET_LITERAL_PAIRS[promo] in src_bg_pairs:
             continue
         if _has_affirmative_phrase(src_norm, raw_src_low, promo):
             continue
@@ -527,6 +540,9 @@ def verify_agent_reply(
 
     for m_bg in _PROMO_BUY_GET_RE.finditer(cand_norm):
         bg_phrase = m_bg.group(0)
+        bg_pair = (m_bg.group(1), m_bg.group(2))
+        if bg_pair in src_bg_pairs:
+            continue
         if not _has_affirmative_phrase(src_norm, raw_src_low, bg_phrase) and not _is_negated_in_clause(
             cand_norm, raw_cand_low, m_bg.start()
         ):

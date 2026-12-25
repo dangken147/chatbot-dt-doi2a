@@ -29,7 +29,7 @@ from app.pricing import (
 from app.qa_rag import search_qa_hybrid
 
 VN_PHONE_RE = re.compile(r"^0[35789]\d{8}$")
-_ORDINAL_SKU_RE = re.compile(r"^(?:mau|so|sp|#)?\s*(\d{1,2})$", re.IGNORECASE)
+_ORDINAL_SKU_RE = re.compile(r"^(?:(?:san\s+pham|sp|mau)\s+)?(?:so\s+|#)?(\d{1,2})$", re.IGNORECASE)
 _QUESTION_ADDR_RE = re.compile(
     r"(?:\?|\b(?:bao nhieu|gia sao|may ngay|co freeship|co giam|co khuyen mai|ship bao nhieu|thanh toan|la gi|nhu the nao)\b)",
     re.IGNORECASE,
@@ -48,7 +48,7 @@ _SEARCH_FILLER_TOKENS = {
     "anh", "chi", "em", "shop", "ben", "minh", "cho", "xem", "vai", "mot", "cac",
     "mau", "san", "pham", "sp", "loai", "dong", "hang", "nao", "tot", "hay", "gi",
     "co", "khong", "ko", "kh", "nhe", "nha", "a", "e", "di", "ve", "la", "tu", "van",
-    "goi", "y", "noi", "bat", "khac", "nua", "them", "mua", "dat", "gia", "bao", "nhieu",
+    "goi", "y", "noi", "bat", "khac", "nua", "them", "mua", "dat", "gia", "bao", "nhieu", "so",
 }
 
 AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -403,79 +403,146 @@ class AgentToolExecutor:
 
         aud_targets = _canonical_audiences(f"{audience_raw} {query}")
         norm_q_raw = normalize_text(query)
-        # Chặn khớp nhầm các dạng hàng không bán trong danh mục (vd tổ yến thô nguyên tổ chưa nhặt lông)
-        if any(k in norm_q_raw for k in ("yen tho", "nguyen to", "chua nhat long", "to yen tho", "yen rut long", "yen tinh che")):
-            msg_ooc = "Dạ hiện DT Food không bán tổ yến thô nguyên tổ hay yến chưa nhặt lông ạ; bên em chuyên yến chưng sẵn hũ 70ml, chè yến và yến tươi thố 800g. Anh/chị muốn em gợi ý mẫu phù hợp không ạ?"
-            self.verified_facts.append(msg_ooc)
-            self.fallback_render = msg_ooc
-            return {
-                "ok": True,
-                "count": 0,
-                "products": [],
-                "message": msg_ooc,
-            }
-        # Bỏ chữ "tuổi" (có dấu) và cụm "<số> tuổi" để không trùng không dấu với "yến tươi"
-        query_no_age = re.sub(r"\b\d{1,2}\s*tuổi\b|\btuổi\b", " ", query, flags=re.IGNORECASE)
-        norm_q_no_age = _CHILD_AGE_RE.sub(" ", normalize_text(query_no_age))
-        q_tokens = [t for t in norm_q_no_age.split() if len(t) >= 2 and t not in _SEARCH_FILLER_TOKENS]
-        norm_q = " ".join(q_tokens)
-        exact_sku_q = norm_q_raw.replace(" ", "")
+        preserve_last_products = False
 
-        scored: list[tuple[float, dict[str, Any]]] = []
-        for p in self.products:
-            sku_up = str(p["sku"]).upper()
-            if sku_up in excluded:
-                continue
-            price = int(p.get("retail_price") or 0)
-            if max_price is not None and (price <= 0 or price > max_price):
-                continue
-            if min_price is not None and price < min_price:
-                continue
-
-            p_auds = _product_audiences(p)
-            if audience_raw and aud_targets and not (aud_targets & p_auds):
-                continue
-
-            sku_compact = normalize_text(p["sku"]).replace(" ", "")
-            is_exact_sku = bool(exact_sku_q and exact_sku_q == sku_compact)
-            score = 0.0
-            if aud_targets and (aud_targets & p_auds):
-                score += 45.0
-            if is_exact_sku:
-                score += 150.0
-            elif norm_q:
-                hay = normalize_text(
-                    " ".join(
-                        [
-                            str(p.get("sku") or ""),
-                            str(p.get("name") or ""),
-                            str(p.get("brand") or ""),
-                            str(p.get("category") or ""),
-                            " ".join(str(x) for x in (p.get("synonyms") or [])),
-                            " ".join(str(x) for x in (p.get("target_users") or [])),
-                            str(p.get("notes") or ""),
-                        ]
-                    )
-                )
-                if norm_q in hay:
-                    score += 55.0
-                if q_tokens:
-                    overlap = sum(1 for t in q_tokens if t in hay)
-                    score += (overlap / len(q_tokens)) * 35.0
-                score += fuzz.token_set_ratio(norm_q, normalize_text(p.get("name") or "")) * 0.35
-                if not aud_targets and max_price is None and min_price is None and score < 32.0:
-                    continue
+        # Nếu khách hỏi đích danh số thứ tự ("1", "mẫu 1", "sản phẩm số 1") trên danh sách vừa gợi ý
+        m_ord_q = _ORDINAL_SKU_RE.match(norm_q_raw)
+        if m_ord_q and not audience_raw and max_price is None and min_price is None:
+            ord_idx = int(m_ord_q.group(1)) - 1
+            last_list = self.session.get("last_products") or []
+            if 0 <= ord_idx < len(last_list):
+                p_ord = self.by_sku.get(str(last_list[ord_idx]).upper())
+                if p_ord and str(p_ord["sku"]).upper() not in excluded:
+                    preserve_last_products = True
+                    hits = [p_ord]
+                    scored: list[tuple[float, dict[str, Any]]] = [(200.0, p_ord)]
+                else:
+                    hits = []
+                    scored = []
             else:
-                score += 15.0
+                hits = []
+                scored = []
+        else:
+            hits = []
+            scored = []
 
-            if is_online_product(p) and price > 0:
-                score += 18.0
-            elif not is_exact_sku and price <= 0:
-                score -= 20.0
-            scored.append((score, p))
+        if not preserve_last_products:
+            # Chặn khớp nhầm các dạng hàng không bán trong danh mục (vd tổ yến thô nguyên tổ chưa nhặt lông)
+            if any(k in norm_q_raw for k in ("yen tho", "nguyen to", "chua nhat long", "to yen tho", "yen rut long", "yen tinh che")):
+                msg_ooc = "Dạ hiện DT Food không bán tổ yến thô nguyên tổ hay yến chưa nhặt lông ạ; bên em chuyên yến chưng sẵn hũ 70ml, chè yến và yến tươi thố 800g. Anh/chị muốn em gợi ý mẫu phù hợp không ạ?"
+                self.verified_facts.append(msg_ooc)
+                self.fallback_render = msg_ooc
+                return {
+                    "ok": True,
+                    "count": 0,
+                    "products": [],
+                    "message": msg_ooc,
+                }
+            # Bỏ chữ "tuổi" (có dấu) và cụm "<số> tuổi" để không trùng không dấu với "yến tươi"
+            query_no_age = re.sub(r"\b\d{1,2}\s*tuổi\b|\btuổi\b", " ", query, flags=re.IGNORECASE)
+            norm_q_no_age = _CHILD_AGE_RE.sub(" ", normalize_text(query_no_age))
+            q_tokens = [t for t in norm_q_no_age.split() if len(t) >= 2 and t not in _SEARCH_FILLER_TOKENS]
+            norm_q = " ".join(q_tokens)
+            exact_sku_q = norm_q_raw.replace(" ", "")
+            wants_no_sugar = ("khong duong" in norm_q_raw) and ("duong phen" not in norm_q_raw)
+            all_norm_cats = {
+                normalize_text(str(p.get("category") or ""))
+                for p in self.products
+                if p.get("category")
+            }
 
-        scored.sort(key=lambda x: (-x[0], int(x[1].get("retail_price") or 999_999_999)))
-        hits = [p for _, p in scored[:limit]]
+            for p in self.products:
+                sku_up = str(p["sku"]).upper()
+                if sku_up in excluded:
+                    continue
+                price = int(p.get("retail_price") or 0)
+                if max_price is not None and (price <= 0 or price > max_price):
+                    continue
+                if min_price is not None and price < min_price:
+                    continue
+
+                norm_name = normalize_text(p.get("name") or "")
+                norm_cat = normalize_text(str(p.get("category") or ""))
+                p_auds = _product_audiences(p)
+                if wants_no_sugar and "khong duong" not in norm_name and "nguoi an kieng" not in p_auds:
+                    continue
+                if audience_raw and aud_targets and not (aud_targets & p_auds):
+                    continue
+
+                sku_compact = normalize_text(p["sku"]).replace(" ", "")
+                is_exact_sku = bool(exact_sku_q and exact_sku_q == sku_compact)
+                score = 0.0
+                if aud_targets and (aud_targets & p_auds):
+                    score += 45.0
+                if is_exact_sku:
+                    score += 150.0
+                elif norm_q:
+                    hay = normalize_text(
+                        " ".join(
+                            [
+                                str(p.get("sku") or ""),
+                                str(p.get("name") or ""),
+                                str(p.get("brand") or ""),
+                                str(p.get("category") or ""),
+                                " ".join(str(x) for x in (p.get("synonyms") or [])),
+                                " ".join(str(x) for x in (p.get("target_users") or [])),
+                                str(p.get("notes") or ""),
+                            ]
+                        )
+                    )
+                    if norm_cat and norm_q == norm_cat:
+                        score += 55.0
+                    if norm_q in hay:
+                        score += 55.0
+                    if q_tokens:
+                        overlap = sum(1 for t in q_tokens if t in hay)
+                        score += (overlap / len(q_tokens)) * 35.0
+                    score += fuzz.token_set_ratio(norm_q, norm_name) * 0.35
+                    # Tránh thạch rong nho đè lên rong nho tách nước khi khách chỉ hỏi "rong nho"
+                    if "thach" in (norm_name + " " + norm_cat) and "thach" not in norm_q:
+                        score -= 25.0
+                    if not aud_targets and max_price is None and min_price is None and score < 32.0:
+                        continue
+                else:
+                    score += 15.0
+
+                if is_online_product(p) and price > 0:
+                    score += 18.0
+                elif not is_exact_sku and price <= 0:
+                    score -= 20.0
+                scored.append((score, p))
+
+            scored.sort(key=lambda x: (-x[0], int(x[1].get("retail_price") or 999_999_999)))
+
+            # Khi truy vấn cụm sản phẩm đặc thù (>=2 từ, không phải tên danh mục chung), ưu tiên đúng dòng khớp cụm trong tên
+            if norm_q and len(q_tokens) >= 2 and norm_q not in all_norm_cats and not aud_targets and max_price is None and min_price is None:
+                exact_name_hits = [pair for pair in scored if norm_q in normalize_text(pair[1].get("name") or "")]
+                if exact_name_hits:
+                    scored = exact_name_hits
+
+            # Khi khách hỏi sản phẩm nổi bật / không lọc cụ thể -> chọn đa dạng mỗi danh mục 1 mẫu tiêu biểu trước
+            if not norm_q and not aud_targets and max_price is None and min_price is None and len(scored) > 1:
+                by_cat: dict[str, list[dict[str, Any]]] = {}
+                for _, p in scored:
+                    cat_key = normalize_text(str(p.get("category") or "")) or "khac"
+                    by_cat.setdefault(cat_key, []).append(p)
+                diverse: list[dict[str, Any]] = []
+                cat_lists = list(by_cat.values())
+                round_idx = 0
+                while len(diverse) < limit:
+                    added_any = False
+                    for lst in cat_lists:
+                        if round_idx < len(lst):
+                            diverse.append(lst[round_idx])
+                            added_any = True
+                            if len(diverse) >= limit:
+                                break
+                    if not added_any:
+                        break
+                    round_idx += 1
+                hits = diverse
+            else:
+                hits = [p for _, p in scored[:limit]]
 
         # Nếu lọc online + giá không ra nhưng không chỉ định audience, trả danh sách rỗng rõ ràng
         if not hits:
@@ -522,7 +589,8 @@ class AgentToolExecutor:
                 fact_lines.append(line)
                 render_lines.append(line)
 
-        self.session["last_products"] = [p["sku"] for p in hits]
+        if not preserve_last_products:
+            self.session["last_products"] = [p["sku"] for p in hits]
         self.verified_facts.extend(fact_lines)
         prod_render = (
             "Dạ em gửi các mẫu phù hợp để anh/chị tham khảo ạ:\n"

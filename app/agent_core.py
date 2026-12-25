@@ -53,6 +53,10 @@ _HOLLOW_DEFERRAL_RE = re.compile(
     r"(?:em\s+(?:se\s+|xin\s+)?(?:kiem\s+tra|xem\s+lai|gui\s+lai\s+bang\s+tom\s+tat|tra\s+cuu))",
     re.IGNORECASE,
 )
+_POISONED_FALLBACK_MARKERS = (
+    "de dam bao thong tin chinh xac nhat",
+    "he thong tu van tu dong",
+)
 
 
 def clear_agent_cooldowns() -> None:
@@ -81,19 +85,46 @@ def _build_static_system_prompt(
         f"Bạn là trợ lý tư vấn bán hàng chính thức của {brand} (Hotline: {hotline}, Email: {email}).\n"
         f"Danh mục chính ({len(products)} mã): {cat_summary}.\n\n"
         "QUY TẮC BẮT BUỘC:\n"
-        "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách tìm gợi ý SP; gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận/KM chung.\n"
+        "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách hỏi sản phẩm nổi bật/gợi ý SP để gửi tên SP cụ thể kèm giá (TUYỆT ĐỐI không tự liệt kê danh mục chay 1..5); gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận/KM chung.\n"
         "2. An toàn y tế & giá 0đ: TUYỆT ĐỐI không khẳng định sản phẩm chữa bệnh/trị bệnh/thay thuốc (nếu khách hỏi chữa tiểu đường, ung thư... hãy nói rõ đây là thực phẩm dinh dưỡng bổ trợ, không phải thuốc chữa bệnh). Nếu SP ghi 'liên hệ báo giá', tuyệt đối không nói 0đ.\n"
         "3. Đặt đơn 2 bước: Mỗi khi khách muốn đặt hàng hoặc cung cấp/sửa bất kỳ thông tin đơn nào (dù chỉ mới nêu SP hay vừa sửa SĐT), LUÔN gọi prepare_order_summary ngay để lưu nháp và lấy bảng tóm tắt gửi khách kiểm tra (gồm SP, tên người nhận thực tế, SĐT 10 số, địa chỉ). CHỈ gọi confirm_order ở lượt SAU khi khách đã xem tóm tắt và nhắn xác nhận. Không gọi confirm_order cùng lượt với prepare_order_summary.\n"
-        "4. Giao tiếp tự nhiên: Xưng 'em', ngắn gọn thân thiện như nhân viên bán hàng thật. Câu hỏi vị ngon/trải nghiệm, nhu cầu chưa có dòng chuyên biệt (vd làm đẹp da) hay tâm sự ngoài lề nhẹ (vd mới chia tay) thì trả lời đồng cảm thẳng thắn theo dữ liệu, KHÔNG đẩy Hotline vô duyên. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
+        "4. Giao tiếp tự nhiên: Xưng 'em', ngắn gọn thân thiện như nhân viên bán hàng thật. Khi khách hỏi về mẫu đã gợi ý (vd 'mẫu nào phù hợp cho bé', 'mẫu số 1 hợp bé không'), hãy đọc trực tiếp thông tin 'đối tượng' & 'ưu đãi' trong [TRẠNG THÁI PHIÊN HIỆN TẠI] hoặc gọi search_products để trả lời thẳng, KHÔNG đẩy Hotline vô duyên. Câu hỏi vị ngon/trải nghiệm, nhu cầu chưa có dòng chuyên biệt (vd làm đẹp da) hay tâm sự ngoài lề nhẹ thì trả lời đồng cảm thẳng thắn theo dữ liệu. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
         "5. Chuyển nhân viên (escalate_to_human): Khi khách đòi gặp nhân viên, khiếu nại/vỡ hàng, hỏi mua sỉ/đại lý/tuyển dụng, bệnh lý đặc thù, hoặc lookup_knowledge trả found=false.\n"
         "6. Định dạng: Văn bản thuần (KHÔNG **, *, #, ```), KHÔNG dùng từ 'quy cách', KHÔNG nhắc tên tool/JSON, giữ đúng chính tả tên sản phẩm từ tool, luôn xưng 'em' và gọi khách theo đúng xưng hô phiên (tuyệt đối không gọi khách là 'bạn' hay xưng 'mình'), chỉ ghi mã SKU khi khách hỏi mã. Liệt kê >=2 SP theo dạng '1. Tên SP: Giá', '2. ...'."
     )
+
+
+def _build_session_product_facts(
+    session: dict[str, Any],
+    products_by_sku: dict[str, dict[str, Any]],
+    promotions: dict[str, Any] | None = None,
+) -> tuple[list[str], str]:
+    """Dựng dòng trạng thái (kèm đối tượng + ưu đãi) và chuỗi sự thật chuẩn hóa cho Verifier từ last_products."""
+    last_prods = session.get("last_products") or []
+    prompt_lines: list[str] = []
+    fact_lines: list[str] = []
+    for idx, sku in enumerate(last_prods[:8], 1):
+        p = products_by_sku.get(str(sku).upper())
+        if not p:
+            continue
+        price = int(p.get("retail_price") or 0)
+        ptxt = format_vnd(price) if price > 0 else "liên hệ báo giá"
+        name_clean = _sanitize_copy(str(p.get("name") or ""))
+        targets = [str(t).replace("_", " ").strip() for t in (p.get("target_users") or []) if str(t).strip()]
+        target_bit = f" | đối tượng: {', '.join(targets)}" if targets else ""
+        promo_rule = get_sku_promo(p["sku"], promotions) if promotions else None
+        promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
+        promo_bit = f" | ưu đãi: {promo_label}" if promo_label else ""
+        prompt_lines.append(f"  {idx}. {p['sku']} — {name_clean} ({ptxt}{target_bit}{promo_bit})")
+        fact_lines.append(f"{idx}. {name_clean}: {ptxt}{target_bit}{promo_bit}")
+    return prompt_lines, "\n".join(fact_lines)
 
 
 def _build_dynamic_state_prompt(
     session: dict[str, Any],
     products_by_sku: dict[str, dict[str, Any]],
     known_customer_phone: str,
+    promotions: dict[str, Any] | None = None,
 ) -> str:
     compact = session.get("compact_state") or {}
     pronoun = str(compact.get("customer_pronoun") or FORMAL_NEUTRAL_PRONOUN).strip() or FORMAL_NEUTRAL_PRONOUN
@@ -107,18 +138,10 @@ def _build_dynamic_state_prompt(
     if known_customer_phone:
         lines.append(f"- SĐT khách từng cung cấp trong phiên: {known_customer_phone}")
 
-    last_prods = session.get("last_products") or []
-    if last_prods:
-        numbered: list[str] = []
-        for idx, sku in enumerate(last_prods[:8], 1):
-            p = products_by_sku.get(str(sku).upper())
-            if p:
-                price = int(p.get("retail_price") or 0)
-                ptxt = format_vnd(price) if price > 0 else "liên hệ báo giá"
-                numbered.append(f"  {idx}. {p['sku']} — {_sanitize_copy(p['name'])} ({ptxt})")
-        if numbered:
-            lines.append("- Danh sách sản phẩm vừa gợi ý (khách nhắn số 1, 2... là chọn theo thứ tự này):")
-            lines.extend(numbered)
+    numbered, _ = _build_session_product_facts(session, products_by_sku, promotions)
+    if numbered:
+        lines.append("- Danh sách sản phẩm vừa gợi ý (khách nhắn số 1, 2... là chọn theo thứ tự này):")
+        lines.extend(numbered)
 
     order_state = session.get("order_state") or {}
     draft_cart = order_state.get("draft_cart") or []
@@ -465,7 +488,9 @@ class AgentCore:
             )
 
         static_sys = _build_static_system_prompt(identity, products)
-        dynamic_sys = _build_dynamic_state_prompt(session, executor.by_sku, known_customer_phone)
+        dynamic_sys = _build_dynamic_state_prompt(
+            session, executor.by_sku, known_customer_phone, promotions=promotions
+        )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": static_sys},
             {"role": "system", "content": dynamic_sys},
@@ -476,8 +501,14 @@ class AgentCore:
         for h in recent_history:
             role = h.get("role")
             content = str(h.get("content") or "").strip()
-            if role in ("user", "assistant") and content:
-                messages.append({"role": role, "content": content})
+            if role not in ("user", "assistant") or not content:
+                continue
+            # Không bơm lại câu fallback từ chối nội bộ vào lịch sử LLM để tránh vòng lặp tự bắt chước
+            if role == "assistant":
+                norm_h = normalize_text(content)
+                if any(marker in norm_h for marker in _POISONED_FALLBACK_MARKERS):
+                    continue
+            messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": raw_text})
 
         total_budget = max(
@@ -641,48 +672,111 @@ class AgentCore:
         cleaned_reply = strip_markdown(final_reply)
         cleaned_reply = strip_unsolicited_sku(cleaned_reply, raw_text, "")
 
-        # Gom nguồn sự thật đã xác minh trong lượt + lịch sử báo giá gần nhất của phiên
+        # Gom nguồn sự thật đã xác minh trong lượt + last_products trong DB + lịch sử báo giá gần nhất
         prior_assistant_facts = "\n".join(
             str(m.get("content") or "")
             for m in recent_history[-4:]
             if m.get("role") == "assistant"
+            and not any(mk in normalize_text(str(m.get("content") or "")) for mk in _POISONED_FALLBACK_MARKERS)
         )
-        allowed_facts = "\n".join(executor.verified_facts + ([prior_assistant_facts] if prior_assistant_facts else []))
+        _, session_product_facts = _build_session_product_facts(session, executor.by_sku, promotions)
+        allowed_parts = list(executor.verified_facts)
+        if session_product_facts:
+            allowed_parts.append(session_product_facts)
+        if prior_assistant_facts:
+            allowed_parts.append(prior_assistant_facts)
+        allowed_facts = "\n".join(allowed_parts)
 
+        verifier_fallback_reason = ""
         ok_ver, ver_reason = verify_agent_reply(
             cleaned_reply, allowed_facts, allow_long_summary=True, user_message=raw_text
         )
         if not ok_ver:
-            # 1-shot self-repair trong phần ngân sách thời gian còn lại
+            # 1-shot self-repair trong phần ngân sách thời gian còn lại (mở tool nếu chưa gọi tool nào)
             repaired = ""
             if (deadline - time.perf_counter()) > 1.0:
+                allow_repair_tools = not tool_calls_log and (deadline - time.perf_counter()) > 1.5
                 repair_messages = messages + [
                     {"role": "assistant", "content": final_reply},
                     {
                         "role": "user",
                         "content": (
                             f"[HỆ THỐNG HẬU KIỂM] Câu trả lời vừa rồi vi phạm ({ver_reason}). "
-                            "Hãy viết lại ngắn gọn bằng văn bản thuần (không Markdown, không từ 'quy cách'), "
-                            "chỉ dùng đúng giá bán và ưu đãi từ kết quả công cụ đã trả về, tuyệt đối không bịa giá/freeship/chữa bệnh."
+                            + (
+                                "Nếu thiếu dữ liệu sản phẩm/chính sách, hãy gọi NGAY công cụ phù hợp; "
+                                if allow_repair_tools
+                                else ""
+                            )
+                            + "Hãy viết lại ngắn gọn bằng văn bản thuần (không Markdown, không từ 'quy cách'), "
+                            "chỉ dùng đúng giá bán, đối tượng và ưu đãi từ dữ liệu đã cung cấp, tuyệt đối không bịa giá/freeship/chữa bệnh."
                         ),
                     },
                 ]
                 rep_res, is_fb = await self._call_with_failover(
-                    repair_messages, None, deadline=deadline, temperature=0.1
+                    repair_messages,
+                    AGENT_TOOL_SCHEMAS if allow_repair_tools else None,
+                    deadline=deadline,
+                    temperature=0.1,
                 )
                 used_fallback_model = used_fallback_model or is_fb
-                if rep_res.get("ok") and rep_res.get("content"):
-                    cand_rep = strip_unsolicited_sku(strip_markdown(rep_res["content"]), raw_text, "")
-                    ok_rep, _ = verify_agent_reply(
-                        cand_rep, allowed_facts, allow_long_summary=True, user_message=raw_text
-                    )
-                    if ok_rep:
-                        repaired = cand_rep
+                if rep_res.get("ok"):
+                    rep_tcs = rep_res.get("tool_calls") or []
+                    if rep_tcs:
+                        repair_messages.append(
+                            {
+                                "role": "assistant",
+                                "content": rep_res.get("content") or None,
+                                "tool_calls": [
+                                    {"id": tc["id"], "type": "function", "function": {"name": tc["name"], "arguments": tc["raw_arguments"]}}
+                                    for tc in rep_tcs
+                                ],
+                            }
+                        )
+                        for tc in rep_tcs:
+                            tool_calls_log.append(tc["name"])
+                            try:
+                                r_tool = executor.execute(tc["name"], tc["arguments"])
+                            except Exception:
+                                r_tool = {"ok": False, "error": "tool_execution_error"}
+                            repair_messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": tc["id"],
+                                    "name": tc["name"],
+                                    "content": json.dumps(r_tool, ensure_ascii=False),
+                                }
+                            )
+                        _, refreshed_session_facts = _build_session_product_facts(session, executor.by_sku, promotions)
+                        allowed_facts = "\n".join(
+                            list(executor.verified_facts)
+                            + ([refreshed_session_facts] if refreshed_session_facts else [])
+                            + ([prior_assistant_facts] if prior_assistant_facts else [])
+                        )
+                        if (deadline - time.perf_counter()) > 1.0:
+                            rep_fin, is_fb_fin = await self._call_with_failover(
+                                repair_messages, None, deadline=deadline, temperature=0.1
+                            )
+                            used_fallback_model = used_fallback_model or is_fb_fin
+                            if rep_fin.get("ok") and rep_fin.get("content"):
+                                cand_rep = strip_unsolicited_sku(strip_markdown(rep_fin["content"]), raw_text, "")
+                                ok_rep, _ = verify_agent_reply(
+                                    cand_rep, allowed_facts, allow_long_summary=True, user_message=raw_text
+                                )
+                                if ok_rep:
+                                    repaired = cand_rep
+                    elif rep_res.get("content"):
+                        cand_rep = strip_unsolicited_sku(strip_markdown(rep_res["content"]), raw_text, "")
+                        ok_rep, _ = verify_agent_reply(
+                            cand_rep, allowed_facts, allow_long_summary=True, user_message=raw_text
+                        )
+                        if ok_rep:
+                            repaired = cand_rep
             if repaired:
                 cleaned_reply = repaired
             elif executor.fallback_render:
                 cleaned_reply = strip_markdown(executor.fallback_render)
             else:
+                verifier_fallback_reason = ver_reason
                 hotline = str(identity.get("hotline") or "0833 83 11 83").strip()
                 cleaned_reply = (
                     f"Dạ để đảm bảo thông tin chính xác nhất, anh/chị nhắn rõ tên sản phẩm cần xem "
@@ -691,7 +785,10 @@ class AgentCore:
 
         mode_used = "agent_fallback_model" if used_fallback_model else "agent_live"
         intent = executor.last_intent if tool_calls_log else "general_chat"
-        matched_level = f"tools:{','.join(dict.fromkeys(tool_calls_log))}" if tool_calls_log else "agent_direct"
+        if verifier_fallback_reason:
+            matched_level = f"verifier_fallback:{verifier_fallback_reason}"
+        else:
+            matched_level = f"tools:{','.join(dict.fromkeys(tool_calls_log))}" if tool_calls_log else "agent_direct"
         return {
             "reply": cleaned_reply,
             "intent": intent,
