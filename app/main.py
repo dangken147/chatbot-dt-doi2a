@@ -17,7 +17,6 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -118,18 +117,11 @@ app = FastAPI(
     lifespan=_lifespan,
 )
 
-# Bật CORS mở để Website bán hàng của Nhóm 1 gọi POST /api/chat khi tích hợp ngày 29/12
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 PUBLIC_PATHS = {"/webhook", "/webhook/zalo", "/api/health"}
 CHAT_API_PATHS = {"/api/chat", "/api/chat/image", "/api/reset"}
 MAX_CSV_BYTES = 5 * 1024 * 1024
+MAX_WEBHOOK_BYTES = 1 * 1024 * 1024
+_TRUSTED_PROXY_HOSTS = frozenset({"127.0.0.1", "::1", "testclient"})
 
 # Giữ tham chiếu hàm gốc để phân biệt "đang bị monkeypatch trong test" và chạy batch thật.
 _ORIG_SYNC_ORDER = sync_order_to_sheet
@@ -153,8 +145,12 @@ class _SlidingWindowCounter:
         else:
             self._hits.pop(key, None)
         if len(self._hits) > 1024:
-            for k in list(self._hits.keys())[:512]:
+            for k in list(self._hits.keys()):
                 if not any(t > cutoff for t in self._hits.get(k, ())):
+                    self._hits.pop(k, None)
+            if len(self._hits) > 1024:
+                overflow = len(self._hits) - 1024
+                for k in list(self._hits.keys())[:overflow]:
                     self._hits.pop(k, None)
         return vals
 
@@ -215,20 +211,91 @@ _webhook_debouncer = MessageDebouncer(
 )
 
 
+def _get_client_ip(request: Request) -> str:
+    """Lấy IP thực sau tunnel cục bộ (ngrok/cloudflared): ưu tiên phần tử cuối X-Forwarded-For do proxy gắn."""
+    host = (request.client.host if request.client else "") or "unknown"
+    if host in _TRUSTED_PROXY_HOSTS:
+        xff = (request.headers.get("x-forwarded-for") or "").strip()
+        if xff:
+            rightmost = xff.rsplit(",", 1)[-1].strip()
+            if rightmost:
+                return rightmost[:64]
+        cf_ip = (request.headers.get("cf-connecting-ip") or "").strip()
+        if cf_ip:
+            return cf_ip[:64]
+    return host
+
+
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
+    """Đọc body theo stream có giới hạn cứng để tránh phình RAM trước khi trả 413."""
+    cl = (request.headers.get("content-length") or "").strip()
+    if cl.isdigit() and int(cl) > max_bytes:
+        raise HTTPException(status_code=413, detail="Payload webhook vượt quá giới hạn 1MB.")
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail="Payload webhook vượt quá giới hạn 1MB.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _is_admin_basic_authorized(request: Request) -> bool:
+    expected = settings.admin_password
+    if not expected:
+        return True
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.lower().startswith("basic "):
+        return False
+    try:
+        decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
+        _, password = decoded.split(":", 1)
+        return hmac.compare_digest(password, expected)
+    except Exception:
+        return False
+
+
+def _attach_chat_cors(response, path: str):
+    if path in CHAT_API_PATHS:
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Chat-Api-Key"
+    return response
+
+
+async def _call_next_with_chat_cors(request: Request, call_next, path: str):
+    if path not in CHAT_API_PATHS:
+        return await call_next(request)
+    try:
+        resp = await call_next(request)
+    except Exception:
+        logger.exception("Unhandled error on chat endpoint %s", path)
+        resp = PlainTextResponse(content="Internal Server Error", status_code=500)
+    return _attach_chat_cors(resp, path)
+
+
 @app.middleware("http")
 async def admin_basic_auth(request: Request, call_next):
-    """Khóa Trang Quản Trị bằng ADMIN_PASSWORD; hỗ trợ khóa tách riêng CHAT_API_KEY cho nhóm /api/chat."""
+    """Khóa Trang Quản Trị bằng ADMIN_PASSWORD; chỉ mở CORS wildcard và CHAT_API_KEY cho nhóm /api/chat."""
     path = request.url.path
-    if request.method == "OPTIONS" or path in PUBLIC_PATHS or path.startswith("/product-images/"):
+    if request.method == "OPTIONS" and path in CHAT_API_PATHS:
+        return _attach_chat_cors(PlainTextResponse(content="", status_code=204), path)
+    if path in PUBLIC_PATHS or path.startswith("/product-images/"):
         return await call_next(request)
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _get_client_ip(request)
     if path in CHAT_API_PATHS and not _chat_rate_limiter.allow(client_ip):
-        return PlainTextResponse(content="Too Many Requests", status_code=429)
+        return _attach_chat_cors(PlainTextResponse(content="Too Many Requests", status_code=429), path)
 
     expected = settings.admin_password
     if not expected:
-        return await call_next(request)
+        return await _call_next_with_chat_cors(request, call_next, path)
+
+    if _auth_fail_limiter.is_blocked(client_ip):
+        return _attach_chat_cors(PlainTextResponse(content="Too Many Requests", status_code=429), path)
 
     # Phân quyền riêng cho Website tích hợp: CHAT_API_KEY chỉ mở 3 endpoint chat, không vào Admin
     if path in CHAT_API_PATHS and settings.chat_api_key:
@@ -236,27 +303,32 @@ async def admin_basic_auth(request: Request, call_next):
         auth_h = request.headers.get("authorization", "")
         if not chat_key and auth_h.lower().startswith("bearer "):
             chat_key = auth_h[7:].strip()
-        if chat_key and hmac.compare_digest(chat_key, settings.chat_api_key):
-            return await call_next(request)
-
-    if _auth_fail_limiter.is_blocked(client_ip):
-        return PlainTextResponse(content="Too Many Requests", status_code=429)
+        if chat_key:
+            if hmac.compare_digest(chat_key, settings.chat_api_key):
+                return await _call_next_with_chat_cors(request, call_next, path)
+            _auth_fail_limiter.record(client_ip)
+            return _attach_chat_cors(
+                PlainTextResponse(
+                    content="Unauthorized",
+                    status_code=401,
+                    headers={"WWW-Authenticate": 'Basic realm="Chatbot DT Doi 2A Admin"'},
+                ),
+                path,
+            )
 
     auth_header = request.headers.get("authorization", "")
     if auth_header.lower().startswith("basic "):
-        try:
-            decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
-            _, password = decoded.split(":", 1)
-            if hmac.compare_digest(password, expected):
-                return await call_next(request)
-        except Exception:
-            pass
+        if _is_admin_basic_authorized(request):
+            return await _call_next_with_chat_cors(request, call_next, path)
         _auth_fail_limiter.record(client_ip)
 
-    return PlainTextResponse(
-        content="Unauthorized",
-        status_code=401,
-        headers={"WWW-Authenticate": 'Basic realm="Chatbot DT Doi 2A Admin"'},
+    return _attach_chat_cors(
+        PlainTextResponse(
+            content="Unauthorized",
+            status_code=401,
+            headers={"WWW-Authenticate": 'Basic realm="Chatbot DT Doi 2A Admin"'},
+        ),
+        path,
     )
 
 db = Database()
@@ -748,7 +820,17 @@ async def api_ai_topology() -> dict[str, Any]:
 
 
 @app.get("/api/health")
-async def health_check() -> dict[str, Any]:
+async def health_check(request: Request) -> dict[str, Any]:
+    if settings.admin_password:
+        auth_header = request.headers.get("authorization", "")
+        if not auth_header.lower().startswith("basic "):
+            return {"status": "ok"}
+        client_ip = _get_client_ip(request)
+        if _auth_fail_limiter.is_blocked(client_ip):
+            return {"status": "ok"}
+        if not _is_admin_basic_authorized(request):
+            _auth_fail_limiter.record(client_ip)
+            return {"status": "ok"}
     identity = load_bot_identity()
     return {
         "status": "ok",
@@ -1705,6 +1787,8 @@ async def api_operator_message(user_id: str, body: OperatorMessage) -> dict[str,
     send_error = ""
     if channel == "messenger" and user_id.startswith("fb_") and settings.has_meta_token:
         delivered_external = await _send_meta_message(user_id[3:], message)
+        if not delivered_external:
+            send_error = "Không gửi được tin nhắn qua Meta Graph API."
     elif channel == "zalo" and user_id.startswith("zalo_") and settings.has_zalo_bot_config:
         try:
             await zalo_send_text(user_id[5:], message)
@@ -2242,8 +2326,12 @@ async def _send_meta_message(recipient_id: str, reply_text: str = "", image_url:
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(url, params=params, json=payload)
-            return resp.status_code == 200
-    except Exception:
+            if resp.status_code != 200:
+                logger.warning("Meta Graph send failed for %s: HTTP %s", recipient_id, resp.status_code)
+                return False
+            return True
+    except Exception as exc:
+        logger.warning("Meta Graph send error for %s: %s", recipient_id, type(exc).__name__)
         return False
 
 
@@ -2370,9 +2458,11 @@ async def _process_meta_webhook_body(
                         is_sticker=merged_sticker,
                     )
                     if r_deb.get("reply"):
-                        await _send_meta_reply_with_images(
+                        ok_meta = await _send_meta_reply_with_images(
                             _sid, r_deb["reply"], r_deb.get("cards"), _base_url
                         )
+                        if not ok_meta:
+                            logger.warning("Meta debounced reply failed for %s", _sid)
 
                 is_new_bucket = await _webhook_debouncer.enqueue(
                     fb_user_id,
@@ -2433,14 +2523,14 @@ async def _process_meta_webhook_body(
 
 @app.post("/webhook")
 async def meta_webhook_receive(request: Request, background_tasks: BackgroundTasks) -> dict[str, Any]:
-    """Nhận sự kiện Messenger thực tế từ Facebook Fanpage (POST); fail-closed khi bật Fanpage."""
-    raw_body = await request.body()
-    if settings.meta_app_secret or settings.has_meta_token:
-        if not settings.meta_app_secret:
-            raise HTTPException(
-                status_code=403,
-                detail="Thiếu META_APP_SECRET: bắt buộc cấu hình chữ ký webhook khi kết nối Fanpage.",
-            )
+    """Nhận sự kiện Messenger thực tế từ Facebook Fanpage (POST); fail-closed khi bật Fanpage hoặc ADMIN_PASSWORD."""
+    if (settings.has_meta_token or settings.admin_password) and not settings.meta_app_secret:
+        raise HTTPException(
+            status_code=403,
+            detail="Thiếu META_APP_SECRET: bắt buộc cấu hình chữ ký webhook khi kết nối Fanpage hoặc bật ADMIN_PASSWORD.",
+        )
+    raw_body = await _read_bounded_body(request, MAX_WEBHOOK_BYTES)
+    if settings.meta_app_secret:
         sig = (request.headers.get("x-hub-signature-256") or "").strip()
         expected_sig = "sha256=" + hmac.new(
             settings.meta_app_secret.encode("utf-8"), raw_body, hashlib.sha256
@@ -2555,8 +2645,8 @@ async def _process_zalo_update(
                     await _send_zalo_reply_with_images(
                         _cid, r_deb["reply"], r_deb.get("cards"), _base_url
                     )
-                except ZaloBotError:
-                    pass
+                except ZaloBotError as exc:
+                    logger.warning("Zalo debounced reply failed for %s: %s", _cid, exc)
 
         await _webhook_debouncer.enqueue(
             user_id,
@@ -2642,17 +2732,18 @@ async def _process_zalo_body(
 
 @app.post("/webhook/zalo")
 async def zalo_webhook_receive(request: Request, background_tasks: BackgroundTasks) -> dict[str, Any]:
-    """Nhận update từ Zalo Bot; fail-closed khi bật ZALO_BOT_TOKEN."""
-    if settings.zalo_bot_webhook_secret or settings.has_zalo_bot_config:
+    """Nhận update từ Zalo Bot; fail-closed khi bật ZALO_BOT_TOKEN hoặc ADMIN_PASSWORD."""
+    if settings.zalo_bot_webhook_secret or settings.has_zalo_bot_config or settings.admin_password:
         if not settings.zalo_bot_webhook_secret:
             raise HTTPException(
                 status_code=403,
-                detail="Thiếu ZALO_BOT_WEBHOOK_SECRET: bắt buộc cấu hình secret khi kết nối Zalo Bot.",
+                detail="Thiếu ZALO_BOT_WEBHOOK_SECRET: bắt buộc cấu hình secret khi kết nối Zalo Bot hoặc bật ADMIN_PASSWORD.",
             )
         if not verify_webhook_secret(request.headers.get("x-bot-api-secret-token")):
             raise HTTPException(status_code=403, detail="Sai hoặc thiếu X-Bot-Api-Secret-Token")
+    raw_body = await _read_bounded_body(request, MAX_WEBHOOK_BYTES)
     try:
-        body = await request.json()
+        body = json.loads(raw_body.decode("utf-8"))
     except Exception:
         raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ") from None
     public_base_url = _extract_public_base_url(request)

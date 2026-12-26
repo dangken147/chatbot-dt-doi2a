@@ -338,7 +338,7 @@ def sync_support_to_sheet(ticket: dict[str, Any]) -> dict[str, Any]:
                 if row_id in existing_ids:
                     row_num = existing_ids.index(row_id) + 1
                     values = _format_support_row(ticket, has_id_col)
-                    ws.update(f"A{row_num}", [values], value_input_option="RAW")
+                    ws.update(values=[values], range_name=f"A{row_num}", value_input_option="RAW")
                     return {
                         "synced": True,
                         "mode": "google_sheets",
@@ -356,12 +356,24 @@ def sync_support_to_sheet(ticket: dict[str, Any]) -> dict[str, Any]:
         return {"synced": False, "mode": "local_fallback", "detail": f"Lỗi Google Sheet: {exc}"}
 
 
+def _col_index_to_a1(col_idx: int) -> str:
+    """Chuyển chỉ số cột 1-based sang ký hiệu cột A1 (1->A, 27->AA)."""
+    n = int(col_idx)
+    out = ""
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        out = chr(65 + rem) + out
+    return out or "A"
+
+
 def _batch_sync(
     rows: list[dict[str, Any]],
     tab_name: str,
     headers: list[str],
     formatter,
     label: str,
+    *,
+    update_existing: bool = False,
 ) -> dict[str, Any]:
     if not settings.has_gsheet_config:
         return {
@@ -380,21 +392,55 @@ def _batch_sync(
     try:
         def _do() -> dict[str, Any]:
             ws, has_id_col = _get_worksheet(tab_name, headers)
-            existing = set(ws.col_values(1)) if has_id_col else set()
-            synced_ids: list[int] = []
-            skipped_ids: list[int] = []
-            new_rows: list[list[Any]] = []
+            col1 = ws.col_values(1) if has_id_col else []
+            existing_pos: dict[str, int] = {}
+            for idx, val in enumerate(col1[1:], start=2):
+                if val:
+                    existing_pos.setdefault(val, idx)
+            # Khử trùng trong cùng batch (giữ bản ghi mới nhất cho mỗi Mã #id)
+            deduped_rows: list[dict[str, Any]] = []
+            seen_batch_pos: dict[str, int] = {}
             for row in rows:
                 row_id = f"#{row.get('id', '')}"
-                if has_id_col and row_id in existing:
-                    skipped_ids.append(row.get("id"))
+                if has_id_col and row_id in seen_batch_pos:
+                    deduped_rows[seen_batch_pos[row_id]] = row
+                else:
+                    if has_id_col:
+                        seen_batch_pos[row_id] = len(deduped_rows)
+                    deduped_rows.append(row)
+            synced_ids: list[int] = []
+            skipped_ids: list[int] = []
+            updated_count = 0
+            new_rows: list[list[Any]] = []
+            updates_payload: list[dict[str, Any]] = []
+            for row in deduped_rows:
+                row_id = f"#{row.get('id', '')}"
+                if has_id_col and row_id in existing_pos:
+                    if update_existing:
+                        updates_payload.append(
+                            {
+                                "range": f"A{existing_pos[row_id]}",
+                                "values": [formatter(row, has_id_col)],
+                            }
+                        )
+                        synced_ids.append(row.get("id"))
+                        updated_count += 1
+                    else:
+                        skipped_ids.append(row.get("id"))
                     continue
                 synced_ids.append(row.get("id"))
                 new_rows.append(formatter(row, has_id_col))
+            if updates_payload:
+                if hasattr(ws, "batch_update"):
+                    ws.batch_update(updates_payload, value_input_option="RAW")
+                else:
+                    for item in updates_payload:
+                        ws.update(values=item["values"], range_name=item["range"], value_input_option="RAW")
             if new_rows:
                 ws.append_rows(new_rows, value_input_option="RAW")
+            added_count = len(new_rows)
             detail = (
-                f"Đã ghi {len(synced_ids)} dòng mới lên tab {tab_name}; "
+                f"Đã ghi {added_count} dòng mới, cập nhật {updated_count} dòng trên tab {tab_name}; "
                 f"bỏ qua {len(skipped_ids)} dòng đã có"
             )
             return {
@@ -424,8 +470,15 @@ def sync_orders_batch(orders: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def sync_tickets_batch(tickets: list[dict[str, Any]]) -> dict[str, Any]:
-    """Ghi nhiều yêu cầu hỗ trợ trong 1 lần append_rows (RAW), bỏ qua Mã hỗ trợ đã có."""
-    return _batch_sync(tickets, "CanHoTro", SUPPORT_HEADERS, _format_support_row, "CanHoTro")
+    """Ghi mới hoặc cập nhật dòng Mã hỗ trợ đã có (RAW) để không mất SĐT khách bổ sung."""
+    return _batch_sync(
+        tickets,
+        "CanHoTro",
+        SUPPORT_HEADERS,
+        _format_support_row,
+        "CanHoTro",
+        update_existing=True,
+    )
 
 
 def _update_status(
@@ -446,7 +499,8 @@ def _update_status(
             col1 = ws.col_values(1)
             if target in col1:
                 idx = col1.index(target) + 1
-                ws.update_cell(idx, len(headers), status)
+                cell_a1 = f"{_col_index_to_a1(len(headers))}{idx}"
+                ws.update(values=[[status]], range_name=cell_a1, value_input_option="RAW")
                 return {
                     "updated": True,
                     "row": idx,
@@ -457,8 +511,11 @@ def _update_status(
                 "detail": f"Không tìm thấy {target} trên tab {tab_name}",
             }
 
-        return _run_with_retry(_do)
+        res = _run_with_retry(_do)
+        _clear_sync_error()
+        return res
     except Exception as exc:
+        _record_sync_error(str(exc))
         logger.warning("Google Sheets status update failed (%s): %s", label, exc)
         return {"updated": False, "detail": f"Lỗi Google Sheet: {exc}"}
 

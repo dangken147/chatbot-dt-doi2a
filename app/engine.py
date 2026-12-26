@@ -7,6 +7,7 @@ import logging
 import re
 import time
 import unicodedata
+import weakref
 from typing import Any
 
 from app.agent_core import AgentCore
@@ -65,16 +66,12 @@ class ChatEngine:
     def __init__(self, db: Database) -> None:
         self.db = db
         self.agent = AgentCore()
-        self._user_locks: dict[str, asyncio.Lock] = {}
+        self._user_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
     def _get_user_lock(self, user_id: str) -> asyncio.Lock:
         key = str(user_id or "")
         lock = self._user_locks.get(key)
         if lock is None:
-            if len(self._user_locks) >= 512:
-                idle_keys = [k for k, lk in self._user_locks.items() if not lk.locked()]
-                for k in idle_keys[:256]:
-                    self._user_locks.pop(k, None)
             lock = asyncio.Lock()
             self._user_locks[key] = lock
         return lock

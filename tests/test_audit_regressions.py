@@ -586,3 +586,165 @@ def test_frontend_ngrok_polling_promotions_and_race_guards():
     assert "preserveActive" in index_html
 
 
+def test_sheets_batch_sync_updates_existing_support_ticket_phone_and_status_uses_raw(tmp_path, monkeypatch):
+    """Mục 7: sync_tickets_batch phải cập nhật dòng #id đã có khi bổ sung SĐT, và _update_status phải dùng RAW."""
+    import app.sheets_sync as sheets_sync
+
+    creds = tmp_path / "creds.json"
+    creds.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(cfg.settings, "gsheet_id", "SHEET_R5")
+    monkeypatch.setattr(cfg.settings, "gsheet_creds_path", creds)
+    sheets_sync.clear_gsheet_cache()
+    sheets_sync._clear_sync_error()
+
+    class _MockWS:
+        def __init__(self):
+            self.rows = [
+                list(sheets_sync.SUPPORT_HEADERS),
+                ["#7", "2026-12-26 10:00:00", "u_7", "Hỗ trợ", "Cần tư vấn", "", "Mới"],
+            ]
+            self.batch_updates = []
+            self.appended_batches = []
+            self.range_updates = []
+            self.cell_updates = []
+
+        def col_values(self, idx):
+            return [r[0] for r in self.rows]
+
+        def batch_update(self, data, value_input_option=None):
+            self.batch_updates.append((data, value_input_option))
+
+        def append_rows(self, rows, value_input_option=None):
+            self.appended_batches.append((rows, value_input_option))
+
+        def update(self, *args, values=None, range_name=None, value_input_option=None):
+            if values is None and range_name is None and len(args) >= 2:
+                if isinstance(args[0], str):
+                    range_name, values = args[0], args[1]
+                else:
+                    values, range_name = args[0], args[1]
+            self.range_updates.append((range_name, values, value_input_option))
+
+        def update_cell(self, row, col, val):
+            self.cell_updates.append((row, col, val))
+
+    ws = _MockWS()
+    monkeypatch.setattr(sheets_sync, "_get_worksheet", lambda tab, headers: (ws, True))
+
+    res = sheets_sync.sync_tickets_batch(
+        [
+            {
+                "id": 7,
+                "created_at": "2026-12-26 10:00:00",
+                "user_id": "u_7",
+                "reason": "Hỗ trợ",
+                "original_message": "Cần tư vấn",
+                "phone": "0912345678",
+                "status": "Mới",
+            }
+        ]
+    )
+    assert res["ok"] is True
+    assert 7 in res["synced_ids"]
+    assert ws.batch_updates, "Phải cập nhật dòng #7 đã tồn tại thay vì bỏ qua"
+    payload, opt = ws.batch_updates[0]
+    assert opt == "RAW"
+    assert payload[0]["range"] == "A2"
+    assert "0912345678" in payload[0]["values"][0]
+
+    # Status update phải dùng RAW (chống formula injection) thay vì update_cell USER_ENTERED
+    st = sheets_sync.update_ticket_status_in_sheet(7, "=HYPERLINK(\"http://evil\")")
+    assert st["updated"] is True
+    assert ws.cell_updates == [], "Không được dùng ws.update_cell (USER_ENTERED)"
+    assert ws.range_updates and ws.range_updates[0][2] == "RAW"
+
+
+def test_engine_user_lock_weakref_never_evicts_active_waiter(tmp_path):
+    """Mục 10: ChatEngine._user_locks dùng WeakValueDictionary nên không bao giờ đuổi nhầm lock đang giữ."""
+    import weakref
+
+    from app.engine import ChatEngine
+
+    db = Database(tmp_path / "lock_weak.db")
+    eng = ChatEngine(db)
+    assert isinstance(eng._user_locks, weakref.WeakValueDictionary)
+    lk1 = eng._get_user_lock("u_active")
+    # Tạo thêm 600 lock khác vẫn phải giữ nguyên instance lk1 khi còn tham chiếu sống
+    for i in range(600):
+        _ = eng._get_user_lock(f"u_other_{i}")
+    assert eng._get_user_lock("u_active") is lk1
+
+
+def test_security_webhook_fail_closed_cors_health_and_forwarded_ip_limiter(tmp_path, monkeypatch):
+    """Mục 9: Webhook fail-closed khi bật ADMIN_PASSWORD, CORS chỉ mở CHAT_API_PATHS, /api/health ẩn telemetry công khai, IP tunnel."""
+    from fastapi.testclient import TestClient
+
+    import app.main as main_mod
+    from app.engine import ChatEngine
+
+    db = Database(tmp_path / "sec_r5.db")
+    eng = ChatEngine(db)
+    monkeypatch.setattr(main_mod, "db", db)
+    monkeypatch.setattr(main_mod, "engine", eng)
+    monkeypatch.setattr(cfg.settings, "admin_password", "admin_secret_r5")
+    monkeypatch.setattr(cfg.settings, "chat_api_key", "chat_secret_r5")
+    monkeypatch.setattr(cfg.settings, "meta_app_secret", "")
+    monkeypatch.setattr(cfg.settings, "meta_page_access_token", "")
+    monkeypatch.setattr(cfg.settings, "zalo_bot_webhook_secret", "")
+    monkeypatch.setattr(cfg.settings, "zalo_bot_token", "")
+
+    with TestClient(main_mod.app) as client:
+        # 1. Webhook không có secret phải fail-closed 403 khi đã bật ADMIN_PASSWORD
+        assert client.post("/webhook", json={"entry": []}).status_code == 403
+        assert client.post("/webhook/zalo", json={"event_name": "message.text.received"}).status_code == 403
+
+        # 2. /api/health công khai chỉ trả {"status": "ok"}, bản có auth mới trả đầy đủ
+        pub_h = client.get("/api/health")
+        assert pub_h.status_code == 200
+        assert pub_h.json() == {"status": "ok"}
+        adm_h = client.get("/api/health", auth=("doi2a", "admin_secret_r5"))
+        assert adm_h.status_code == 200
+        assert "agent_circuit" in adm_h.json()
+
+        # 3. CORS wildcard chỉ cho CHAT_API_PATHS, KHÔNG mở cho /api/orders
+        cors_chat = client.options("/api/chat", headers={"Origin": "https://shop.example"})
+        assert cors_chat.headers.get("access-control-allow-origin") == "*"
+        cors_orders = client.get(
+            "/api/orders",
+            auth=("doi2a", "admin_secret_r5"),
+            headers={"Origin": "https://evil.example"},
+        )
+        assert cors_orders.headers.get("access-control-allow-origin") is None
+
+        # 4. Sai X-Chat-Api-Key nhiều lần bị khóa 429 theo X-Forwarded-For riêng biệt (không khóa IP khác)
+        for _ in range(15):
+            r = client.post(
+                "/api/chat",
+                json={"user_id": "u1", "message": "hi"},
+                headers={"X-Chat-Api-Key": "wrong_key", "X-Forwarded-For": "203.0.113.10"},
+            )
+            assert r.status_code == 401
+        r_blocked = client.post(
+            "/api/chat",
+            json={"user_id": "u1", "message": "hi"},
+            headers={"X-Chat-Api-Key": "wrong_key", "X-Forwarded-For": "203.0.113.10"},
+        )
+        assert r_blocked.status_code == 429
+        r_other_ip = client.get(
+            "/api/orders",
+            auth=("doi2a", "admin_secret_r5"),
+            headers={"X-Forwarded-For": "203.0.113.20"},
+        )
+        assert r_other_ip.status_code == 200
+
+        # 5. IP đã bị khóa không được dùng /api/health để brute-force mật khẩu; OPTIONS trên admin trả 401
+        r_health_blocked = client.get(
+            "/api/health",
+            auth=("doi2a", "admin_secret_r5"),
+            headers={"X-Forwarded-For": "203.0.113.10"},
+        )
+        assert r_health_blocked.json() == {"status": "ok"}
+        assert client.options("/api/orders").status_code == 401
+
+
+

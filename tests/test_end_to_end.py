@@ -310,7 +310,7 @@ def test_16_admin_password_protects_admin_but_keeps_webhook_open(isolated_env, m
         ).text
         == "META_OK"
     )
-    assert client.post("/webhook", json={"entry": []}).status_code == 200
+    assert client.post("/webhook", json={"entry": []}).status_code == 403
 
 
 def test_17_ui_removes_sandbox_simulator_and_keeps_ux_guards(isolated_env):

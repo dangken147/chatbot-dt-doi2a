@@ -29,6 +29,8 @@ class FakeWorksheet:
         self.appended: list[tuple[list[object], str | None]] = []
         self.appended_batches: list[tuple[list[list[object]], str | None]] = []
         self.cell_updates: list[tuple[int, int, str]] = []
+        self.range_updates: list[tuple[str, list[list[object]], str | None]] = []
+        self.batch_updates: list[tuple[list[dict[str, object]], str | None]] = []
 
     def row_values(self, idx: int) -> list[object]:
         return list(self._rows[0]) if self._rows else []
@@ -43,6 +45,23 @@ class FakeWorksheet:
     def append_rows(self, rows, value_input_option=None):
         self.appended_batches.append(([list(r) for r in rows], value_input_option))
         self._rows.extend([list(r) for r in rows])
+
+    def update(self, *args, values=None, range_name=None, value_input_option=None):
+        if values is None and range_name is None and len(args) >= 2:
+            if isinstance(args[0], str):
+                range_name, values = args[0], args[1]
+            else:
+                values, range_name = args[0], args[1]
+        self.range_updates.append((range_name, [list(r) for r in (values or [])], value_input_option))
+        m = re.fullmatch(r"([A-Z]+)(\d+)", str(range_name or ""))
+        if m and values and values[0]:
+            col = 0
+            for ch in m.group(1):
+                col = col * 26 + (ord(ch) - 64)
+            self.cell_updates.append((int(m.group(2)), col, str(values[0][0])))
+
+    def batch_update(self, data, value_input_option=None):
+        self.batch_updates.append((list(data), value_input_option))
 
     def update_cell(self, row: int, col: int, value: str):
         self.cell_updates.append((row, col, value))
