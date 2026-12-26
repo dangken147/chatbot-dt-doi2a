@@ -729,3 +729,117 @@ def test_zalo_webhook_sends_photo_direct_and_debounced_and_isolates_photo_errors
     asyncio.run(_run_zalo_deb())
     assert len(text_calls) == 1 and len(photo_calls) == 1
     assert photo_calls[0][1].startswith("https://bot.example.com/product-images/KN-YDP70?v=")
+
+
+def test_review_important1_compound_fallback_preserves_quote_and_image_notice(image_env):
+    from app.agent_tools import AgentToolExecutor
+
+    _, temp_db, _, _, _ = image_env
+    products = temp_db.get_all_products()
+
+    # Order A: quote_cart first, then get_product_images (missing image) -> BOTH preserved
+    ex_a = AgentToolExecutor(
+        db=temp_db,
+        user_id="u_rev1a",
+        channel="web",
+        session={"history": [], "order_state": {}, "last_products": ["BJVD"], "compact_state": {}},
+        turn_id=2,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={},
+        promotions={"sku_promos": []},
+        policies_cfg={},
+        products=products,
+        qa_list=[],
+        raw_user_message="gửi ảnh và báo giá 2 hộp Baby Joy vị dâu",
+    )
+    ex_a.execute("quote_cart", {"items": [{"sku": "BJVD", "qty": 2}]})
+    ex_a.execute("get_product_images", {"items": ["BJVD"]})
+    assert "660.000đ" in ex_a.fallback_render, ex_a.fallback_render
+    assert "chưa có ảnh" in ex_a.fallback_render.lower(), ex_a.fallback_render
+
+    # Order B: get_product_images first, then quote_cart -> BOTH preserved
+    ex_b = AgentToolExecutor(
+        db=temp_db,
+        user_id="u_rev1b",
+        channel="web",
+        session={"history": [], "order_state": {}, "last_products": ["BJVD"], "compact_state": {}},
+        turn_id=2,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={},
+        promotions={"sku_promos": []},
+        policies_cfg={},
+        products=products,
+        qa_list=[],
+        raw_user_message="gửi ảnh và báo giá 2 hộp Baby Joy vị dâu",
+    )
+    ex_b.execute("get_product_images", {"items": ["BJVD"]})
+    ex_b.execute("quote_cart", {"items": [{"sku": "BJVD", "qty": 2}]})
+    assert "660.000đ" in ex_b.fallback_render, ex_b.fallback_render
+    assert "chưa có ảnh" in ex_b.fallback_render.lower(), ex_b.fallback_render
+
+
+def test_review_important2_offline_image_no_complaint_hijack_and_resolves_name(image_env):
+    import asyncio
+
+    _, temp_db, temp_engine, _, _ = image_env
+
+    # (a) Complaint mentioning "có ảnh hộp bị vỡ" MUST NOT misroute to offline_product_images
+    temp_db.save_session("u_rev2a", [], {}, ["KN-YDP70"], {})
+    r_complaint = asyncio.run(
+        temp_engine.chat("u_rev2a", "tôi có ảnh hộp hàng bị vỡ đây nè", channel="web")
+    )
+    assert r_complaint["matched_level"] != "offline_product_images", r_complaint
+    assert all(not c.get("image_url") for c in r_complaint["cards"]), r_complaint
+
+    # (b) Product-name image request ("cho xem ảnh Baby Joy vị dâu") resolves Baby Joy, NOT stale last_products KN-YDP70
+    temp_db.save_session("u_rev2b", [], {}, ["KN-YDP70"], {})
+    r_named = asyncio.run(
+        temp_engine.chat("u_rev2b", "cho xem ảnh Baby Joy vị dâu", channel="web")
+    )
+    assert r_named["matched_level"] == "offline_product_images", r_named
+    assert all(not c.get("image_url") for c in r_named["cards"]), r_named
+    assert "baby joy" in r_named["reply"].lower() and "chưa có ảnh" in r_named["reply"].lower(), r_named
+
+
+def test_review_important3_delete_sku_cleans_up_custom_image(image_env):
+    import app.product_images as img_mod
+
+    client, _, _, _, _ = image_env
+    r_up = client.post(
+        "/api/products/BJVD/image",
+        files={"image": ("bjvd.png", MINI_PNG, "image/png")},
+    )
+    assert r_up.status_code == 200
+    assert img_mod.has_custom_product_image("BJVD") is True
+
+    r_del = client.delete("/api/products/BJVD")
+    assert r_del.status_code == 200
+    assert img_mod.has_custom_product_image("BJVD") is False
+    assert client.get("/product-images/BJVD").status_code == 404
+
+
+def test_review_important5_strict_product_images_prefix_and_zalo_https_only(image_env):
+    _, temp_db, _, _, _ = image_env
+
+    # _slim_image_cards rejects non-/product-images/ URLs
+    mid = temp_db.append_chat_message(
+        "u_rev5",
+        "web",
+        "assistant",
+        "test",
+        cards=[
+            {"sku": "EVIL", "name": "Evil", "image_url": "https://evil.example.com/x.png"},
+            {"sku": "KN-YDP70", "name": "Valid", "image_url": "/product-images/KN-YDP70?v=1"},
+        ],
+    )
+    msgs = {m["id"]: m for m in temp_db.get_conversation_messages("u_rev5")}
+    assert [c["sku"] for c in msgs[mid]["cards"]] == ["KN-YDP70"]
+
+    # _resolve_public_image_urls rejects arbitrary external image_url and rejects plain http for Zalo (require_https=True)
+    cards = [
+        {"sku": "EVIL", "name": "Evil", "image_url": "https://evil.example.com/x.png"},
+        {"sku": "KN-YDP70", "name": "Valid", "image_url": "/product-images/KN-YDP70?v=1"},
+    ]
+    resolved_https = main_mod._resolve_public_image_urls(cards, "https://bot.example.com", require_https=True)
+    assert len(resolved_https) == 1 and resolved_https[0][1] == "https://bot.example.com/product-images/KN-YDP70?v=1"
+    assert main_mod._resolve_public_image_urls(cards, "http://bot.example.com", require_https=True) == []

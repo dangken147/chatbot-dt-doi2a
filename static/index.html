@@ -4665,7 +4665,16 @@
     }
 
     let _quickUploadSku = "";
+    let _skuImgBusy = false;
+    function _setSkuImgModalBusy(busy) {
+      _skuImgBusy = Boolean(busy);
+      const btnUp = document.getElementById("btnSkuImgUpload");
+      const btnDel = document.getElementById("btnSkuImgDelete");
+      if (btnUp) btnUp.disabled = _skuImgBusy || !state.editingSku;
+      if (btnDel) btnDel.disabled = _skuImgBusy;
+    }
     function triggerQuickSkuImageUpload(sku) {
+      if (_skuImgBusy) return;
       const inp = document.getElementById("skuQuickImgInput");
       if (!inp || !sku) return;
       _quickUploadSku = sku;
@@ -4674,6 +4683,7 @@
     }
 
     function triggerModalSkuImageUpload() {
+      if (_skuImgBusy) return;
       const inp = document.getElementById("mSkuImgFile");
       if (!inp || !state.editingSku) return;
       inp.value = "";
@@ -4681,7 +4691,8 @@
     }
 
     async function uploadSkuImage(sku, file) {
-      if (!sku || !file) return;
+      if (!sku || !file || _skuImgBusy) return;
+      _setSkuImgModalBusy(true);
       const form = new FormData();
       form.append("image", file, file.name || "product-image");
       try {
@@ -4694,20 +4705,34 @@
         toast(`Đã cập nhật ảnh cho ${sku}.`);
       } catch (e) {
         toast("Lỗi tải ảnh: " + e.message);
+      } finally {
+        _setSkuImgModalBusy(false);
       }
     }
 
     async function deleteModalSkuImage() {
       const sku = state.editingSku;
-      if (!sku) return;
+      if (!sku || _skuImgBusy) return;
+      if (!(await confirmDialog({
+        title: "Xóa ảnh tùy chỉnh",
+        message: `Xóa ảnh tải riêng của ${sku}? (Nếu SKU có ảnh gốc trong gói sẽ tự quay lại ảnh gốc.)`,
+        confirmText: "Xóa ảnh",
+        danger: true,
+      }))) return;
+      if (state.editingSku !== sku) return;
+      _setSkuImgModalBusy(true);
       try {
         await api(`/api/products/${encodeURIComponent(sku)}/image`, { method: "DELETE" });
         await loadSkus();
-        const updated = state.skus.find(x => x.sku === sku);
-        _renderSkuModalImage(updated || null);
+        if (state.editingSku === sku) {
+          const updated = state.skus.find(x => x.sku === sku);
+          _renderSkuModalImage(updated || null);
+        }
         toast(`Đã xóa ảnh tùy chỉnh của ${sku}.`);
       } catch (e) {
         toast("Lỗi xóa ảnh: " + e.message);
+      } finally {
+        _setSkuImgModalBusy(false);
       }
     }
 

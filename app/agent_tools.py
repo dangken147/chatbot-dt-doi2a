@@ -342,6 +342,8 @@ class AgentToolExecutor:
         self._turn_search_lines: list[str] = []
         self._turn_search_line_skus: set[str] = set()
         self._non_search_fallback: str = ""
+        self._primary_fallback: str = ""
+        self._image_fallback: str = ""
         self._explicit_image_called: bool = False
         self._explicit_image_cards: list[dict[str, Any]] = []
         self.order_saved: dict[str, Any] | None = None
@@ -412,6 +414,21 @@ class AgentToolExecutor:
             "image_url": product_image_url(p["sku"]) if include_image else "",
         }
 
+    def _set_primary_fallback(self, text: str) -> None:
+        self._primary_fallback = (text or "").strip()
+        if self._primary_fallback and self._image_fallback:
+            self.fallback_render = f"{self._primary_fallback}\n\n{self._image_fallback}"
+        else:
+            self.fallback_render = self._primary_fallback or self._image_fallback
+
+    def _set_image_fallback(self, text: str) -> None:
+        self._image_fallback = (text or "").strip()
+        base = self._primary_fallback or self._non_search_fallback
+        if base and self._image_fallback:
+            self.fallback_render = f"{base}\n\n{self._image_fallback}"
+        else:
+            self.fallback_render = self._image_fallback or base
+
     def resolved_output_cards(self) -> list[dict[str, Any]]:
         """Áp dụng quy tắc gửi ảnh: explicit tool -> tối đa 3 ảnh; xem chi tiết 1 SKU -> tự đính 1 ảnh; danh sách >=2 SKU -> không tự gửi ảnh."""
         if self._explicit_image_called:
@@ -479,8 +496,8 @@ class AgentToolExecutor:
                 "Dạ anh/chị muốn xem ảnh sản phẩm nào bên em ạ? "
                 "Anh/chị nhắn tên mẫu hoặc nhóm hàng (ví dụ: yến chưng, rong nho, thạch, chè yến) để em gửi ngay nhé!"
             )
-            if not self._non_search_fallback:
-                self.fallback_render = msg_empty
+            if not self._non_search_fallback and not self._primary_fallback:
+                self._set_image_fallback(msg_empty)
             return {
                 "ok": True,
                 "sent_count": 0,
@@ -539,12 +556,7 @@ class AgentToolExecutor:
                 "Anh/chị có muốn em gửi thêm thông tin thành phần, giá bán hoặc hỗ trợ lên đơn mẫu này không ạ?"
             )
 
-        if self._non_search_fallback:
-            self.fallback_render = f"{img_render}\n\n{self._non_search_fallback}"
-        elif not self.fallback_render:
-            self.fallback_render = img_render
-        else:
-            self.fallback_render = img_render
+        self._set_image_fallback(img_render)
 
         return {
             "ok": True,
@@ -777,9 +789,9 @@ class AgentToolExecutor:
                 + "\n\nAnh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ/đặt hàng nhé!"
             )
             if self._non_search_fallback:
-                self.fallback_render = f"{prod_render}\n\n{self._non_search_fallback}"
+                self._set_primary_fallback(f"{prod_render}\n\n{self._non_search_fallback}")
             else:
-                self.fallback_render = prod_render
+                self._set_primary_fallback(prod_render)
         else:
             # Cộng dồn danh sách, cards & fallback_render theo đúng thứ tự xuôi 1..10 khi gọi nhiều search_products trong 1 lượt
             for p in hits:
@@ -837,9 +849,9 @@ class AgentToolExecutor:
                 + "\n\nAnh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ/đặt hàng nhé!"
             )
             if self._non_search_fallback:
-                self.fallback_render = f"{prod_render}\n\n{self._non_search_fallback}"
+                self._set_primary_fallback(f"{prod_render}\n\n{self._non_search_fallback}")
             else:
-                self.fallback_render = prod_render
+                self._set_primary_fallback(prod_render)
         return {"ok": True, "count": len(items_out), "products": items_out}
 
     def _parse_item_list(self, raw_items: Any) -> tuple[list[dict[str, Any]], list[str]]:
@@ -931,7 +943,7 @@ class AgentToolExecutor:
                 existing_draft["awaiting_confirmation"] = False
                 existing_draft.pop("summary_turn_id", None)
         self.verified_facts.extend(fact_lines)
-        self.fallback_render = (
+        self._set_primary_fallback(
             "Dạ em tính tổng tiền hàng cho anh/chị ạ:\n"
             + "\n".join(render_lines)
             + f"\nTổng tiền hàng: {total_display} (chưa gồm phí ship).\n"
@@ -1249,7 +1261,7 @@ class AgentToolExecutor:
             + f"\n- SĐT: {draft['phone']}"
         )
         self.verified_facts.append(trusted_summary_facts)
-        self.fallback_render = summary_text
+        self._set_primary_fallback(summary_text)
 
         return {
             "ok": True,
@@ -1376,7 +1388,7 @@ class AgentToolExecutor:
             f"Nhân viên {brand} sẽ sớm liên hệ số {cleaned_phone} để xác nhận giao hàng cho anh/chị ạ!"
         )
         self.verified_facts.append(confirm_msg)
-        self.fallback_render = confirm_msg
+        self._set_primary_fallback(confirm_msg)
         return {
             "ok": True,
             "order_id": saved["id"],

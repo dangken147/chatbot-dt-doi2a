@@ -99,7 +99,7 @@ def _slim_image_cards(cards: list[dict[str, Any]] | None) -> list[dict[str, str]
         if not isinstance(card, dict):
             continue
         image_url = str(card.get("image_url") or "").strip()
-        if not image_url:
+        if not image_url or not image_url.startswith("/product-images/"):
             continue
         price_txt = str(card.get("price_formatted") or card.get("price_display") or "").strip()
         slim.append(

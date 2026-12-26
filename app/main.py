@@ -1151,6 +1151,7 @@ async def api_delete_product(sku: str) -> dict[str, Any]:
     deleted = db.delete_product(sku)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy SKU {sku}")
+    delete_custom_product_image(sku)
     return {"status": "deleted", "sku": sku, "total": len(db.get_all_products())}
 
 
@@ -2197,27 +2198,28 @@ def _extract_public_base_url(request: Request) -> str:
 
 
 def _resolve_public_image_urls(
-    cards: list[dict[str, Any]] | None, public_base_url: str
+    cards: list[dict[str, Any]] | None,
+    public_base_url: str,
+    *,
+    require_https: bool = False,
 ) -> list[tuple[dict[str, Any], str]]:
-    """Lọc tối đa 3 thẻ có ảnh và ghép thành URL tuyệt đối công khai (bỏ qua localhost/loopback)."""
+    """Lọc tối đa 3 thẻ có ảnh nội bộ /product-images/ và ghép thành URL tuyệt đối công khai (bỏ qua localhost/loopback)."""
     base = (public_base_url or "").strip().rstrip("/")
     if not base:
         return []
     parsed = urlparse(base)
     host = (parsed.hostname or "").strip().lower()
-    if parsed.scheme not in {"http", "https"} or not host or host in _LOCAL_WEBHOOK_HOSTS:
+    allowed_schemes = {"https"} if require_https else {"http", "https"}
+    if parsed.scheme not in allowed_schemes or not host or host in _LOCAL_WEBHOOK_HOSTS:
         return []
     resolved: list[tuple[dict[str, Any], str]] = []
     for card in (cards or []):
         if not isinstance(card, dict):
             continue
         raw_url = str(card.get("image_url") or "").strip()
-        if not raw_url:
+        if not raw_url or not raw_url.startswith("/product-images/"):
             continue
-        if raw_url.startswith(("http://", "https://")):
-            full_url = raw_url
-        else:
-            full_url = f"{base}/{raw_url.lstrip('/')}"
+        full_url = f"{base}/{raw_url.lstrip('/')}"
         resolved.append((card, full_url))
         if len(resolved) >= 3:
             break
@@ -2269,9 +2271,9 @@ async def _send_zalo_reply_with_images(
     cards: list[dict[str, Any]] | None,
     public_base_url: str,
 ) -> None:
-    """Gửi chữ qua Zalo trước, rồi gửi tối đa 3 ảnh qua sendPhoto (lỗi ảnh được cô lập)."""
+    """Gửi chữ qua Zalo trước, rồi gửi tối đa 3 ảnh qua sendPhoto (chỉ HTTPS công khai; lỗi ảnh được cô lập)."""
     await zalo_send_text(chat_id, reply_text)
-    for card, full_url in _resolve_public_image_urls(cards, public_base_url):
+    for card, full_url in _resolve_public_image_urls(cards, public_base_url, require_https=True):
         name = str(card.get("name") or card.get("sku") or "").strip()
         price = str(card.get("price_formatted") or card.get("price_display") or "").strip()
         caption = f"{name} · {price}" if (name and price) else name

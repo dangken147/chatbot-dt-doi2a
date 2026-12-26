@@ -44,8 +44,22 @@ _OFFLINE_CONFIRM_EXACT = {"xac nhan", "chot", "chot don", "chot di", "dat luon"}
 _OFFLINE_SHORT_CONFIRM_NEXT_TURN = {"ok", "oke", "dong y", "yes"}
 _OFFLINE_CANCEL_EXACT = {"huy", "huy don", "khong dat nua", "thoi huy", "cancel"}
 _OFFLINE_IMAGE_REQUEST_RE = re.compile(
-    r"\b(?:gui|xem|cho xem|xin|co|coi)\s+(?:them\s+)?(?:anh|hinh)\b|\b(?:anh|hinh)\s+(?:mau|san pham|sp|bao bi)\b",
+    r"\b(?:gui|xem|cho xem|xin|coi)\s+(?:them\s+)?(?:anh|hinh)\b"
+    r"|\b(?:shop|ben em|em)?\s*co\s+(?:anh|hinh)\s+(?:mau|san pham|sp|khong|ko|kh|k)\b"
+    r"|\b(?:anh|hinh)\s+(?:mau|san pham|sp|bao bi)\b",
     re.IGNORECASE,
+)
+_OFFLINE_IMAGE_COMPLAINT_RE = re.compile(
+    r"\b(?:bi vo|vo hang|be vo|bi hong|bi loi|meo|rach|chay nuoc|khieu nai|toi co anh|minh co anh|anh chup|gui cho em anh)\b",
+    re.IGNORECASE,
+)
+_OFFLINE_IMAGE_FILLERS = frozenset(
+    {
+        "cho", "xem", "gui", "xin", "coi", "them", "thu", "anh", "hinh", "mau", "san", "pham",
+        "sp", "bao", "bi", "cua", "shop", "ben", "em", "chi", "co", "khong", "ko", "kh", "k",
+        "nhe", "nha", "a", "e", "di", "giup", "tren", "may", "nay", "do", "vua", "goi", "y",
+        "cac", "nhung", "voi", "ve", "minh", "toi", "tui", "oi", "la", "gi", "nao", "duoc",
+    }
 )
 _FAKE_ORDER_CONFIRM_RE = re.compile(
     r"(?:da\s+duoc\s+chot(?:\s+thanh\s+cong)?|chot\s+don\s+thanh\s+cong|"
@@ -358,8 +372,8 @@ def _minimal_offline_fallback(
             "tool_calls_log": [],
         }
 
-    # 1c. Yêu cầu xem ảnh sản phẩm trong chế độ offline (tái dùng get_product_images)
-    if norm and _OFFLINE_IMAGE_REQUEST_RE.search(norm):
+    # 1c. Yêu cầu xem ảnh sản phẩm trong chế độ offline (tái dùng get_product_images; tránh bắt nhầm khiếu nại hàng vỡ)
+    if norm and _OFFLINE_IMAGE_REQUEST_RE.search(norm) and not _OFFLINE_IMAGE_COMPLAINT_RE.search(norm):
         raw_upper_img = raw_text.upper()
         req_items: list[str] = []
         for p in products:
@@ -370,6 +384,12 @@ def _minimal_offline_fallback(
             ord_hits = re.findall(r"(?:mau|so|sp)\s*(\d{1,2})\b", norm)
             if ord_hits:
                 req_items = ord_hits[:3]
+        if not req_items:
+            rem_tokens = [tok for tok in norm.split() if tok not in _OFFLINE_IMAGE_FILLERS]
+            rem_query = " ".join(rem_tokens).strip()
+            if len(rem_query) >= 3:
+                resolved_p = executor._resolve_sku(rem_query)
+                req_items = [resolved_p["sku"]] if resolved_p else [rem_query]
         executor.execute("get_product_images", {"items": req_items} if req_items else {})
         return {
             "reply": executor.fallback_render or f"Dạ anh/chị muốn xem ảnh mẫu nào bên {brand} ạ?",
