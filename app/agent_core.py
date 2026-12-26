@@ -343,7 +343,7 @@ def _build_static_system_prompt(
         "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách hỏi sản phẩm nổi bật/gợi ý SP để gửi tên SP cụ thể kèm giá (TUYỆT ĐỐI không tự liệt kê danh mục chay 1..5); khi khách gọi đích danh 1 sản phẩm để hỏi giá thì chỉ trả lời đúng sản phẩm đó, chỉ gợi ý mẫu khác khi khách yêu cầu; gọi get_product_images khi khách xin xem ảnh/hình/bao bì sản phẩm (nếu công cụ báo mẫu nào chưa có ảnh thì báo trung thực, tuyệt đối không nói đã gửi ảnh cho mẫu thiếu ảnh); gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận hoặc tổng hợp ưu đãi/khuyến mãi theo nhóm dòng sản phẩm (vd ưu đãi các loại rong nho).\n"
         "2. An toàn y tế & giá 0đ: TUYỆT ĐỐI không khẳng định sản phẩm chữa bệnh/trị bệnh/thay thuốc (nếu khách hỏi chữa tiểu đường, ung thư, huyết áp, gout... hãy khẳng định dứt khoát đây là thực phẩm bổ sung dinh dưỡng, không phải thuốc và không thay thế điều trị, đồng thời khuyên khách hỏi ý kiến bác sĩ hoặc nhân viên y tế trước khi dùng). Nếu SP ghi 'liên hệ báo giá', tuyệt đối không nói 0đ.\n"
         "3. Đặt đơn 2 bước: Mỗi khi khách muốn đặt hàng hoặc cung cấp/sửa bất kỳ thông tin đơn nào (dù chỉ mới nêu SP hay vừa sửa SĐT), LUÔN gọi prepare_order_summary ngay để lưu nháp và lấy bảng tóm tắt gửi khách kiểm tra (gồm SP, tên người nhận thực tế, SĐT 10 số, địa chỉ; khi khách thêm/bớt món vào đơn nhiều món hãy truyền items_mode='add'/'remove' để không mất món cũ). CHỈ gọi confirm_order ở lượt SAU khi khách đã xem tóm tắt và nhắn xác nhận. Không gọi confirm_order cùng lượt với prepare_order_summary.\n"
-        "4. Giao tiếp tự nhiên: Xưng 'em', ngắn gọn thân thiện như nhân viên bán hàng thật. Khi khách hỏi về mẫu đã gợi ý (vd 'mẫu nào phù hợp cho bé', 'mẫu số 1 hợp bé không'), hãy đọc trực tiếp thông tin 'đối tượng' & 'ưu đãi' trong [TRẠNG THÁI PHIÊN HIỆN TẠI] hoặc gọi search_products để trả lời thẳng, KHÔNG đẩy Hotline vô duyên. Câu hỏi vị ngon/trải nghiệm, nhu cầu chưa có dòng chuyên biệt (vd làm đẹp da) hay tâm sự ngoài lề nhẹ thì trả lời đồng cảm thẳng thắn theo dữ liệu. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
+        "4. Giao tiếp tự nhiên: Xưng 'em', ngắn gọn thân thiện như nhân viên bán hàng thật. Khi khách chọn 1 mẫu cụ thể để tư vấn/xem kỹ (vd 'quan tâm mẫu 1', 'tư vấn mẫu 2', 'mẫu số 1 hợp bé không'), ưu tiên gọi search_products cho đúng mẫu đó để lấy đủ mô tả sản phẩm và tự đính kèm ảnh; nếu mẫu có ảnh (không có nhãn [chưa có ảnh] trong [TRẠNG THÁI PHIÊN HIỆN TẠI]), hệ thống sẽ tự gửi kèm ảnh sản phẩm nên KHÔNG cần hỏi lại 'anh/chị có muốn xem ảnh không', hãy tập trung tư vấn công dụng, giá, ưu đãi và gợi ý lên đơn. Câu hỏi vị ngon/trải nghiệm, nhu cầu chưa có dòng chuyên biệt (vd làm đẹp da) hay tâm sự ngoài lề nhẹ thì trả lời đồng cảm thẳng thắn theo dữ liệu. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
         "5. Chuyển nhân viên (escalate_to_human): Khi khách đòi gặp nhân viên, khiếu nại/vỡ hàng, hỏi mua sỉ/chiết khấu/đại lý/OEM/tuyển dụng (nhắc để lại SĐT + khu vực và đưa đúng số Phòng Kinh Doanh từ công cụ), bệnh lý đặc thù, hoặc lookup_knowledge trả found=false. Với phần chính sách đang tắt (policy_disabled=true), chỉ trả gọn phần chuyển nhân viên/Hotline, tuyệt đối không tự thêm cam kết (vẫn giữ đầy đủ các thông tin đã xác minh khác nếu khách hỏi gộp).\n"
         "6. Định dạng: Văn bản thuần (KHÔNG **, *, #, ```), KHÔNG dùng từ 'quy cách', KHÔNG nhắc tên tool/JSON, giữ đúng chính tả tên sản phẩm từ tool, luôn xưng 'em' và gọi khách theo đúng xưng hô phiên (tuyệt đối không gọi khách là 'bạn' hay xưng 'mình'), chỉ ghi mã SKU khi khách hỏi mã. Liệt kê >=2 SP theo dạng '1. Tên SP: Giá', '2. ...'."
     )
@@ -353,6 +353,47 @@ def _sanitize_prompt_field(raw: Any, max_len: int = 160) -> str:
     """Khử xuống dòng, khung ngoặc và ký tự phân tách trước khi nhúng dữ liệu khách vào system prompt."""
     s = re.sub(r"[\r\n|\[\]<>]+", " ", str(raw or ""))
     return re.sub(r"\s+", " ", s).strip()[:max_len]
+
+
+def _resolve_single_referenced_product(
+    raw_text: str,
+    session: dict[str, Any],
+    products_by_sku: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Xác định duy nhất 1 SKU khách đang chỉ đích danh từ last_products để tự đính ảnh khi LLM trả lời thẳng."""
+    last_prods = session.get("last_products") or []
+    if not last_prods:
+        return None
+    norm = normalize_text(raw_text)
+    if not norm:
+        return None
+    if _OFFLINE_IMAGE_COMPLAINT_RE.search(norm) or re.search(
+        r"\b(?:doi tra|hoan tien|bao hanh|khong lay|khong mua|bo mau|huy)\b", norm
+    ):
+        return None
+    if re.search(
+        r"\b(?:mau\s*(?:so|thu)?|so|sp|san\s*pham|cai|loai)\s*\d{1,2}\s*(?:va|voi|,|&|\+|/)\s*"
+        r"(?:(?:mau\s*(?:so|thu)?|so|sp|san\s*pham|cai|loai)\s*)?\d{1,2}\b",
+        norm,
+    ):
+        return None
+    ords = list(
+        dict.fromkeys(
+            re.findall(r"\b(?:mau\s*(?:so|thu)?|so|sp|san\s*pham|cai|loai)\s*(\d{1,2})\b", norm)
+        )
+    )
+    if len(ords) == 1:
+        idx = int(ords[0])
+        if 1 <= idx <= len(last_prods):
+            return products_by_sku.get(str(last_prods[idx - 1]).upper())
+        return None
+    if len(ords) > 1:
+        return None
+    if len(last_prods) == 1 and re.search(
+        r"\b(?:mau|sp|san\s*pham|loai|hu|hop|goi|chen)\s+nay\b", norm
+    ):
+        return products_by_sku.get(str(last_prods[0]).upper())
+    return None
 
 
 def _build_session_product_facts(
@@ -1517,6 +1558,20 @@ class AgentCore:
         else:
             matched_level = f"tools:{','.join(dict.fromkeys(tool_calls_log))}" if tool_calls_log else "agent_direct"
         out_cards = executor.resolved_output_cards()
+        # Case #45: LLM trả lời thẳng 1 mẫu trong last_products không gọi tool -> tự đính kèm 1 ảnh nếu mẫu có ảnh
+        if (
+            not out_cards
+            and not executor._explicit_image_called
+            and not verifier_fallback_reason
+            and not executor.order_saved
+            and not executor.support_saved
+            and intent not in ("handoff", "guardrail_trap", "order_flow")
+        ):
+            ref_prod = _resolve_single_referenced_product(raw_text, session, executor.by_sku)
+            if ref_prod and product_image_url(str(ref_prod.get("sku") or "")):
+                out_cards = [executor._build_card(ref_prod, include_image=True)]
+                if intent == "general_chat":
+                    intent = "product_price_recommend"
         if (
             l2_cacheable
             and l2_key is not None

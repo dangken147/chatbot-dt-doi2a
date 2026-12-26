@@ -865,3 +865,71 @@ def test_review_important5_phone_masking_and_l2_guard_handle_plus84_11digit_and_
     assert agent_core._is_agent_turn_cacheable("Số bàn công ty anh 02838123456", empty_sess, "", False) is False
     assert agent_core._is_agent_turn_cacheable("SĐT anh là 0905 1234 56", empty_sess, "", False) is False
 
+
+def test_case45_direct_single_product_followup_auto_attaches_image_and_sets_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure_fpt_primary_groq_backup(monkeypatch)
+    db = _setup_db(tmp_path)
+
+    # Mock LLM replying directly from [TRẠNG THÁI PHIÊN] without calling any tool (exact Case #45 trace)
+    async def direct_llm(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        return {
+            "ok": True,
+            "content": "Dạ mẫu 1 là KhaNest - Yến chưng đường phèn 70ml giá 41.000đ, ưu đãi Mua 7 tặng 1 hũ cùng loại ạ.",
+            "tool_calls": [],
+            "model": model,
+            "status_code": 200,
+            "error": None,
+        }
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", direct_llm)
+    monkeypatch.setattr(
+        agent_core,
+        "product_image_url",
+        lambda sku: f"/product-images/{sku}?v=1" if str(sku).upper() in {"KN-YDP70", "DT-YK70"} else "",
+    )
+    import app.agent_tools as tools_mod
+    monkeypatch.setattr(
+        tools_mod,
+        "product_image_url",
+        lambda sku: f"/product-images/{sku}?v=1" if str(sku).upper() in {"KN-YDP70", "DT-YK70"} else "",
+    )
+
+    core = AgentCore()
+    base_history = [
+        {"role": "user", "content": "giới thiệu anh vài sản phẩm nổi bật bên em nhé"},
+        {"role": "assistant", "content": "1. KhaNest - Yến chưng đường phèn 70ml: 41.000đ\n2. DTNest - Yến chưng dành cho trẻ em 70ml: 51.000đ\n3. Baby Joy - Nước trái cây yến sào rong nho (vị dâu): 330.000đ"},
+    ]
+
+    # 1. Exact Case #45: single ordinal "mẫu 1" -> auto-attaches 1 image card for KN-YDP70 & product intent
+    s1 = db.get_session("u_c45_1")
+    s1["history"] = list(base_history)
+    s1["last_products"] = ["KN-YDP70", "DT-YK70", "BJVD"]
+    r1 = _run_turn(core, db, s1, "anh quan tâm mẫu 1 , em tư vấn anh nhé", turn_id=2)
+    assert r1["intent"] == "product_price_recommend"
+    assert len(r1["cards"]) == 1
+    assert r1["cards"][0]["sku"] == "KN-YDP70"
+    assert r1["cards"][0]["image_url"].startswith("/product-images/KN-YDP70")
+
+    # 2. Multi-ordinal ("mẫu 1 và mẫu 2") -> MUST NOT auto-attach images
+    s2 = db.get_session("u_c45_2")
+    s2["history"] = list(base_history)
+    s2["last_products"] = ["KN-YDP70", "DT-YK70", "BJVD"]
+    r2 = _run_turn(core, db, s2, "so sánh mẫu 1 và mẫu 2 giúp anh", turn_id=2)
+    assert r2["cards"] == []
+
+    # 3. Missing-image SKU ("mẫu 3" = BJVD) -> MUST NOT attach broken/empty card
+    s3 = db.get_session("u_c45_3")
+    s3["history"] = list(base_history)
+    s3["last_products"] = ["KN-YDP70", "DT-YK70", "BJVD"]
+    r3 = _run_turn(core, db, s3, "anh quan tâm mẫu 3 , em tư vấn anh nhé", turn_id=2)
+    assert r3["cards"] == []
+
+    # 4. Complaint ("mẫu 1 bị vỡ") -> MUST NOT attach product promo card
+    s4 = db.get_session("u_c45_4")
+    s4["history"] = list(base_history)
+    s4["last_products"] = ["KN-YDP70", "DT-YK70", "BJVD"]
+    r4 = _run_turn(core, db, s4, "mẫu 1 anh nhận bị vỡ nắp rồi em ơi", turn_id=2)
+    assert r4["cards"] == []
+
