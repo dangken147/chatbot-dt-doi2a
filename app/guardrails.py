@@ -1269,15 +1269,24 @@ def answer_catalog_query(query: dict[str, str], products: list[dict[str, Any]]) 
 
 
 def is_wholesale_context(norm: str) -> bool:
-    """Câu hỏi về sỉ/đại lý/chiết khấu -> điều hướng Phòng Kinh Doanh (PKD)."""
-    return any(
-        k in norm
+    """Câu hỏi về sỉ/đại lý/chiết khấu/số lượng lớn -> điều hướng Phòng Kinh Doanh (PKD)."""
+    n = norm or ""
+    if re.search(r"\b(?:khong|ko|kh|chua|chang)\s+(?:phai\s+|co\s+)?(?:mua|lay|ban|nhap|don|lam)\s+(?:si|dai\s+ly)\b", n):
+        return False
+    if re.search(r"\bdai\s+ly\s+(?:bao\s+hiem|ve|may\s+bay|xe|du\s+lich)\b", n):
+        return False
+    if any(
+        re.search(rf"\b{re.escape(k)}\b", n)
         for k in (
             "dai ly", "chiet khau", "mua si", "gia si",
             "nhap si", "lay si", "ban si", "buon si", "khach si", "don si",
             "nha phan phoi", "cong tac vien",
         )
-    )
+    ):
+        return True
+    if re.search(r"\bso\s+luong\s+lon\b", n) and not re.search(r"\b(?:nam\s+nao|lich\s+su|cong\s+suat)\b", n):
+        return True
+    return False
 
 
 _B2B_PARTNERSHIP_RE = re.compile(

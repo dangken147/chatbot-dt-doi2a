@@ -667,5 +667,180 @@ def test_case13_disabled_policy_short_circuits_rag_and_blocks_dt58_and_brackets(
     assert "cam kết chất lượng 100%" not in rc["facts"].lower()
 
 
+# --- Independent Review Fix Pass (Critical #1-#3, Important #4-#9) ---
+
+
+def test_review_critical1_user_hint_no_overcharge_on_pack_swap_or_split_calls(tmp_path: Path) -> None:
+    # Input A: swap from 6 hũ / lốc to 1 hũ without literal "lẻ" -> MUST stay single jar (NOT L6 5.8x overcharge!)
+    ex_a1 = _make_real_executor(
+        tmp_path, raw_user_message="lúc nãy anh hỏi lốc 6 hũ, giờ đổi sang 1 hũ KhaNest đường phèn nhé"
+    )
+    r_a1 = ex_a1.execute("quote_cart", {"items": [{"sku": "KhaNest yến chưng đường phèn 70ml", "qty": 1}]})
+    assert r_a1["ok"] is True and r_a1["items"][0]["sku"] == "KN-YDP70" and r_a1["total_price"] == 41000
+
+    ex_a2 = _make_real_executor(
+        tmp_path, raw_user_message="đổi từ 6 hũ sang 1 hũ DTNest đường phèn"
+    )
+    r_a2 = ex_a2.execute("quote_cart", {"items": [{"sku": "DTNest yến chưng đường phèn 70ml", "qty": 1}]})
+    assert r_a2["ok"] is True and r_a2["items"][0]["sku"] == "DT-YDP70" and r_a2["total_price"] == 50000
+
+    # Input B: multi-brand message split into separate 1-item quote_cart call -> MUST NOT inherit "loc"
+    ex_b = _make_real_executor(tmp_path, raw_user_message="1 lốc KhaNest + 2 hũ DTNest")
+    r_b = ex_b.execute("quote_cart", {"items": [{"sku": "DTNest yến chưng đường phèn 70ml", "qty": 2}]})
+    assert r_b["ok"] is True and r_b["items"][0]["sku"] == "DT-YDP70" and r_b["total_price"] == 100000
+
+
+def test_review_critical2_generic_hop_6_hu_resolves_to_hop_qua_with_buy5_get1(tmp_path: Path) -> None:
+    ex = _make_real_executor(tmp_path, raw_user_message="mua 5 hộp KhaNest yến chưng đường phèn 6 hũ")
+    res = ex.execute("quote_cart", {"items": [{"sku": "KhaNest yến chưng đường phèn 6 hũ", "qty": 5}]})
+    assert res["ok"] is True
+    assert res["items"][0]["sku"] == "KN-YDP70HQ"
+    assert res["total_price"] == 1320000
+    assert any("tặng 1 hộp cùng loại" in g.lower() for g in res["gifts"])
+
+
+def test_review_critical3_exact_offline_sku_name_cyh4_not_swapped_to_cyh2(tmp_path: Path) -> None:
+    ex = _make_real_executor(tmp_path, raw_user_message="báo giá hộp chè yến cao cấp (2 rong nho, 2 ngũ vị)")
+    ex.products.append(
+        {
+            "sku": "CYH4",
+            "name": "Hộp chè yến cao cấp (2 rong nho, 2 ngũ vị)",
+            "brand": "DTNest",
+            "category": "Chè yến",
+            "retail_price": 0,
+            "target_users": ["qua_tang"],
+            "synonyms": ["hộp chè yến 4 chén"],
+            "notes": "",
+            "sales_channel": "offline_only",
+        }
+    )
+    ex.by_sku["CYH4"] = ex.products[-1]
+    resolved = ex._resolve_sku("Hộp chè yến cao cấp (2 rong nho, 2 ngũ vị)")
+    assert resolved is not None and resolved["sku"] == "CYH4"
+    bad_quote = ex.execute("quote_cart", {"items": [{"sku": "Hộp chè yến cao cấp (2 rong nho, 2 ngũ vị)", "qty": 1}]})
+    assert bad_quote["ok"] is False
+
+
+def test_review_important4_compound_disabled_policy_note_and_address_preserved(tmp_path: Path) -> None:
+    # Compound ship + doi_tra keeps shipping facts and note must NOT say "chỉ trả gọn phần chuyển nhân viên"
+    ex_cmp = _make_real_executor(tmp_path, raw_user_message="Phí ship bao nhiêu và nhận lỗi có đổi trả không?")
+    rc = ex_cmp.execute("lookup_knowledge", {"query": "Phí ship bao nhiêu và nhận lỗi có đổi trả không?"})
+    assert rc.get("policy_disabled") is True
+    assert "giữ đầy đủ thông tin" in str(rc.get("note") or "").lower()
+
+    # Compound doi_tra + dia chi cong ty keeps company address while still blocking DT58
+    ex_addr = _make_real_executor(tmp_path, raw_user_message="Chính sách đổi trả và địa chỉ công ty ở đâu?")
+    ra = ex_addr.execute("lookup_knowledge", {"query": "Chính sách đổi trả và địa chỉ công ty ở đâu?"})
+    assert "đắc lộc" in ra["facts"].lower()
+    assert "cam kết chất lượng 100%" not in ra["facts"].lower()
+
+
+def test_review_important5_hyphenated_brand_name_exact_match_narrows_to_single_sku(tmp_path: Path) -> None:
+    ex = _make_real_executor(tmp_path, raw_user_message="DTNest yến chưng đường phèn 70ml giá bao nhiêu?")
+    r = ex.execute("search_products", {"query": "DTNest yến chưng đường phèn 70ml"})
+    assert [p["sku"] for p in r["products"]] == ["DT-YDP70"]
+    assert len(ex.resolved_output_cards()) == 1
+
+
+def test_review_important6_failover_empty_ready_sorts_by_cooldown_and_empty_response_short_cd(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _configure_fpt_primary_groq_backup(monkeypatch)
+    now = time.monotonic()
+    # FPT timed out (180s cooldown), Groq hit brief 429 (5s cooldown) -> empty ready MUST try Groq before FPT
+    agent_core._MODEL_COOLDOWN_UNTIL[("https://token-api.fpt.ai/v1", "Qwen4-35B-A3B")] = now + 180.0
+    agent_core._MODEL_COOLDOWN_UNTIL[("https://api.groq.com/openai/v1", "qwen/qwen3.8-27b")] = now + 5.0
+    agent_core._MODEL_COOLDOWN_UNTIL[("https://api.groq.com/openai/v1", "openai/gpt-oss-120b")] = now + 10.0
+    agent_core._MODEL_COOLDOWN_UNTIL[("https://api.groq.com/openai/v1", "openai/gpt-oss-20b")] = now + 10.0
+    tried: list[str] = []
+
+    async def fake_all_cd(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        tried.append(model)
+        return {"ok": True, "content": "Dạ ok ạ!", "tool_calls": [], "model": model, "status_code": 200, "error": None}
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", fake_all_cd)
+    res, _ = asyncio.run(
+        AgentCore()._call_with_failover([{"role": "user", "content": "hi"}], None, deadline=time.perf_counter() + 6.0)
+    )
+    assert res["ok"] is True
+    assert tried[0] == "qwen/qwen3.8-27b", f"Should retry 5s-cooldown backup before 180s-cooldown primary, got {tried}"
+
+    # empty_response should set short cooldown (<= 20s), NOT 180s outage cooldown
+    _configure_fpt_primary_groq_backup(monkeypatch)
+
+    async def fake_empty(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        if "token-api.fpt.ai" in base_url:
+            return {"ok": False, "content": "", "tool_calls": [], "model": model, "status_code": 200, "error": "empty_response"}
+        return {"ok": True, "content": "Dạ ok ạ!", "tool_calls": [], "model": model, "status_code": 200, "error": None}
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", fake_empty)
+    asyncio.run(
+        AgentCore()._call_with_failover([{"role": "user", "content": "hi"}], None, deadline=time.perf_counter() + 6.0)
+    )
+    cd = agent_core._MODEL_COOLDOWN_UNTIL.get(("https://token-api.fpt.ai/v1", "Qwen4-35B-A3B"), 0.0) - time.monotonic()
+    assert cd <= 20.0, f"empty_response should not trigger 180s global cooldown, got {cd:.1f}s"
+
+
+def test_review_important7_negated_pack_form_in_user_hint_allows_loc_inheritance(tmp_path: Path) -> None:
+    ex = _make_real_executor(tmp_path, raw_user_message="lấy 1 lốc KhaNest, không lấy hộp quà")
+    res = ex.execute("quote_cart", {"items": [{"sku": "KhaNest yến chưng đường phèn", "qty": 1}]})
+    assert res["ok"] is True and res["items"][0]["sku"] == "KN-YDP70L6" and res["total_price"] == 238000
+
+
+def test_review_important8_wholesale_negation_and_so_luong_lon(tmp_path: Path) -> None:
+    # Negated wholesale -> NOT wholesale
+    ex_no1 = _make_real_executor(tmp_path, raw_user_message="Anh mua 2 hũ yến thôi, không phải mua sỉ đâu")
+    r_no1 = ex_no1.execute("escalate_to_human", {"reason": "Khách cần nhân viên tư vấn"})
+    assert r_no1.get("is_wholesale") is False
+
+    ex_no2 = _make_real_executor(tmp_path, raw_user_message="Anh bán lẻ thôi, không lấy sỉ")
+    r_no2 = ex_no2.execute("escalate_to_human", {"reason": "Khách cần hỗ trợ"})
+    assert r_no2.get("is_wholesale") is False
+
+    # Bulk "số lượng lớn" -> IS wholesale (PKD)
+    ex_bulk = _make_real_executor(tmp_path, raw_user_message="Anh muốn mua số lượng lớn 50 thùng yến")
+    r_bulk = ex_bulk.execute("escalate_to_human", {"reason": "Khách hỏi mua số lượng lớn 50 thùng"})
+    assert r_bulk.get("is_wholesale") is True and r_bulk.get("pkd_si") == "0833.41.6868"
+
+
+def test_review_important9_baby_joy_vi_vai_and_tat_ca_yen(tmp_path: Path) -> None:
+    ex = _make_real_executor(tmp_path, raw_user_message="Baby Joy vị vải giá nhiêu")
+    ex.products.extend(
+        [
+            {
+                "sku": "BJVD",
+                "name": "Baby Joy - Nước trái cây yến sào rong nho (vị dâu)",
+                "brand": "Baby Joy",
+                "category": "Nước Baby Joy",
+                "retail_price": 330000,
+                "target_users": ["trẻ em"],
+                "synonyms": ["nước baby joy vị dâu"],
+                "notes": "",
+                "sales_channel": "online",
+            },
+            {
+                "sku": "BJVV",
+                "name": "Baby Joy - Nước trái cây yến sào rong nho (vị vải)",
+                "brand": "Baby Joy",
+                "category": "Nước Baby Joy",
+                "retail_price": 330000,
+                "target_users": ["trẻ em"],
+                "synonyms": ["nước baby joy vị vải"],
+                "notes": "",
+                "sales_channel": "online",
+            },
+        ]
+    )
+    r_vai = ex.execute("search_products", {"query": "Baby Joy vị vải"})
+    assert r_vai["products"][0]["sku"] == "BJVV"
+
+    # "tất cả các loại yến" must NOT let "ca" match "trai cay" (Baby Joy) above Yến sào
+    ex_all = _make_real_executor(tmp_path, raw_user_message="tất cả các loại yến")
+    ex_all.products.extend(ex.products[-2:])
+    r_all = ex_all.execute("search_products", {"query": "tất cả các loại yến", "limit": 5})
+    assert all(not p["sku"].startswith("BJ") for p in r_all["products"][:3])
+
+
+
 
 

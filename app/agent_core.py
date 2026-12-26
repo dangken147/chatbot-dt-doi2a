@@ -31,6 +31,7 @@ from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 MAX_TOOL_ROUNDS = 4
 HISTORY_WINDOW_MESSAGES = 12
 _UNAVAILABLE_COOLDOWN_SEC = 180.0
+_EMPTY_RESPONSE_COOLDOWN_SEC = 15.0
 _AUTH_NOTFOUND_COOLDOWN_SEC = 300.0
 _MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 
@@ -110,7 +111,7 @@ def _build_static_system_prompt(
         "2. An toàn y tế & giá 0đ: TUYỆT ĐỐI không khẳng định sản phẩm chữa bệnh/trị bệnh/thay thuốc (nếu khách hỏi chữa tiểu đường, ung thư, huyết áp, gout... hãy khẳng định dứt khoát đây là thực phẩm bổ sung dinh dưỡng, không phải thuốc và không thay thế điều trị, đồng thời khuyên khách hỏi ý kiến bác sĩ hoặc nhân viên y tế trước khi dùng). Nếu SP ghi 'liên hệ báo giá', tuyệt đối không nói 0đ.\n"
         "3. Đặt đơn 2 bước: Mỗi khi khách muốn đặt hàng hoặc cung cấp/sửa bất kỳ thông tin đơn nào (dù chỉ mới nêu SP hay vừa sửa SĐT), LUÔN gọi prepare_order_summary ngay để lưu nháp và lấy bảng tóm tắt gửi khách kiểm tra (gồm SP, tên người nhận thực tế, SĐT 10 số, địa chỉ; khi khách thêm/bớt món vào đơn nhiều món hãy truyền items_mode='add'/'remove' để không mất món cũ). CHỈ gọi confirm_order ở lượt SAU khi khách đã xem tóm tắt và nhắn xác nhận. Không gọi confirm_order cùng lượt với prepare_order_summary.\n"
         "4. Giao tiếp tự nhiên: Xưng 'em', ngắn gọn thân thiện như nhân viên bán hàng thật. Khi khách hỏi về mẫu đã gợi ý (vd 'mẫu nào phù hợp cho bé', 'mẫu số 1 hợp bé không'), hãy đọc trực tiếp thông tin 'đối tượng' & 'ưu đãi' trong [TRẠNG THÁI PHIÊN HIỆN TẠI] hoặc gọi search_products để trả lời thẳng, KHÔNG đẩy Hotline vô duyên. Câu hỏi vị ngon/trải nghiệm, nhu cầu chưa có dòng chuyên biệt (vd làm đẹp da) hay tâm sự ngoài lề nhẹ thì trả lời đồng cảm thẳng thắn theo dữ liệu. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
-        "5. Chuyển nhân viên (escalate_to_human): Khi khách đòi gặp nhân viên, khiếu nại/vỡ hàng, hỏi mua sỉ/chiết khấu/đại lý/OEM/tuyển dụng (nhắc để lại SĐT + khu vực và đưa đúng số Phòng Kinh Doanh từ công cụ), bệnh lý đặc thù, hoặc lookup_knowledge trả found=false. Khi lookup_knowledge báo chính sách đang tắt (policy_disabled=true), chỉ trả gọn phần chuyển nhân viên/Hotline, tuyệt đối không tự thêm cam kết.\n"
+        "5. Chuyển nhân viên (escalate_to_human): Khi khách đòi gặp nhân viên, khiếu nại/vỡ hàng, hỏi mua sỉ/chiết khấu/đại lý/OEM/tuyển dụng (nhắc để lại SĐT + khu vực và đưa đúng số Phòng Kinh Doanh từ công cụ), bệnh lý đặc thù, hoặc lookup_knowledge trả found=false. Với phần chính sách đang tắt (policy_disabled=true), chỉ trả gọn phần chuyển nhân viên/Hotline, tuyệt đối không tự thêm cam kết (vẫn giữ đầy đủ các thông tin đã xác minh khác nếu khách hỏi gộp).\n"
         "6. Định dạng: Văn bản thuần (KHÔNG **, *, #, ```), KHÔNG dùng từ 'quy cách', KHÔNG nhắc tên tool/JSON, giữ đúng chính tả tên sản phẩm từ tool, luôn xưng 'em' và gọi khách theo đúng xưng hô phiên (tuyệt đối không gọi khách là 'bạn' hay xưng 'mình'), chỉ ghi mã SKU khi khách hỏi mã. Liệt kê >=2 SP theo dạng '1. Tên SP: Giá', '2. ...'."
     )
 
@@ -536,7 +537,17 @@ class AgentCore:
                 if _MODEL_COOLDOWN_UNTIL.get((c[0], c[2]), 0.0) <= now
                 and (c[0], c[2]) not in failed_set
             ]
-            ordered = ready + [c for c in candidates if c not in ready] if ready else candidates
+            ordered = (
+                ready + [c for c in candidates if c not in ready]
+                if ready
+                else sorted(
+                    candidates,
+                    key=lambda c: (
+                        _MODEL_COOLDOWN_UNTIL.get((c[0], c[2]), 0.0),
+                        (c[0], c[2]) in failed_set,
+                    ),
+                )
+            )
 
             all_rate_limited = True
             for idx_c, (base_url, api_key, model_name, max_t, is_fb) in enumerate(ordered):
@@ -575,8 +586,10 @@ class AgentCore:
                     _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + cd
                 else:
                     all_rate_limited = False
-                    if (
-                        err in ("timeout", "network_error", "empty_response")
+                    if err == "empty_response":
+                        _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + _EMPTY_RESPONSE_COOLDOWN_SEC
+                    elif (
+                        err in ("timeout", "network_error")
                         or (isinstance(status, int) and status >= 500)
                         or err.startswith("http_5")
                     ):

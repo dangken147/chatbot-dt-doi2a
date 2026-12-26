@@ -19,6 +19,7 @@ from app.guardrails import (
     is_wholesale_context,
     lookup_company_profile_answer,
 )
+from app.llm_client import _strip_accents_keep_punct
 from app.pricing import (
     calculate_cart,
     format_sku_promo_label,
@@ -64,6 +65,7 @@ _SEARCH_FILLER_TOKENS = {
     "mau", "san", "pham", "sp", "loai", "dong", "hang", "nao", "tot", "hay", "gi",
     "co", "khong", "ko", "kh", "nhe", "nha", "a", "e", "di", "ve", "la", "tu", "van",
     "goi", "y", "noi", "bat", "khac", "nua", "them", "mua", "dat", "gia", "bao", "nhieu", "so",
+    "tat", "ca",
 }
 
 AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -331,6 +333,55 @@ def _is_single_jar_product(p_name_norm: str, p_syn_norm: str) -> bool:
     return _has_cue(p_name_norm, "70ml") or _has_cue(p_name_norm, "hu le") or _has_cue(p_syn_norm, "70ml")
 
 
+def _strip_punct_spaces(norm_text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", norm_text or "").strip()
+
+
+def _is_cue_negated_in_clause(punct_norm: str, pos: int) -> bool:
+    prefix = punct_norm[max(0, pos - 36) : pos]
+    clause = re.split(r"[,.;:!?\n]", prefix)[-1]
+    return bool(re.search(r"\b(?:khong|ko|kh|dung|bo|thay\s+vi|tu)\b", clause))
+
+
+def _detect_active_pack_forms(punct_norm: str, *, allow_generic_hop: bool = False) -> list[str]:
+    """Trích các dạng đóng gói khẳng định (bỏ qua dạng bị phủ định như 'không lấy hộp quà' hay 'từ lốc')."""
+    active: list[str] = []
+    for cue in _PACK_FORM_CUES:
+        pat = rf"(?<![a-z0-9]){re.escape(cue)}(?![a-z0-9])"
+        for m in re.finditer(pat, punct_norm):
+            if not _is_cue_negated_in_clause(punct_norm, m.start()):
+                active.append(cue)
+                break
+    if (
+        allow_generic_hop
+        and "hop qua" not in active
+        and "hop 5 goi" not in active
+        and "hop 12 goi" not in active
+        and not any(_has_cue(punct_norm, k) for k in ("rong nho", "thach", "baby joy", "che yen", "che"))
+        and any(_has_cue(punct_norm, k) for k in ("yen", "khanest", "dtnest", "6 hu"))
+    ):
+        for m in re.finditer(r"(?<![a-z0-9])hop(?![a-z0-9])(?!\s*(?:qua|5\s*goi|12\s*goi|2|4|che|15\s*cay)\b)", punct_norm):
+            if not _is_cue_negated_in_clause(punct_norm, m.start()):
+                active.append("hop qua")
+                break
+    return active
+
+
+def _extract_search_tokens(norm_q_no_age: str) -> list[str]:
+    raw_toks = norm_q_no_age.split()
+    out: list[str] = []
+    for i, t in enumerate(raw_toks):
+        if len(t) < 2:
+            continue
+        # Giữ "vai" khi đứng sau "vi" (vd "Baby Joy vị vải"), không lọc nhầm thành filler "vài"
+        if t == "vai" and i > 0 and raw_toks[i - 1] == "vi":
+            out.append(t)
+            continue
+        if t not in _SEARCH_FILLER_TOKENS:
+            out.append(t)
+    return out
+
+
 class AgentToolExecutor:
     """Thực thi 6 Commerce Tools tất định, gom sự thật đã xác minh cho Verifier và giữ rào chắn chốt đơn 2 bước."""
 
@@ -401,29 +452,50 @@ class AgentToolExecutor:
             last = self.session.get("last_products") or []
             if 0 <= idx < len(last):
                 return self.by_sku.get(str(last[idx]).upper())
-        # Khớp theo tên sản phẩm tự nhiên (ưu tiên đúng thương hiệu & đóng gói: lốc / hộp quà / khay / hũ lẻ / 6 hũ / gói zip / hộp 5 gói)
+        # Khớp theo tên sản phẩm tự nhiên (ưu tiên khớp tên tuyệt đối, đúng thương hiệu & đóng gói)
         norm_s = _normalize_search_units(normalize_text(re.sub(r"[_\-]+", " ", s)))
+        clean_s = _strip_punct_spaces(norm_s)
+        if len(clean_s) >= 6:
+            for p in self.products:
+                p_clean = _strip_punct_spaces(_normalize_search_units(normalize_text(p.get("name") or "")))
+                if p_clean and p_clean == clean_s:
+                    return p
         if user_hint and len(norm_s) >= 4:
+            hint_punct = _normalize_search_units(_strip_accents_keep_punct(user_hint))
             norm_hint = _normalize_search_units(normalize_text(user_hint))
             hint_brands = _detect_brands(norm_hint)
             if not _detect_brands(norm_s) and len(hint_brands) == 1:
                 norm_s = f"{norm_s} {next(iter(hint_brands))}"
-            cur_forms = [c for c in _PACK_FORM_CUES if _has_cue(norm_s, c)]
-            hint_forms = [c for c in _PACK_FORM_CUES if _has_cue(norm_hint, c)]
-            if not cur_forms and len(hint_forms) == 1:
-                hf = hint_forms[0]
-                if hf in ("loc", "hop qua", "khay"):
+            has_non6_jar_hint = bool(
+                re.search(r"(?<![a-z0-9])(?:[1-5]|[7-9]|\d{2,})\s*hu(?![a-z0-9])", norm_hint)
+            )
+            has_swap_to_single_hint = has_non6_jar_hint and bool(
+                re.search(r"\b(?:doi|chuyen|sang)\b", norm_hint)
+            )
+            # Chỉ kế thừa đóng gói từ user_hint khi cùng 1 thương hiệu và không có dấu hiệu đổi sang hũ lẻ (1 hũ, 2 hũ...)
+            if len(hint_brands) <= 1 and not has_non6_jar_hint and not has_swap_to_single_hint:
+                cur_forms = _detect_active_pack_forms(norm_s, allow_generic_hop=True)
+                hint_forms = _detect_active_pack_forms(hint_punct, allow_generic_hop=True)
+                if not cur_forms and len(hint_forms) == 1:
+                    hf = hint_forms[0]
+                    if hf in ("loc", "hop qua", "khay"):
+                        norm_s = re.sub(r"(?<![a-z0-9])70ml(?![a-z0-9])", " ", norm_s)
+                    norm_s = f"{norm_s} {hf}"
+                if (
+                    _has_cue(norm_hint, "6 hu")
+                    and not any(_is_cue_negated_in_clause(hint_punct, m.start()) for m in re.finditer(r"(?<![a-z0-9])6\s*hu(?![a-z0-9])", hint_punct))
+                    and not _has_cue(norm_s, "6 hu")
+                    and not _has_cue(norm_s, "hu le")
+                    and not _has_cue(norm_hint, "hu le")
+                ):
                     norm_s = re.sub(r"(?<![a-z0-9])70ml(?![a-z0-9])", " ", norm_s)
-                norm_s = f"{norm_s} {hf}"
-            if (
-                _has_cue(norm_hint, "6 hu")
-                and not _has_cue(norm_s, "6 hu")
-                and not _has_cue(norm_s, "hu le")
-                and not _has_cue(norm_hint, "hu le")
-            ):
-                norm_s = re.sub(r"(?<![a-z0-9])70ml(?![a-z0-9])", " ", norm_s)
-                norm_s = f"{norm_s} 6 hu"
-            norm_s = re.sub(r"\s+", " ", norm_s).strip()
+                    norm_s = f"{norm_s} 6 hu"
+                norm_s = re.sub(r"\s+", " ", norm_s).strip()
+        elif len(norm_s) >= 4:
+            # Ngay cả khi không có user_hint, vẫn chuẩn hóa "hộp ... 6 hũ" thành "hop qua"
+            raw_forms = _detect_active_pack_forms(norm_s, allow_generic_hop=True)
+            if "hop qua" in raw_forms and not _has_cue(norm_s, "hop qua"):
+                norm_s = f"{norm_s} hop qua"
         if len(norm_s) >= 4:
             s_toks = [t for t in norm_s.split() if len(t) >= 2 and t not in _SEARCH_FILLER_TOKENS]
             q_brands = _detect_brands(norm_s)
@@ -713,7 +785,7 @@ class AgentToolExecutor:
             # Bỏ chữ "tuổi" (có dấu) và cụm "<số> tuổi" để không trùng không dấu với "yến tươi"
             query_no_age = re.sub(r"\b\d{1,2}\s*tuổi\b|\btuổi\b", " ", query, flags=re.IGNORECASE)
             norm_q_no_age = _normalize_search_units(_CHILD_AGE_RE.sub(" ", normalize_text(query_no_age)))
-            q_tokens = [t for t in norm_q_no_age.split() if len(t) >= 2 and t not in _SEARCH_FILLER_TOKENS]
+            q_tokens = _extract_search_tokens(norm_q_no_age)
             norm_q = " ".join(q_tokens)
             exact_sku_q = norm_q_raw.replace(" ", "")
             wants_no_sugar = ("khong duong" in norm_q_raw) and ("duong phen" not in norm_q_raw)
@@ -808,7 +880,11 @@ class AgentToolExecutor:
                     if norm_q in hay:
                         score += 55.0
                     if q_tokens:
-                        overlap = sum(1 for t in q_tokens if t in hay)
+                        overlap = sum(
+                            1
+                            for t in q_tokens
+                            if (_has_cue(hay, t) if len(t) <= 2 else (t in hay))
+                        )
                         score += (overlap / len(q_tokens)) * 35.0
                     score += fuzz.token_set_ratio(norm_q, norm_name) * 0.35
                     if wants_detail_notes:
@@ -853,10 +929,12 @@ class AgentToolExecutor:
 
             # Khi truy vấn cụm sản phẩm đặc thù (>=2 từ, không phải tên danh mục chung), ưu tiên đúng dòng khớp cụm trong tên
             if norm_q and len(q_tokens) >= 2 and norm_q not in all_norm_cats and not aud_targets and max_price is None and min_price is None:
+                clean_norm_q = _strip_punct_spaces(norm_q)
                 exact_name_hits = [
                     pair
                     for pair in scored
-                    if norm_q in _normalize_search_units(normalize_text(pair[1].get("name") or ""))
+                    if clean_norm_q
+                    and clean_norm_q in _strip_punct_spaces(_normalize_search_units(normalize_text(pair[1].get("name") or "")))
                 ]
                 if exact_name_hits:
                     scored = exact_name_hits
@@ -1196,13 +1274,15 @@ class AgentToolExecutor:
             if not pol.get("enabled"):
                 policy_disabled = True
 
-        # 4-5. Hồ sơ công ty, chứng nhận & Q&A RAG (ngắt hoàn toàn khi thẻ chính sách đang tắt để không kéo nhầm QA đại lý như DT58)
+        # 4a. Địa chỉ công ty (tất định, an toàn cả khi khách hỏi gộp cùng chính sách đang tắt)
+        if any(k in norm for k in ("dia chi", "o dau", "tru so", "nha may")):
+            dia_chi = str(self.company_profile.get("dia_chi") or self.company_profile.get("headquarters") or "").strip()
+            if dia_chi:
+                parts.append(f"Địa chỉ công ty: {dia_chi}")
+                sources.append("company_address")
+
+        # 4b-5. Hồ sơ công ty, chứng nhận & Q&A RAG (ngắt khi thẻ chính sách đang tắt để không kéo nhầm QA đại lý như DT58)
         if not policy_disabled:
-            if any(k in norm for k in ("dia chi", "o dau", "tru so", "nha may")):
-                dia_chi = str(self.company_profile.get("dia_chi") or self.company_profile.get("headquarters") or "").strip()
-                if dia_chi:
-                    parts.append(f"Địa chỉ công ty: {dia_chi}")
-                    sources.append("company_address")
             if is_cert_question(norm):
                 cert_txt = answer_cert_question(norm, self.company_profile)
                 if cert_txt:
@@ -1277,7 +1357,15 @@ class AgentToolExecutor:
         out: dict[str, Any] = {"ok": True, "found": True, "facts": facts_text, "sources": sources[:4]}
         if policy_disabled:
             out["policy_disabled"] = True
-            out["note"] = "Chính sách này đang tắt; chỉ trả gọn phần chuyển nhân viên/Hotline, tuyệt đối không tự thêm cam kết."
+            if len(sources) > 1:
+                out["note"] = (
+                    "Giữ đầy đủ thông tin đã xác minh cho các phần khác; riêng phần chính sách đang tắt "
+                    "chỉ chuyển nhân viên/Hotline gọn gàng, tuyệt đối không tự thêm cam kết."
+                )
+            else:
+                out["note"] = (
+                    "Chính sách này đang tắt; chỉ trả gọn phần chuyển nhân viên/Hotline, tuyệt đối không tự thêm cam kết."
+                )
         return out
 
     def _tool_prepare_order_summary(self, args: dict[str, Any]) -> dict[str, Any]:
