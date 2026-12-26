@@ -554,3 +554,178 @@ def test_agent_core_compound_image_plus_quote_and_offline_image_request(image_en
     assert "18%" in live_res["reply"], live_res
     live_imgs = [c for c in live_res["cards"] if c.get("image_url")]
     assert len(live_imgs) == 1 and live_imgs[0]["sku"] == "KN-YDP70", live_res
+
+
+def test_zalo_send_photo_calls_api_and_validates_inputs(monkeypatch):
+    import asyncio
+    import app.zalo_bot as zb
+
+    called: list[tuple[str, dict[str, Any]]] = []
+
+    async def _fake_call_api(method: str, payload: dict[str, Any] | None = None, timeout: float = 10.0):
+        called.append((method, dict(payload or {})))
+        return {"ok": True, "result": {"message_id": "m_photo_1"}}
+
+    monkeypatch.setattr(zb, "call_api", _fake_call_api)
+
+    res = asyncio.run(
+        zb.send_photo(
+            "chat_99",
+            "https://bot.example.com/product-images/KN-YDP70?v=123",
+            "Yến chưng đường phèn 18% · 41.000đ",
+        )
+    )
+    assert res["ok"] is True
+    assert called == [
+        (
+            "sendPhoto",
+            {
+                "chat_id": "chat_99",
+                "photo": "https://bot.example.com/product-images/KN-YDP70?v=123",
+                "caption": "Yến chưng đường phèn 18% · 41.000đ",
+            },
+        )
+    ]
+
+    with pytest.raises(zb.ZaloBotError):
+        asyncio.run(zb.send_photo("", "https://bot.example.com/img.jpg"))
+    with pytest.raises(zb.ZaloBotError):
+        asyncio.run(zb.send_photo("chat_99", ""))
+
+
+def test_meta_webhook_sends_images_direct_and_debounced_and_skips_localhost(image_env, monkeypatch):
+    import asyncio
+
+    _, temp_db, _, _, _ = image_env
+    sent_calls: list[tuple[str, str, str]] = []
+
+    async def _fake_send_meta(recipient_id: str, reply_text: str = "", image_url: str = "") -> bool:
+        sent_calls.append((recipient_id, reply_text, image_url))
+        return True
+
+    async def _noop_typing(_rid: str) -> None:
+        return None
+
+    monkeypatch.setattr(main_mod, "_send_meta_message", _fake_send_meta)
+    monkeypatch.setattr(main_mod, "_send_meta_typing_on", _noop_typing)
+
+    # 1. Direct path with public HTTPS base URL -> sends text + 1 image
+    temp_db.save_session("fb_psid_img1", [], {}, ["KN-YDP70", "BJVD"], {})
+    payload = {
+        "object": "page",
+        "entry": [
+            {
+                "messaging": [
+                    {
+                        "sender": {"id": "psid_img1"},
+                        "message": {"mid": "mid_img_direct_1", "text": "có ảnh mẫu không em"},
+                    }
+                ]
+            }
+        ],
+    }
+    res_pub = asyncio.run(
+        main_mod._process_meta_webhook_body(payload, send_live=True, public_base_url="https://bot.example.com")
+    )
+    assert res_pub["processed"][0]["sent_to_meta"] is True
+    assert len(sent_calls) == 2
+    assert sent_calls[0][1] and not sent_calls[0][2]
+    assert sent_calls[1][2].startswith("https://bot.example.com/product-images/KN-YDP70?v=")
+
+    # 2. Localhost base URL -> sends text only, skips image push
+    sent_calls.clear()
+    payload["entry"][0]["messaging"][0]["message"]["mid"] = "mid_img_local_2"
+    asyncio.run(
+        main_mod._process_meta_webhook_body(payload, send_live=True, public_base_url="http://127.0.0.1:8000")
+    )
+    assert len(sent_calls) == 1 and sent_calls[0][2] == ""
+
+    # 3. Debounced path -> flushes and sends text + image
+    sent_calls.clear()
+    monkeypatch.setattr(cfg.settings, "meta_page_access_token", "fake_page_token")
+    monkeypatch.setattr(cfg.settings, "webhook_debounce_sec", 0.05)
+    monkeypatch.setattr(cfg.settings, "webhook_debounce_max_sec", 0.2)
+    payload["entry"][0]["messaging"][0]["message"]["mid"] = "mid_img_deb_3"
+
+    async def _run_debounced():
+        await main_mod._process_meta_webhook_body(
+            payload, send_live=True, public_base_url="https://bot.example.com"
+        )
+        await main_mod._webhook_debouncer.flush_all()
+
+    asyncio.run(_run_debounced())
+    assert len(sent_calls) == 2
+    assert sent_calls[1][2].startswith("https://bot.example.com/product-images/KN-YDP70?v=")
+
+
+def test_zalo_webhook_sends_photo_direct_and_debounced_and_isolates_photo_errors(image_env, monkeypatch):
+    import asyncio
+    from app.zalo_bot import ZaloBotError
+
+    _, temp_db, _, _, _ = image_env
+    text_calls: list[tuple[str, str]] = []
+    photo_calls: list[tuple[str, str, str]] = []
+    fail_photo = {"flag": False}
+
+    async def _fake_zalo_text(chat_id: str, text: str):
+        text_calls.append((chat_id, text))
+        return {"ok": True}
+
+    async def _fake_zalo_photo(chat_id: str, photo_url: str, caption: str = ""):
+        photo_calls.append((chat_id, photo_url, caption))
+        if fail_photo["flag"]:
+            raise ZaloBotError("photo_failed")
+        return {"ok": True}
+
+    monkeypatch.setattr(main_mod, "zalo_send_text", _fake_zalo_text)
+    monkeypatch.setattr(main_mod, "zalo_send_photo", _fake_zalo_photo)
+
+    temp_db.save_session("zalo_chat_img1", [], {}, ["KN-YDP70", "BJVD"], {})
+    upd = {
+        "event_name": "message.text.received",
+        "message": {
+            "message_id": "zm_img_1",
+            "chat": {"id": "chat_img1", "chat_type": "PRIVATE"},
+            "from": {"id": "chat_img1", "display_name": "Khách Zalo", "is_bot": False},
+            "text": "có ảnh mẫu không em",
+        },
+    }
+
+    # 1. Direct path with public HTTPS URL -> sends text + photo
+    res_ok = asyncio.run(
+        main_mod._process_zalo_update(upd, send_live=True, public_base_url="https://bot.example.com")
+    )
+    assert res_ok["sent_to_zalo"] is True
+    assert len(text_calls) == 1
+    assert len(photo_calls) == 1
+    assert photo_calls[0][1].startswith("https://bot.example.com/product-images/KN-YDP70?v=")
+
+    # 2. Photo error does NOT flip sent_to_zalo=False or raise
+    text_calls.clear()
+    photo_calls.clear()
+    fail_photo["flag"] = True
+    upd["message"]["message_id"] = "zm_img_2"
+    res_err = asyncio.run(
+        main_mod._process_zalo_update(upd, send_live=True, public_base_url="https://bot.example.com")
+    )
+    assert res_err["sent_to_zalo"] is True
+    assert len(text_calls) == 1 and len(photo_calls) == 1
+
+    # 3. Debounced Zalo path sends text + photo
+    text_calls.clear()
+    photo_calls.clear()
+    fail_photo["flag"] = False
+    monkeypatch.setattr(cfg.settings, "zalo_bot_token", "fake_zalo_token")
+    monkeypatch.setattr(cfg.settings, "webhook_debounce_sec", 0.05)
+    monkeypatch.setattr(cfg.settings, "webhook_debounce_max_sec", 0.2)
+    upd["message"]["message_id"] = "zm_img_3"
+
+    async def _run_zalo_deb():
+        await main_mod._process_zalo_update(
+            upd, send_live=True, public_base_url="https://bot.example.com"
+        )
+        await main_mod._webhook_debouncer.flush_all()
+
+    asyncio.run(_run_zalo_deb())
+    assert len(text_calls) == 1 and len(photo_calls) == 1
+    assert photo_calls[0][1].startswith("https://bot.example.com/product-images/KN-YDP70?v=")

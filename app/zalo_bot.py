@@ -85,6 +85,21 @@ async def send_text(chat_id: str, text: str) -> dict[str, Any]:
     return last
 
 
+async def send_photo(chat_id: str, photo_url: str, caption: str = "") -> dict[str, Any]:
+    """Gửi ảnh theo URL HTTPS công khai qua Zalo Bot Platform (/sendPhoto)."""
+    target = (chat_id or "").strip()
+    url = (photo_url or "").strip()
+    if not target:
+        raise ZaloBotError("Thiếu chat_id để gửi ảnh Zalo.")
+    if not url:
+        raise ZaloBotError("Thiếu URL ảnh để gửi Zalo.")
+    payload: dict[str, Any] = {"chat_id": target, "photo": url}
+    clean_caption = (caption or "").strip()[:MAX_TEXT_LEN]
+    if clean_caption:
+        payload["caption"] = clean_caption
+    return await call_api("sendPhoto", payload)
+
+
 def split_text(text: str) -> list[str]:
     remaining = (text or "").strip()
     if not remaining:

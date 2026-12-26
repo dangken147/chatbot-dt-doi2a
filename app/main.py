@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 import sys
 import time
@@ -85,10 +86,13 @@ from app.zalo_bot import (
     get_me as zalo_get_me,
     normalize_update,
     safe_bot_name,
+    send_photo as zalo_send_photo,
     send_text as zalo_send_text,
     set_webhook as zalo_set_webhook,
     verify_webhook_secret,
 )
+
+logger = logging.getLogger(__name__)
 
 # Đảm bảo console Windows xuất tiếng Việt UTF-8 không lỗi
 if hasattr(sys.stdout, "reconfigure"):
@@ -2170,13 +2174,68 @@ async def _send_meta_typing_on(recipient_id: str) -> None:
         pass
 
 
-async def _send_meta_message(recipient_id: str, reply_text: str) -> bool:
+_LOCAL_WEBHOOK_HOSTS = frozenset({"127.0.0.1", "localhost", "0.0.0.0", "::1", "testserver"})
+
+
+def _extract_public_base_url(request: Request) -> str:
+    """Suy ra origin công khai (hỗ trợ Cloudflare Tunnel / reverse proxy) để Messenger & Zalo tải được ảnh sản phẩm."""
+    public_base_url = str(request.base_url).rstrip("/")
+    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",", 1)[0].strip()
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
+    if not forwarded_proto:
+        forwarded_proto = (
+            "https"
+            if request.headers.get("cf-ray")
+            or '"scheme":"https"' in request.headers.get("cf-visitor", "")
+            else request.url.scheme
+        )
+    if forwarded_host:
+        return f"{forwarded_proto}://{forwarded_host}".rstrip("/")
+    if forwarded_proto != request.url.scheme:
+        return f"{forwarded_proto}://{request.url.netloc}".rstrip("/")
+    return public_base_url
+
+
+def _resolve_public_image_urls(
+    cards: list[dict[str, Any]] | None, public_base_url: str
+) -> list[tuple[dict[str, Any], str]]:
+    """Lọc tối đa 3 thẻ có ảnh và ghép thành URL tuyệt đối công khai (bỏ qua localhost/loopback)."""
+    base = (public_base_url or "").strip().rstrip("/")
+    if not base:
+        return []
+    parsed = urlparse(base)
+    host = (parsed.hostname or "").strip().lower()
+    if parsed.scheme not in {"http", "https"} or not host or host in _LOCAL_WEBHOOK_HOSTS:
+        return []
+    resolved: list[tuple[dict[str, Any], str]] = []
+    for card in (cards or []):
+        if not isinstance(card, dict):
+            continue
+        raw_url = str(card.get("image_url") or "").strip()
+        if not raw_url:
+            continue
+        if raw_url.startswith(("http://", "https://")):
+            full_url = raw_url
+        else:
+            full_url = f"{base}/{raw_url.lstrip('/')}"
+        resolved.append((card, full_url))
+        if len(resolved) >= 3:
+            break
+    return resolved
+
+
+async def _send_meta_message(recipient_id: str, reply_text: str = "", image_url: str = "") -> bool:
     """Bắn HTTP POST về Graph API /me/messages nếu đã cấu hình META_PAGE_ACCESS_TOKEN."""
     if not settings.meta_page_access_token:
         return False
     url = "https://graph.facebook.com/v21.0/me/messages"
     params = {"access_token": settings.meta_page_access_token}
-    payload = {"recipient": {"id": recipient_id}, "message": {"text": reply_text}}
+    message: dict[str, Any]
+    if image_url:
+        message = {"attachment": {"type": "image", "payload": {"url": image_url, "is_reusable": True}}}
+    else:
+        message = {"text": reply_text}
+    payload = {"recipient": {"id": recipient_id}, "message": message}
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(url, params=params, json=payload)
@@ -2185,7 +2244,46 @@ async def _send_meta_message(recipient_id: str, reply_text: str) -> bool:
         return False
 
 
-async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = True) -> dict[str, Any]:
+async def _send_meta_reply_with_images(
+    recipient_id: str,
+    reply_text: str,
+    cards: list[dict[str, Any]] | None,
+    public_base_url: str,
+) -> bool:
+    """Gửi tin nhắn chữ trước, sau đó gửi tối đa 3 ảnh sản phẩm (lỗi từng ảnh không hủy kết quả gửi chữ)."""
+    sent_text = await _send_meta_message(recipient_id, reply_text) if reply_text else False
+    if sent_text:
+        for _card, full_url in _resolve_public_image_urls(cards, public_base_url):
+            try:
+                ok_img = await _send_meta_message(recipient_id, image_url=full_url)
+                if not ok_img:
+                    logger.warning("Meta image attachment send returned non-200 for recipient %s", recipient_id)
+            except Exception:
+                logger.warning("Meta image attachment send failed for recipient %s", recipient_id)
+    return sent_text
+
+
+async def _send_zalo_reply_with_images(
+    chat_id: str,
+    reply_text: str,
+    cards: list[dict[str, Any]] | None,
+    public_base_url: str,
+) -> None:
+    """Gửi chữ qua Zalo trước, rồi gửi tối đa 3 ảnh qua sendPhoto (lỗi ảnh được cô lập)."""
+    await zalo_send_text(chat_id, reply_text)
+    for card, full_url in _resolve_public_image_urls(cards, public_base_url):
+        name = str(card.get("name") or card.get("sku") or "").strip()
+        price = str(card.get("price_formatted") or card.get("price_display") or "").strip()
+        caption = f"{name} · {price}" if (name and price) else name
+        try:
+            await zalo_send_photo(chat_id, full_url, caption)
+        except ZaloBotError as exc:
+            logger.warning("Zalo sendPhoto failed for chat %s: %s", chat_id, exc)
+
+
+async def _process_meta_webhook_body(
+    body: dict[str, Any], send_live: bool = True, public_base_url: str = ""
+) -> dict[str, Any]:
     processed: list[dict[str, Any]] = []
     skipped_echo = 0
     skipped_duplicate = 0
@@ -2245,6 +2343,7 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
                     merged_sticker: bool,
                     _sid: str = sender_id,
                     _uid: str = fb_user_id,
+                    _base_url: str = public_base_url,
                 ) -> None:
                     # Kiểm tra lại human takeover ngay lúc timer nổ để không cướp lời nhân viên
                     if db.get_conversation_mode(_uid) == "human":
@@ -2259,7 +2358,9 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
                         is_sticker=merged_sticker,
                     )
                     if r_deb.get("reply"):
-                        await _send_meta_message(_sid, r_deb["reply"])
+                        await _send_meta_reply_with_images(
+                            _sid, r_deb["reply"], r_deb.get("cards"), _base_url
+                        )
 
                 is_new_bucket = await _webhook_debouncer.enqueue(
                     fb_user_id,
@@ -2290,7 +2391,13 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
                 image_urls=image_urls or None,
                 is_sticker=is_sticker,
             )
-            sent_to_meta = await _send_meta_message(sender_id, res["reply"]) if send_live else False
+            sent_to_meta = (
+                await _send_meta_reply_with_images(
+                    sender_id, res["reply"], res.get("cards"), public_base_url
+                )
+                if send_live
+                else False
+            )
             processed.append(
                 {
                     "sender_id": sender_id,
@@ -2332,10 +2439,11 @@ async def meta_webhook_receive(request: Request, background_tasks: BackgroundTas
         body = json.loads(raw_body.decode("utf-8"))
     except Exception:
         raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ") from None
+    public_base_url = _extract_public_base_url(request)
     if settings.has_meta_token:
-        background_tasks.add_task(_process_meta_webhook_body, body, True)
+        background_tasks.add_task(_process_meta_webhook_body, body, True, public_base_url)
         return {"status": "EVENT_RECEIVED", "queued": True}
-    return await _process_meta_webhook_body(body, send_live=True)
+    return await _process_meta_webhook_body(body, send_live=True, public_base_url=public_base_url)
 
 
 @app.post("/api/webhook/simulate")
@@ -2376,7 +2484,9 @@ async def api_webhook_simulate(req: WebhookSimulateRequest) -> dict[str, Any]:
 # =========================================================================
 # ZALO BOT WEBHOOK (bot-api.zaloplatforms.com)
 # =========================================================================
-async def _process_zalo_update(body: dict[str, Any], send_live: bool = True) -> dict[str, Any] | None:
+async def _process_zalo_update(
+    body: dict[str, Any], send_live: bool = True, public_base_url: str = ""
+) -> dict[str, Any] | None:
     upd = normalize_update(body)
     if upd["is_bot"] or not upd["supported"]:
         return None
@@ -2415,6 +2525,7 @@ async def _process_zalo_update(body: dict[str, Any], send_live: bool = True) -> 
             _cid: str = chat_id,
             _uid: str = user_id,
             _dname: str = upd["display_name"],
+            _base_url: str = public_base_url,
         ) -> None:
             if db.get_conversation_mode(_uid) == "human":
                 inbound_label = merged_text or "[Khách gửi hình ảnh]"
@@ -2429,7 +2540,9 @@ async def _process_zalo_update(body: dict[str, Any], send_live: bool = True) -> 
             )
             if r_deb.get("reply"):
                 try:
-                    await zalo_send_text(_cid, r_deb["reply"])
+                    await _send_zalo_reply_with_images(
+                        _cid, r_deb["reply"], r_deb.get("cards"), _base_url
+                    )
                 except ZaloBotError:
                     pass
 
@@ -2463,7 +2576,9 @@ async def _process_zalo_update(body: dict[str, Any], send_live: bool = True) -> 
     send_error = ""
     if send_live:
         try:
-            await zalo_send_text(chat_id, res["reply"])
+            await _send_zalo_reply_with_images(
+                chat_id, res["reply"], res.get("cards"), public_base_url
+            )
             sent_to_zalo = True
         except ZaloBotError as exc:
             send_error = str(exc)
@@ -2481,7 +2596,9 @@ async def _process_zalo_update(body: dict[str, Any], send_live: bool = True) -> 
     }
 
 
-async def _process_zalo_body(body: Any, send_live: bool = True) -> dict[str, Any]:
+async def _process_zalo_body(
+    body: Any, send_live: bool = True, public_base_url: str = ""
+) -> dict[str, Any]:
     updates: list[Any]
     if isinstance(body, list):
         updates = body
@@ -2498,7 +2615,7 @@ async def _process_zalo_body(body: Any, send_live: bool = True) -> dict[str, Any
         if not isinstance(upd, dict):
             skipped += 1
             continue
-        item = await _process_zalo_update(upd, send_live=send_live)
+        item = await _process_zalo_update(upd, send_live=send_live, public_base_url=public_base_url)
         if item is None:
             skipped += 1
         else:
@@ -2526,10 +2643,11 @@ async def zalo_webhook_receive(request: Request, background_tasks: BackgroundTas
         body = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ") from None
+    public_base_url = _extract_public_base_url(request)
     if settings.has_zalo_bot_config:
-        background_tasks.add_task(_process_zalo_body, body, True)
+        background_tasks.add_task(_process_zalo_body, body, True, public_base_url)
         return {"status": "EVENT_RECEIVED", "queued": True}
-    return await _process_zalo_body(body, send_live=True)
+    return await _process_zalo_body(body, send_live=True, public_base_url=public_base_url)
 
 
 @app.post("/api/webhook/zalo/simulate")
