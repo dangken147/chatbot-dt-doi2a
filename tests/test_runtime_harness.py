@@ -210,3 +210,109 @@ def test_turn_trace_persisted_masks_phone_caps_4kb_and_handles_corrupt_json(
         conn.execute("UPDATE chat_messages SET trace_json = '{bad json' WHERE id = ?", (msg_id,))
     assert db.get_conversation_messages("u_trace")[-1]["trace"] == {}
 
+
+def test_minimal_offline_fallback_handles_wholesale_pkd_and_disabled_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_core.settings, "llm_mode", "offline")
+    db = _setup_db(tmp_path)
+    db.upsert_qa(
+        {
+            "id": "DT58",
+            "category": "chinh_sach_dai_ly",
+            "question": "Chính sách phân phối và đổi trả hàng lỗi cho đại lý",
+            "exact_keywords": "doi tra|hang loi|bi loi",
+            "answer": "Có, hệ thống phân phối được thiết kế đồng bộ, đảm bảo giao hàng nhanh chóng, an toàn và cam kết chất lượng 100% trên từng lô hàng.",
+            "is_trap": 0,
+        }
+    )
+    identity = {"brand_name": "DT Food — DT Group", "hotline": "0833 83 11 83", "email": "info@dtvietnam.com"}
+    profile = {
+        "company_name": "DT Group",
+        "lien_he": {"hotline": "0833 83 11 83", "pkd_si": "0833.41.6868", "email": "info@dtvietnam.com"},
+    }
+    policies_cfg = {
+        "policies": {
+            "doi_tra": {
+                "enabled": False,
+                "title": "Đổi trả & Hoàn tiền",
+                "content": "Đổi trả trong 7 ngày",
+            },
+            "van_chuyen": {
+                "enabled": True,
+                "title": "Vận chuyển & Giao hàng",
+                "content": "Thời gian giao hàng tiêu chuẩn từ 3-5 ngày làm việc tùy khu vực.",
+            },
+        }
+    }
+    core = AgentCore()
+
+    # 1. Wholesale inquiry in offline mode -> PKD 0833.41.6868 + support ticket
+    s1 = db.get_session("u_off_1")
+    s1.setdefault("order_state", {})["turn_id"] = 1
+    r1 = asyncio.run(
+        core.run_turn(
+            raw_text="Anh lấy sỉ 20 lốc yến báo giá giúp anh",
+            user_id="u_off_1",
+            channel="messenger",
+            session=s1,
+            db=db,
+            identity=identity,
+            company_profile=profile,
+            promotions={"sku_promos": []},
+            policies_cfg=policies_cfg,
+            products=db.get_all_products(),
+            qa_list=db.get_all_qa(),
+        )
+    )
+    assert r1["mode_used"] == "offline_minimal"
+    assert r1["matched_level"] == "offline_wholesale_pkd"
+    assert "0833.41.6868" in r1["reply"]
+    assert "Phòng Kinh Doanh" in r1["reply"]
+    assert r1["support_saved"] is not None
+
+    # 2. Disabled doi_tra policy -> clean handoff, NEVER leaks DT58 "cam kết chất lượng 100%"
+    s2 = db.get_session("u_off_2")
+    s2.setdefault("order_state", {})["turn_id"] = 1
+    r2 = asyncio.run(
+        core.run_turn(
+            raw_text="Nhận hàng bị lỗi bên mình có đổi trả không?",
+            user_id="u_off_2",
+            channel="messenger",
+            session=s2,
+            db=db,
+            identity=identity,
+            company_profile=profile,
+            promotions={"sku_promos": []},
+            policies_cfg=policies_cfg,
+            products=db.get_all_products(),
+            qa_list=db.get_all_qa(),
+        )
+    )
+    assert r2["intent"] == "policy_doi_tra"
+    assert r2["matched_level"] == "offline_policy"
+    assert "cam kết chất lượng 100%" not in r2["reply"].lower()
+    assert "0833 83 11 83" in r2["reply"]
+
+    # 3. Enabled van_chuyen policy -> returns configured shipping policy text
+    s3 = db.get_session("u_off_3")
+    s3.setdefault("order_state", {})["turn_id"] = 1
+    r3 = asyncio.run(
+        core.run_turn(
+            raw_text="Phí ship giao hàng bao lâu vậy em?",
+            user_id="u_off_3",
+            channel="messenger",
+            session=s3,
+            db=db,
+            identity=identity,
+            company_profile=profile,
+            promotions={"sku_promos": []},
+            policies_cfg=policies_cfg,
+            products=db.get_all_products(),
+            qa_list=db.get_all_qa(),
+        )
+    )
+    assert r3["intent"] == "policy_van_chuyen"
+    assert r3["matched_level"] == "offline_policy"
+    assert "3-5 ngày" in r3["reply"]
+

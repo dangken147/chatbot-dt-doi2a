@@ -12,6 +12,11 @@ from urllib.parse import urlparse
 from app.agent_tools import AGENT_TOOL_SCHEMAS, AgentToolExecutor, _sanitize_copy
 from app.config import settings
 from app.database import Database, _mask_trace_phones
+from app.guardrails import (
+    detect_policy_query,
+    is_b2b_partnership_inquiry,
+    is_wholesale_context,
+)
 from app.llm_client import (
     UNSAFE_MEDICAL_PHRASES,
     call_openai_with_tools,
@@ -552,6 +557,48 @@ def _minimal_offline_fallback(
                 "support_saved": None,
                 "tool_calls_log": [],
             })
+
+    # 2b. Khách hỏi giá sỉ / chiết khấu đại lý -> định tuyến thẳng Phòng Kinh Doanh (PKD) + tạo support ticket
+    if norm and (is_wholesale_context(norm) or is_b2b_partnership_inquiry(norm)):
+        esc_res = executor.execute(
+            "escalate_to_human",
+            {"reason": f"Khách hỏi sỉ/đại lý (offline): {raw_text[:120]}"},
+        )
+        return _with_trace({
+            "reply": str(esc_res.get("message") or executor.fallback_render or ""),
+            "intent": "handoff",
+            "matched_level": "offline_wholesale_pkd",
+            "mode_used": "offline_minimal",
+            "cards": [],
+            "order_saved": None,
+            "support_saved": executor.support_saved,
+            "tool_calls_log": ["escalate_to_human"],
+        })
+
+    # 2c. Chính sách cửa hàng (bật -> trích nội dung; tắt -> handoff gọn, KHÔNG rơi xuống Q&A tránh rò DT58)
+    if norm:
+        pol = detect_policy_query(raw_text, norm, executor.policies_cfg, identity)
+        if pol:
+            pol_reply = _sanitize_copy(
+                str(
+                    pol.get("reply")
+                    or pol.get("draft")
+                    or pol.get("excerpt")
+                    or pol.get("content")
+                    or ""
+                ).strip()
+            )
+            if pol_reply:
+                return _with_trace({
+                    "reply": pol_reply,
+                    "intent": f"policy_{pol.get('key') or 'general'}",
+                    "matched_level": "offline_policy",
+                    "mode_used": "offline_minimal",
+                    "cards": [],
+                    "order_saved": None,
+                    "support_saved": None,
+                    "tool_calls_log": [],
+                })
 
     # 3. Tra khớp trực tiếp exact_keywords trong kho Q&A (bỏ câu bẫy)
     if norm:
