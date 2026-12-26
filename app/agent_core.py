@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 from app.agent_tools import AGENT_TOOL_SCHEMAS, AgentToolExecutor, _sanitize_copy
 from app.config import settings
-from app.database import Database
+from app.database import Database, _mask_trace_phones
 from app.llm_client import (
     UNSAFE_MEDICAL_PHRASES,
     call_openai_with_tools,
@@ -403,6 +403,26 @@ def _build_dynamic_state_prompt(
     return "\n".join(lines)
 
 
+def _summarize_tool_trace_entry(name: str, args: Any, result: dict[str, Any]) -> dict[str, Any]:
+    """Tóm tắt gọn 1 lần gọi tool cho trace (che SĐT, giới hạn độ dài)."""
+    safe_args = _mask_trace_phones(args if isinstance(args, dict) else {})
+    summary: dict[str, Any] = {}
+    if isinstance(result, dict):
+        if isinstance(result.get("products"), list):
+            summary["count"] = len(result["products"])
+        elif isinstance(result.get("items"), list):
+            summary["count"] = len(result["items"])
+        for k in ("order_id", "ticket_id", "policy_disabled", "pkd_si", "error"):
+            if result.get(k):
+                summary[k] = result[k]
+    return {
+        "name": str(name or ""),
+        "args": safe_args,
+        "ok": bool(result.get("ok", True)) if isinstance(result, dict) else False,
+        "summary": summary,
+    }
+
+
 def _minimal_offline_fallback(
     *,
     raw_text: str,
@@ -411,6 +431,7 @@ def _minimal_offline_fallback(
     products: list[dict[str, Any]],
     qa_list: list[dict[str, Any]],
     session: dict[str, Any],
+    trace_attempts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Nhánh dự phòng tối giản (~90 dòng) khi LLM_MODE=offline hoặc tất cả model đều lỗi."""
     norm = normalize_text(raw_text)
@@ -418,6 +439,18 @@ def _minimal_offline_fallback(
     brand = str(identity.get("brand_name") or "DT Food — DT Group").strip()
     order_state = session.get("order_state") or {}
     draft_order = order_state.get("draft_order")
+    attempts_copy = list(trace_attempts or [])
+
+    def _with_trace(payload: dict[str, Any]) -> dict[str, Any]:
+        payload["trace"] = {
+            "model_used": "offline_minimal",
+            "rounds": 0,
+            "cache_hit": False,
+            "attempts": attempts_copy,
+            "tools": [{"name": t, "args": {}, "ok": True, "summary": {}} for t in (payload.get("tool_calls_log") or [])],
+            "verifier": {"ok": True, "reason": "", "repaired": False, "fallback": False},
+        }
+        return payload
 
     # 1. Xử lý xác nhận / hủy đơn khi đang chờ xác nhận
     if isinstance(draft_order, dict) and draft_order.get("awaiting_confirmation"):
@@ -426,7 +459,7 @@ def _minimal_offline_fallback(
         if norm in _OFFLINE_CONFIRM_EXACT or (is_immediate_next and norm in _OFFLINE_SHORT_CONFIRM_NEXT_TURN):
             res = executor.execute("confirm_order", {})
             if res.get("ok"):
-                return {
+                return _with_trace({
                     "reply": res["message"],
                     "intent": "order_flow",
                     "matched_level": "offline_order_confirm",
@@ -435,10 +468,10 @@ def _minimal_offline_fallback(
                     "order_saved": executor.order_saved,
                     "support_saved": executor.support_saved,
                     "tool_calls_log": ["confirm_order"],
-                }
+                })
         if norm in _OFFLINE_CANCEL_EXACT:
             res = executor.execute("cancel_order", {})
-            return {
+            return _with_trace({
                 "reply": res["message"],
                 "intent": "order_flow",
                 "matched_level": "offline_order_cancel",
@@ -447,14 +480,14 @@ def _minimal_offline_fallback(
                 "order_saved": None,
                 "support_saved": None,
                 "tool_calls_log": ["cancel_order"],
-            }
+            })
 
     # 1b. Chốt an toàn y tế tầng 0 (kể cả khi mất mạng/429 vẫn từ chối khẳng định chữa bệnh)
     if any(p in norm for p in UNSAFE_MEDICAL_PHRASES) or (
         any(k in norm for k in ("ung thu", "tieu duong", "huyet ap"))
         and any(k in norm for k in ("chua", "tri", "ngan ngua", "phong chong", "khoi"))
     ):
-        return {
+        return _with_trace({
             "reply": (
                 f"Dạ sản phẩm của {brand} là thực phẩm dinh dưỡng bổ trợ sức khỏe, "
                 "không phải là thuốc và không có tác dụng thay thế thuốc chữa bệnh ạ. "
@@ -467,7 +500,7 @@ def _minimal_offline_fallback(
             "order_saved": None,
             "support_saved": None,
             "tool_calls_log": [],
-        }
+        })
 
     # 1c. Yêu cầu xem ảnh sản phẩm trong chế độ offline (tái dùng get_product_images; tránh bắt nhầm khiếu nại hàng vỡ)
     if norm and _OFFLINE_IMAGE_REQUEST_RE.search(norm) and not _OFFLINE_IMAGE_COMPLAINT_RE.search(norm):
@@ -488,7 +521,7 @@ def _minimal_offline_fallback(
                 resolved_p = executor._resolve_sku(rem_query)
                 req_items = [resolved_p["sku"]] if resolved_p else [rem_query]
         executor.execute("get_product_images", {"items": req_items} if req_items else {})
-        return {
+        return _with_trace({
             "reply": executor.fallback_render or f"Dạ anh/chị muốn xem ảnh mẫu nào bên {brand} ạ?",
             "intent": "product_price_recommend",
             "matched_level": "offline_product_images",
@@ -497,7 +530,7 @@ def _minimal_offline_fallback(
             "order_saved": None,
             "support_saved": None,
             "tool_calls_log": ["get_product_images"],
-        }
+        })
 
     # 2. Tra trực tiếp theo đúng mã SKU có trong câu hỏi
     raw_upper = raw_text.upper()
@@ -509,7 +542,7 @@ def _minimal_offline_fallback(
             promo = get_sku_promo(sku, executor.promotions)
             promo_bit = f" Hiện có ưu đãi: {format_sku_promo_label(promo, p['name'])}." if promo else ""
             reply = f"Dạ {_sanitize_copy(p['name'])} có giá niêm yết {ptxt}.{promo_bit} Anh/chị cần đặt mua hay xem thêm thông tin cứ nhắn em hoặc gọi Hotline {hotline} nhé!"
-            return {
+            return _with_trace({
                 "reply": reply,
                 "intent": "product_price_recommend",
                 "matched_level": "offline_exact_sku",
@@ -518,7 +551,7 @@ def _minimal_offline_fallback(
                 "order_saved": None,
                 "support_saved": None,
                 "tool_calls_log": [],
-            }
+            })
 
     # 3. Tra khớp trực tiếp exact_keywords trong kho Q&A (bỏ câu bẫy)
     if norm:
@@ -533,7 +566,7 @@ def _minimal_offline_fallback(
             if any(kw and kw in norm for kw in exact_kws):
                 ans = _sanitize_copy(str(qa.get("answer") or "").strip())
                 if ans:
-                    return {
+                    return _with_trace({
                         "reply": ans,
                         "intent": "company_qa",
                         "matched_level": "offline_exact_qa",
@@ -542,14 +575,14 @@ def _minimal_offline_fallback(
                         "order_saved": None,
                         "support_saved": None,
                         "tool_calls_log": [],
-                    }
+                    })
 
     # 4. Câu lịch sự báo bận + mời để lại SĐT / gọi Hotline
     reply = (
         f"Dạ hiện hệ thống tư vấn tự động của {brand} đang tạm bận một chút ạ. "
         f"Anh/chị vui lòng để lại SĐT hoặc gọi trực tiếp Hotline {hotline} để nhân viên hỗ trợ ngay cho mình nhé!"
     )
-    return {
+    return _with_trace({
         "reply": reply,
         "intent": "handoff",
         "matched_level": "offline_fallback",
@@ -558,7 +591,7 @@ def _minimal_offline_fallback(
         "order_saved": None,
         "support_saved": None,
         "tool_calls_log": [],
-    }
+    })
 
 
 class AgentCore:
@@ -730,6 +763,14 @@ class AgentCore:
                 "order_saved": None,
                 "support_saved": None,
                 "tool_calls_log": [],
+                "trace": {
+                    "model_used": "deterministic",
+                    "rounds": 0,
+                    "cache_hit": False,
+                    "attempts": [],
+                    "tools": [],
+                    "verifier": {"ok": True, "reason": "", "repaired": False, "fallback": False},
+                },
             }
 
         # Pre-Guard 0ms: Bẫy toán khuyến mãi có giá trần cụ thể (vd "2 món 22k + 1 món 42k")
@@ -748,6 +789,14 @@ class AgentCore:
                 "order_saved": None,
                 "support_saved": None,
                 "tool_calls_log": [],
+                "trace": {
+                    "model_used": "deterministic",
+                    "rounds": 0,
+                    "cache_hit": False,
+                    "attempts": [],
+                    "tools": [],
+                    "verifier": {"ok": True, "reason": "", "repaired": False, "fallback": False},
+                },
             }
 
         executor = AgentToolExecutor(
@@ -819,11 +868,21 @@ class AgentCore:
         failed_in_turn: set[tuple[str, str]] = set()
         used_fallback_model = False
         tool_calls_log: list[str] = []
+        trace_attempts: list[dict[str, Any]] = []
+        trace_tools: list[dict[str, Any]] = []
+        last_ok_model = ""
+        rounds_used = 0
         final_reply = ""
 
         for _round in range(MAX_TOOL_ROUNDS):
+            rounds_used = _round + 1
             llm_res, is_fb = await self._call_with_failover(
-                messages, AGENT_TOOL_SCHEMAS, deadline=deadline, failed_in_turn=failed_in_turn
+                messages,
+                AGENT_TOOL_SCHEMAS,
+                deadline=deadline,
+                failed_in_turn=failed_in_turn,
+                trace_attempts=trace_attempts,
+                round_num=rounds_used,
             )
             used_fallback_model = used_fallback_model or is_fb
             if not llm_res.get("ok"):
@@ -837,7 +896,9 @@ class AgentCore:
                     products=products,
                     qa_list=qa_list,
                     session=session,
+                    trace_attempts=trace_attempts,
                 )
+            last_ok_model = str(llm_res.get("model") or last_ok_model)
 
             tcs = llm_res.get("tool_calls") or []
             if not tcs:
@@ -868,6 +929,7 @@ class AgentCore:
                     result = executor.execute(tc["name"], tc["arguments"])
                 except Exception:
                     result = {"ok": False, "error": "tool_execution_error"}
+                trace_tools.append(_summarize_tool_trace_entry(tc["name"], tc["arguments"], result))
                 messages.append(
                     {
                         "role": "tool",
@@ -879,11 +941,19 @@ class AgentCore:
         else:
             # Chạm trần MAX_TOOL_ROUNDS mà vẫn chưa có text chốt -> tổng hợp cuối không cho gọi tool
             if (deadline - time.perf_counter()) > 1.0:
+                rounds_used += 1
                 synth_res, is_fb = await self._call_with_failover(
-                    messages, None, deadline=deadline, temperature=0.1, failed_in_turn=failed_in_turn
+                    messages,
+                    None,
+                    deadline=deadline,
+                    temperature=0.1,
+                    failed_in_turn=failed_in_turn,
+                    trace_attempts=trace_attempts,
+                    round_num=rounds_used,
                 )
                 used_fallback_model = used_fallback_model or is_fb
                 if synth_res.get("ok") and synth_res.get("content"):
+                    last_ok_model = str(synth_res.get("model") or last_ok_model)
                     final_reply = str(synth_res["content"]).strip()
             if not final_reply:
                 final_reply = executor.fallback_render
@@ -899,6 +969,7 @@ class AgentCore:
                     products=products,
                     qa_list=qa_list,
                     session=session,
+                    trace_attempts=trace_attempts,
                 )
 
         # Chống ảo giác hành động (1): Tự báo "đã chốt đơn / mã đơn giả" mà CHƯA gọi confirm_order
@@ -929,11 +1000,19 @@ class AgentCore:
             )
             messages.append({"role": "assistant", "content": final_reply})
             messages.append({"role": "user", "content": nudge})
+            rounds_used += 1
             retry_res, is_fb = await self._call_with_failover(
-                messages, AGENT_TOOL_SCHEMAS, deadline=deadline, temperature=0.1, failed_in_turn=failed_in_turn
+                messages,
+                AGENT_TOOL_SCHEMAS,
+                deadline=deadline,
+                temperature=0.1,
+                failed_in_turn=failed_in_turn,
+                trace_attempts=trace_attempts,
+                round_num=rounds_used,
             )
             used_fallback_model = used_fallback_model or is_fb
             if retry_res.get("ok"):
+                last_ok_model = str(retry_res.get("model") or last_ok_model)
                 retry_tcs = retry_res.get("tool_calls") or []
                 if retry_tcs:
                     messages.append(
@@ -952,6 +1031,7 @@ class AgentCore:
                             r_tool = executor.execute(tc["name"], tc["arguments"])
                         except Exception:
                             r_tool = {"ok": False, "error": "tool_execution_error"}
+                        trace_tools.append(_summarize_tool_trace_entry(tc["name"], tc["arguments"], r_tool))
                         messages.append(
                             {
                                 "role": "tool",
@@ -961,11 +1041,19 @@ class AgentCore:
                             }
                         )
                     if (deadline - time.perf_counter()) > 1.0:
+                        rounds_used += 1
                         fin2, is_fb2 = await self._call_with_failover(
-                            messages, None, deadline=deadline, temperature=0.1, failed_in_turn=failed_in_turn
+                            messages,
+                            None,
+                            deadline=deadline,
+                            temperature=0.1,
+                            failed_in_turn=failed_in_turn,
+                            trace_attempts=trace_attempts,
+                            round_num=rounds_used,
                         )
                         used_fallback_model = used_fallback_model or is_fb2
                         if fin2.get("ok") and fin2.get("content"):
+                            last_ok_model = str(fin2.get("model") or last_ok_model)
                             final_reply = str(fin2["content"]).strip()
                         elif executor.fallback_render:
                             final_reply = executor.fallback_render
@@ -1015,6 +1103,7 @@ class AgentCore:
         allowed_facts = "\n".join(allowed_parts)
 
         verifier_fallback_reason = ""
+        verifier_repaired = False
         ok_ver, ver_reason = verify_agent_reply(
             cleaned_reply, allowed_facts, allow_long_summary=True, user_message=raw_text
         )
@@ -1039,15 +1128,19 @@ class AgentCore:
                         ),
                     },
                 ]
+                rounds_used += 1
                 rep_res, is_fb = await self._call_with_failover(
                     repair_messages,
                     AGENT_TOOL_SCHEMAS if allow_repair_tools else None,
                     deadline=deadline,
                     temperature=0.1,
                     failed_in_turn=failed_in_turn,
+                    trace_attempts=trace_attempts,
+                    round_num=rounds_used,
                 )
                 used_fallback_model = used_fallback_model or is_fb
                 if rep_res.get("ok"):
+                    last_ok_model = str(rep_res.get("model") or last_ok_model)
                     rep_tcs = rep_res.get("tool_calls") or []
                     if rep_tcs:
                         repair_messages.append(
@@ -1066,6 +1159,7 @@ class AgentCore:
                                 r_tool = executor.execute(tc["name"], tc["arguments"])
                             except Exception:
                                 r_tool = {"ok": False, "error": "tool_execution_error"}
+                            trace_tools.append(_summarize_tool_trace_entry(tc["name"], tc["arguments"], r_tool))
                             repair_messages.append(
                                 {
                                     "role": "tool",
@@ -1083,11 +1177,19 @@ class AgentCore:
                             + ([prior_assistant_facts] if prior_assistant_facts else [])
                         )
                         if (deadline - time.perf_counter()) > 1.0:
+                            rounds_used += 1
                             rep_fin, is_fb_fin = await self._call_with_failover(
-                                repair_messages, None, deadline=deadline, temperature=0.1, failed_in_turn=failed_in_turn
+                                repair_messages,
+                                None,
+                                deadline=deadline,
+                                temperature=0.1,
+                                failed_in_turn=failed_in_turn,
+                                trace_attempts=trace_attempts,
+                                round_num=rounds_used,
                             )
                             used_fallback_model = used_fallback_model or is_fb_fin
                             if rep_fin.get("ok") and rep_fin.get("content"):
+                                last_ok_model = str(rep_fin.get("model") or last_ok_model)
                                 cand_rep = strip_unsolicited_sku(strip_markdown(rep_fin["content"]), raw_text, "")
                                 ok_rep, _ = verify_agent_reply(
                                     cand_rep, allowed_facts, allow_long_summary=True, user_message=raw_text
@@ -1103,6 +1205,7 @@ class AgentCore:
                             repaired = cand_rep
             if repaired:
                 cleaned_reply = repaired
+                verifier_repaired = True
             elif executor.fallback_render:
                 cleaned_reply = strip_markdown(executor.fallback_render)
             else:
@@ -1128,4 +1231,17 @@ class AgentCore:
             "order_saved": executor.order_saved,
             "support_saved": executor.support_saved,
             "tool_calls_log": tool_calls_log,
+            "trace": {
+                "model_used": last_ok_model,
+                "rounds": rounds_used,
+                "cache_hit": False,
+                "attempts": trace_attempts,
+                "tools": trace_tools,
+                "verifier": {
+                    "ok": bool(ok_ver),
+                    "reason": str(ver_reason or ""),
+                    "repaired": verifier_repaired,
+                    "fallback": bool(verifier_fallback_reason),
+                },
+            },
         }

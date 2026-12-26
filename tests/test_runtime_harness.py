@@ -9,8 +9,10 @@ from typing import Any
 
 import pytest
 
-from app import agent_core
+from app import agent_core, database
 from app.agent_core import AgentCore
+from app.database import Database
+from tests.test_agent_core import _run_turn, _setup_db
 from tests.test_qa_9_bugs_fix import _configure_fpt_primary_groq_backup
 
 
@@ -97,3 +99,114 @@ def test_get_agent_circuit_status_and_reset_clears_all_state(
     assert reset_st["state"] == "closed"
     assert reset_st["consecutive_failures"] == 0
     assert reset_st["cooldown_remaining_sec"] == 0
+
+
+def test_turn_trace_persisted_masks_phone_caps_4kb_and_handles_corrupt_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure_fpt_primary_groq_backup(monkeypatch)
+    db = _setup_db(tmp_path)
+    session = db.get_session("u_trace")
+    step = {"i": 0}
+
+    async def fake_llm(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        if "token-api.fpt.ai" in base_url:
+            return {"ok": False, "content": "", "tool_calls": [], "model": model, "status_code": None, "error": "timeout"}
+        step["i"] += 1
+        if step["i"] == 1:
+            return {
+                "ok": True,
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "c1",
+                        "name": "prepare_order_summary",
+                        "arguments": {
+                            "items": [{"sku": "KN-YKT70", "qty": 2}],
+                            "customer_name": "Anh Nam",
+                            "phone": "0905123456",
+                            "address": "12 Trần Phú, Nha Trang",
+                        },
+                        "raw_arguments": "{}",
+                    }
+                ],
+                "model": model,
+                "status_code": 200,
+                "error": None,
+            }
+        return {
+            "ok": True,
+            "content": "Dạ em đã tóm tắt đơn 2 hũ Khanest trẻ em tổng 84.000đ (chưa gồm phí ship), SĐT 0905123456, anh nhắn Xác nhận nhé!",
+            "tool_calls": [],
+            "model": model,
+            "status_code": 200,
+            "error": None,
+        }
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", fake_llm)
+    res = _run_turn(
+        AgentCore(),
+        db,
+        session,
+        "đặt 2 hũ KN-YKT70 cho Anh Nam, 0905123456, 12 Trần Phú Nha Trang",
+        turn_id=1,
+    )
+    trace = res.get("trace")
+    assert isinstance(trace, dict)
+    assert trace.get("model_used") == "qwen/qwen3.8-27b"
+    assert len(trace.get("attempts") or []) >= 2
+    assert any(a.get("error") == "timeout" for a in trace["attempts"])
+    assert trace["tools"][0]["name"] == "prepare_order_summary"
+    assert trace["verifier"]["ok"] is True
+
+    # Persist into SQLite chat_messages -> phone must be masked in trace_json!
+    msg_id = db.append_chat_message(
+        user_id="u_trace",
+        channel="messenger",
+        role="assistant",
+        message=res["reply"],
+        intent=res["intent"],
+        matched_level=res["matched_level"],
+        mode_used=res["mode_used"],
+        latency_ms=123,
+        cards=res["cards"],
+        trace=trace,
+    )
+    msgs = db.get_conversation_messages("u_trace")
+    saved_trace = msgs[-1]["trace"]
+    serialized = str(saved_trace)
+    assert "0905123456" not in serialized, f"Phone leaked into trace_json: {serialized}"
+    assert "090****456" in serialized
+
+    # Bug report snapshot includes target_meta["trace"] & Markdown export renders - Trace:
+    snap = db.get_message_context(msg_id)
+    assert snap is not None
+    assert snap["session_snapshot"]["target_meta"]["trace"]["model_used"] == "qwen/qwen3.8-27b"
+    bug = db.create_bug_report(
+        {
+            "user_id": "u_trace",
+            "channel": "messenger",
+            "message_id": msg_id,
+            "category": "other",
+            "user_message": snap["user_message"],
+            "bot_reply": snap["bot_reply"],
+            "transcript": snap["transcript"],
+            "session_snapshot": snap["session_snapshot"],
+        }
+    )
+    md = db.format_bug_reports_markdown([bug])
+    trace_lines = [ln for ln in md.splitlines() if ln.startswith("- Trace:")]
+    assert len(trace_lines) == 1
+    assert "qwen/qwen3.8-27b" in trace_lines[0]
+    assert "0905123456" not in trace_lines[0]
+
+    # Oversized trace (20KB) capped <= 4096 UTF-8 bytes and stays valid dict
+    huge = {"model_used": "m", "tools": [{"name": "search_products", "args": {"query": "x" * 20000}}]}
+    slim_json = database.json.dumps(database._slim_trace(huge), ensure_ascii=False)
+    assert len(slim_json.encode("utf-8")) <= 4096
+
+    # Corrupted trace_json in SQLite hydrates safely to {}
+    with db._connect() as conn:
+        conn.execute("UPDATE chat_messages SET trace_json = '{bad json' WHERE id = ?", (msg_id,))
+    assert db.get_conversation_messages("u_trace")[-1]["trace"] == {}
+

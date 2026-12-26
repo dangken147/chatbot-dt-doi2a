@@ -384,6 +384,7 @@ class ChatEngine:
         support_saved: dict[str, Any] | None = None
         vision_res: dict[str, Any] | None = None
         cards: list[dict[str, Any]] = []
+        turn_trace: dict[str, Any] | None = None
 
         if is_sticker and not raw_text and not clean_images:
             order_state["turn_id"] = int(order_state.get("turn_id") or 0) + 1
@@ -436,6 +437,7 @@ class ChatEngine:
             cards = agent_out["cards"]
             order_saved = agent_out["order_saved"]
             support_saved = agent_out["support_saved"]
+            turn_trace = agent_out.get("trace")
             last_products = session.get("last_products") or last_products
 
         reply = apply_pronoun(reply, customer_pronoun, region=customer_region)
@@ -492,6 +494,7 @@ class ChatEngine:
                 mode_used=mode_used,
                 latency_ms=latency_ms,
                 cards=cards,
+                trace=turn_trace,
             )
 
             current_conversation_mode = self.db.get_conversation_mode(user_id)
@@ -527,6 +530,7 @@ class ChatEngine:
             "compact_summary": format_compact_summary(compact_state),
             "customer_pronoun": customer_pronoun or "anh/chị",
             "customer_region": customer_region or "neutral",
+            "trace": turn_trace or {},
         }
         if vision_res is not None:
             out["vision_ocr"] = vision_res

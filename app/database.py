@@ -115,6 +115,144 @@ def _slim_image_cards(cards: list[dict[str, Any]] | None) -> list[dict[str, str]
     return slim
 
 
+_TRACE_MAX_BYTES = 4096
+_TRACE_PHONE_RE = re.compile(r"(?<!\d)(0\d{2})(?:[\s.-]?\d){4}[\s.-]?(\d{3})(?!\d)")
+_TRACE_PUBLIC_HOTLINES = {"0833831183", "0833416868"}
+
+
+def _mask_trace_phone_str(text: str) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        digits = re.sub(r"\D+", "", match.group(0))
+        if digits in _TRACE_PUBLIC_HOTLINES:
+            return match.group(0)
+        return f"{match.group(1)}****{match.group(2)}"
+
+    return _TRACE_PHONE_RE.sub(_sub, text)
+
+
+def _mask_trace_phones(obj: Any) -> Any:
+    """Che SĐT khách 10 số (090****456) đệ quy trong trace trước khi lưu SQLite/export."""
+    if isinstance(obj, str):
+        return _mask_trace_phone_str(obj)
+    if isinstance(obj, list):
+        return [_mask_trace_phones(v) for v in obj]
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            ks = str(k)
+            if isinstance(v, str) and any(tok in ks.lower() for tok in ("phone", "sdt", "tel")):
+                digits = re.sub(r"\D+", "", v)
+                if len(digits) == 10 and digits.startswith("0") and digits not in _TRACE_PUBLIC_HOTLINES:
+                    out[ks] = f"{digits[:3]}****{digits[-3:]}"
+                    continue
+            out[ks] = _mask_trace_phones(v)
+        return out
+    return obj
+
+
+def _cap_trace_strings(obj: Any, max_str_len: int) -> Any:
+    if isinstance(obj, str):
+        return obj if len(obj) <= max_str_len else (obj[: max(0, max_str_len - 1)] + "…")
+    if isinstance(obj, list):
+        return [_cap_trace_strings(v, max_str_len) for v in obj]
+    if isinstance(obj, dict):
+        return {str(k): _cap_trace_strings(v, max_str_len) for k, v in obj.items()}
+    return obj
+
+
+def _slim_trace(trace: dict[str, Any] | None) -> dict[str, Any]:
+    """Chuẩn hóa, che SĐT và giới hạn trace_json <= 4096 byte UTF-8 hợp lệ."""
+    if not isinstance(trace, dict) or not trace:
+        return {}
+    cleaned = _mask_trace_phones(trace)
+    if not isinstance(cleaned, dict):
+        return {}
+    if isinstance(cleaned.get("attempts"), list):
+        cleaned["attempts"] = cleaned["attempts"][:8]
+    if isinstance(cleaned.get("tools"), list):
+        cleaned["tools"] = cleaned["tools"][:8]
+
+    def _byte_len(payload: dict[str, Any]) -> int:
+        return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+    cand = _cap_trace_strings(cleaned, 240)
+    if _byte_len(cand) <= _TRACE_MAX_BYTES:
+        return cand
+    cand = _cap_trace_strings(cleaned, 80)
+    if _byte_len(cand) <= _TRACE_MAX_BYTES:
+        return cand
+    if isinstance(cand.get("tools"), list):
+        cand["tools"] = [
+            {k: t[k] for k in ("name", "ok", "summary") if isinstance(t, dict) and k in t}
+            for t in cand["tools"][:6]
+            if isinstance(t, dict)
+        ]
+    if isinstance(cand.get("attempts"), list):
+        cand["attempts"] = cand["attempts"][:4]
+    if _byte_len(cand) <= _TRACE_MAX_BYTES:
+        return cand
+    return {
+        "model_used": str(cand.get("model_used") or "")[:64],
+        "rounds": int(cand.get("rounds") or 0),
+        "cache_hit": bool(cand.get("cache_hit")),
+        "verifier": cand.get("verifier") if isinstance(cand.get("verifier"), dict) else {},
+        "truncated": True,
+    }
+
+
+def _parse_trace_json(raw_trace: Any) -> dict[str, Any]:
+    if not raw_trace:
+        return {}
+    try:
+        parsed = json.loads(raw_trace) if isinstance(raw_trace, str) else raw_trace
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def _format_trace_summary_line(trace: dict[str, Any] | None) -> str:
+    if not isinstance(trace, dict) or not trace:
+        return ""
+    parts: list[str] = []
+    if trace.get("model_used"):
+        parts.append(f"model={trace['model_used']}")
+    if trace.get("cache_hit"):
+        parts.append("cache=HIT")
+    attempts = trace.get("attempts") or []
+    if isinstance(attempts, list) and attempts:
+        att_bits = []
+        for a in attempts[:6]:
+            if not isinstance(a, dict):
+                continue
+            status = "ok" if a.get("ok") else (a.get("error") or "err")
+            tag = f"{a.get('model') or '?'}({status},{int(a.get('ms') or 0)}ms"
+            if a.get("probe"):
+                tag += ",probe"
+            tag += ")"
+            att_bits.append(tag)
+        if att_bits:
+            parts.append("attempts=" + " -> ".join(att_bits))
+    tools = trace.get("tools") or []
+    if isinstance(tools, list) and tools:
+        tool_bits = []
+        for t in tools[:6]:
+            if not isinstance(t, dict):
+                continue
+            ok_txt = "ok" if t.get("ok", True) else "err"
+            tool_bits.append(f"{t.get('name') or '?'}({ok_txt})")
+        if tool_bits:
+            parts.append("tools=" + ",".join(tool_bits))
+    ver = trace.get("verifier")
+    if isinstance(ver, dict) and ver:
+        v_txt = "ok" if ver.get("ok") else (ver.get("reason") or "fail")
+        if ver.get("repaired"):
+            v_txt += "->repaired"
+        elif ver.get("fallback"):
+            v_txt += "->fallback"
+        parts.append(f"verifier={v_txt}")
+    return " · ".join(parts)
+
+
 def _hydrate_chat_message(row: sqlite3.Row) -> dict[str, Any]:
     item = dict(row)
     raw_cards = item.pop("cards_json", None)
@@ -127,6 +265,8 @@ def _hydrate_chat_message(row: sqlite3.Row) -> dict[str, Any]:
         except (ValueError, TypeError):
             cards = []
     item["cards"] = cards
+    raw_trace = item.pop("trace_json", None)
+    item["trace"] = _parse_trace_json(raw_trace)
     return item
 
 
@@ -204,7 +344,8 @@ class Database:
                     matched_level TEXT DEFAULT '',
                     mode_used TEXT DEFAULT '',
                     latency_ms INTEGER DEFAULT 0,
-                    cards_json TEXT NOT NULL DEFAULT '[]'
+                    cards_json TEXT NOT NULL DEFAULT '[]',
+                    trace_json TEXT NOT NULL DEFAULT '{}'
                 );
 
                 CREATE TABLE IF NOT EXISTS conversation_control (
@@ -357,6 +498,10 @@ class Database:
             if "cards_json" not in chat_msg_cols:
                 conn.execute(
                     "ALTER TABLE chat_messages ADD COLUMN cards_json TEXT NOT NULL DEFAULT '[]'"
+                )
+            if "trace_json" not in chat_msg_cols:
+                conn.execute(
+                    "ALTER TABLE chat_messages ADD COLUMN trace_json TEXT NOT NULL DEFAULT '{}'"
                 )
 
     # =========================================================================
@@ -764,15 +909,19 @@ class Database:
         mode_used: str = "",
         latency_ms: int = 0,
         cards: list[dict[str, Any]] | None = None,
+        trace: dict[str, Any] | None = None,
     ) -> int:
         slim_cards_json = json.dumps(_slim_image_cards(cards), ensure_ascii=False)
+        slim_trace_json = json.dumps(
+            _slim_trace(trace), ensure_ascii=False, separators=(",", ":")
+        )
         with self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO chat_messages (
                     created_at, user_id, channel, role, message,
-                    intent, matched_level, mode_used, latency_ms, cards_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    intent, matched_level, mode_used, latency_ms, cards_json, trace_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now_iso(),
@@ -785,6 +934,7 @@ class Database:
                     mode_used,
                     int(latency_ms or 0),
                     slim_cards_json,
+                    slim_trace_json,
                 ),
             )
             return int(cur.lastrowid)
@@ -1218,6 +1368,9 @@ class Database:
                     "mode_used": target["mode_used"] or "",
                     "latency_ms": int(target["latency_ms"] or 0),
                     "created_at": target["created_at"],
+                    "trace": _parse_trace_json(
+                        target["trace_json"] if "trace_json" in target.keys() else None
+                    ),
                 },
             },
         }
@@ -1437,6 +1590,9 @@ class Database:
                 f" · Vùng: {snap.get('customer_region') or 'neutral'}"
                 f" · Bước đơn: {(snap.get('order_state') or {}).get('step') or '—'}"
             )
+            trace_line = _format_trace_summary_line(meta.get("trace"))
+            if trace_line:
+                blocks.append(f"- Trace: {trace_line}")
             blocks.extend(["", "**Hội thoại:**"])
             for turn in it.get("transcript") or []:
                 role = "Khách" if turn.get("role") == "user" else "Bot"
