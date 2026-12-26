@@ -92,6 +92,44 @@ def _csv_safe_cell(val: Any) -> Any:
     return val
 
 
+def _slim_image_cards(cards: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    """Lọc gọn tối đa 3 thẻ sản phẩm có ảnh hợp lệ để lưu bền vững trong chat_messages."""
+    slim: list[dict[str, str]] = []
+    for card in cards or []:
+        if not isinstance(card, dict):
+            continue
+        image_url = str(card.get("image_url") or "").strip()
+        if not image_url:
+            continue
+        price_txt = str(card.get("price_formatted") or card.get("price_display") or "").strip()
+        slim.append(
+            {
+                "sku": str(card.get("sku") or "").strip(),
+                "name": str(card.get("name") or "").strip(),
+                "price_formatted": price_txt,
+                "image_url": image_url,
+            }
+        )
+        if len(slim) >= 3:
+            break
+    return slim
+
+
+def _hydrate_chat_message(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    raw_cards = item.pop("cards_json", None)
+    cards: list[dict[str, str]] = []
+    if raw_cards:
+        try:
+            parsed = json.loads(raw_cards)
+            if isinstance(parsed, list):
+                cards = _slim_image_cards(parsed)
+        except (ValueError, TypeError):
+            cards = []
+    item["cards"] = cards
+    return item
+
+
 class Database:
     """Quản lý SQLite nội bộ — khởi tạo vỏ rỗng để đội tự nạp dữ liệu."""
 
@@ -165,7 +203,8 @@ class Database:
                     intent TEXT DEFAULT '',
                     matched_level TEXT DEFAULT '',
                     mode_used TEXT DEFAULT '',
-                    latency_ms INTEGER DEFAULT 0
+                    latency_ms INTEGER DEFAULT 0,
+                    cards_json TEXT NOT NULL DEFAULT '[]'
                 );
 
                 CREATE TABLE IF NOT EXISTS conversation_control (
@@ -311,6 +350,13 @@ class Database:
             if "sales_channel" not in prod_cols_after:
                 conn.execute(
                     "ALTER TABLE products ADD COLUMN sales_channel TEXT NOT NULL DEFAULT 'online'"
+                )
+            chat_msg_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()
+            }
+            if "cards_json" not in chat_msg_cols:
+                conn.execute(
+                    "ALTER TABLE chat_messages ADD COLUMN cards_json TEXT NOT NULL DEFAULT '[]'"
                 )
 
     # =========================================================================
@@ -717,14 +763,16 @@ class Database:
         matched_level: str = "",
         mode_used: str = "",
         latency_ms: int = 0,
+        cards: list[dict[str, Any]] | None = None,
     ) -> int:
+        slim_cards_json = json.dumps(_slim_image_cards(cards), ensure_ascii=False)
         with self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO chat_messages (
                     created_at, user_id, channel, role, message,
-                    intent, matched_level, mode_used, latency_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    intent, matched_level, mode_used, latency_ms, cards_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now_iso(),
@@ -736,6 +784,7 @@ class Database:
                     matched_level,
                     mode_used,
                     int(latency_ms or 0),
+                    slim_cards_json,
                 ),
             )
             return int(cur.lastrowid)
@@ -834,7 +883,7 @@ class Database:
                 """,
                 (user_id, limit),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [_hydrate_chat_message(r) for r in rows]
 
     def count_conversation_messages(self, user_id: str) -> int:
         with self._connect() as conn:
@@ -858,7 +907,7 @@ class Database:
                 """,
                 (user_id, int(after_id), limit),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [_hydrate_chat_message(r) for r in rows]
 
     def get_last_message_id(self, user_id: str) -> int:
         """ID tin nhắn lớn nhất của khách (0 nếu chưa có tin nào)."""

@@ -20,6 +20,7 @@ from app.database import Database
 from app.guardrails import compact_session_history, format_compact_summary
 from app.matcher import match_products_with_scores
 from app.pricing import format_vnd, is_online_product, normalize_text
+from app.product_images import product_image_url
 from app.pronoun import apply_pronoun, detect_proxy_order_signal, resolve_pronoun, resolve_region
 from app.sheets_sync import sync_order_to_sheet, sync_support_to_sheet
 from app.vision import extract_product_from_image
@@ -49,18 +50,26 @@ class ChatEngine:
             self._user_locks[key] = lock
         return lock
 
-    def _build_product_cards(self, products: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [
-            {
-                "sku": p["sku"],
-                "name": p["name"],
-                "brand": p.get("brand", ""),
-                "retail_price": p["retail_price"],
-                "price_formatted": format_vnd(p["retail_price"]) if int(p.get("retail_price") or 0) > 0 else "Liên hệ báo giá",
-                "buy_url": p.get("buy_url", ""),
-            }
-            for p in products[:3]
-        ]
+    def _build_product_cards(
+        self, products: list[dict[str, Any]], *, include_images: bool = True
+    ) -> list[dict[str, Any]]:
+        cards: list[dict[str, Any]] = []
+        for p in products[:3]:
+            price = int(p.get("retail_price") or 0)
+            price_txt = format_vnd(price) if price > 0 else "Liên hệ báo giá"
+            cards.append(
+                {
+                    "sku": p["sku"],
+                    "name": p["name"],
+                    "brand": p.get("brand", ""),
+                    "retail_price": price,
+                    "price_display": price_txt,
+                    "price_formatted": price_txt,
+                    "buy_url": p.get("buy_url", ""),
+                    "image_url": product_image_url(p["sku"]) if include_images else "",
+                }
+            )
+        return cards
 
     _VISION_PACK_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("loc", ("loc",)),
@@ -239,7 +248,7 @@ class ChatEngine:
                     "intent": "product_price_recommend",
                     "matched_level": match_lvl,
                     "mode_used": "vision_sku_match",
-                    "cards": self._build_product_cards(matched_prods),
+                    "cards": self._build_product_cards([top], include_images=True),
                     "last_products": [p["sku"] for p in matched_prods[:3]],
                     "support_saved": None,
                     "vision_res": vision_res,
@@ -259,7 +268,7 @@ class ChatEngine:
                     "intent": "product_price_recommend",
                     "matched_level": match_lvl,
                     "mode_used": "vision_sku_candidates",
-                    "cards": self._build_product_cards(matched_prods),
+                    "cards": self._build_product_cards(matched_prods, include_images=False),
                     "last_products": [p["sku"] for p in matched_prods[:3]],
                     "support_saved": None,
                     "vision_res": vision_res,
@@ -482,6 +491,7 @@ class ChatEngine:
                 matched_level=matched_level,
                 mode_used=mode_used,
                 latency_ms=latency_ms,
+                cards=cards,
             )
 
             current_conversation_mode = self.db.get_conversation_mode(user_id)

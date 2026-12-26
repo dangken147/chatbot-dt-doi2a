@@ -287,3 +287,71 @@ def test_admin_product_image_upload_validation_and_delete(image_env, monkeypatch
     assert r_del.json()["has_image"] is False
     assert r_del.json()["has_custom_image"] is False
     assert client.get("/product-images/BJVD").status_code == 404
+
+
+def test_chat_messages_cards_json_migration_persistence_and_malformed_safety(image_env, tmp_path):
+    import sqlite3
+
+    client, temp_db, temp_engine, _, _ = image_env
+
+    # 1. Legacy DB without cards_json column migrates cleanly
+    legacy_path = tmp_path / "legacy_no_cards.db"
+    with sqlite3.connect(str(legacy_path)) as conn:
+        conn.execute(
+            """
+            CREATE TABLE chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'messenger',
+                role TEXT NOT NULL,
+                message TEXT NOT NULL,
+                intent TEXT DEFAULT '',
+                matched_level TEXT DEFAULT '',
+                mode_used TEXT DEFAULT '',
+                latency_ms INTEGER DEFAULT 0
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO chat_messages (created_at, user_id, channel, role, message) VALUES ('2026-12-26 10:00:00', 'u_old', 'web', 'assistant', 'hello')"
+        )
+    migrated_db = Database(db_path=legacy_path)
+    old_msgs = migrated_db.get_conversation_messages("u_old")
+    assert len(old_msgs) == 1
+    assert old_msgs[0]["cards"] == []
+
+    # 2. append_chat_message stores at most 3 cards with non-empty image_url
+    cards_in = [
+        {"sku": "KN-YDP70", "name": "SP 1", "price_display": "41.000đ", "image_url": "/product-images/KN-YDP70?v=1"},
+        {"sku": "BJVD", "name": "SP No Img", "price_display": "330.000đ", "image_url": ""},
+        {"sku": "KN-YKT70", "name": "SP 2", "price_formatted": "42.000đ", "image_url": "/product-images/KN-YKT70?v=1"},
+        {"sku": "DT-YKD70", "name": "SP 3", "price_formatted": "50.000đ", "image_url": "/product-images/DT-YKD70?v=1"},
+        {"sku": "TTRN", "name": "SP 4", "price_formatted": "77.000đ", "image_url": "/product-images/TTRN?v=1"},
+    ]
+    mid1 = temp_db.append_chat_message("u_cards", "web", "user", "xem ảnh")
+    mid2 = temp_db.append_chat_message("u_cards", "web", "assistant", "Dạ em gửi ảnh ạ", cards=cards_in)
+
+    detail = client.get("/api/conversations/u_cards").json()
+    msgs_by_id = {m["id"]: m for m in detail["messages"]}
+    assert msgs_by_id[mid1]["cards"] == []
+    assert [c["sku"] for c in msgs_by_id[mid2]["cards"]] == ["KN-YDP70", "KN-YKT70", "DT-YKD70"]
+    assert msgs_by_id[mid2]["cards"][0]["price_formatted"] == "41.000đ"
+
+    updates = client.get(f"/api/conversations/u_cards/updates?after_id={mid1}").json()
+    assert len(updates["messages"]) == 1
+    assert [c["sku"] for c in updates["messages"][0]["cards"]] == ["KN-YDP70", "KN-YKT70", "DT-YKD70"]
+
+    # 3. Malformed cards_json row degrades safely to []
+    with sqlite3.connect(str(temp_db.db_path)) as conn:
+        conn.execute("UPDATE chat_messages SET cards_json = '{bad json' WHERE id = ?", (mid2,))
+    safe_msgs = temp_db.get_conversation_messages("u_cards")
+    assert {m["id"]: m for m in safe_msgs}[mid2]["cards"] == []
+
+    # 4. ChatEngine._build_product_cards includes image_url, price_formatted, price_display
+    prod = temp_db.get_product_by_sku("KN-YDP70")
+    built = temp_engine._build_product_cards([prod])
+    assert len(built) == 1
+    assert built[0]["image_url"].startswith("/product-images/KN-YDP70?v=")
+    assert built[0]["price_formatted"] == "41.000đ"
+    assert built[0]["price_display"] == "41.000đ"
