@@ -102,6 +102,14 @@ async def send_photo(chat_id: str, photo_url: str, caption: str = "") -> dict[st
     return await call_api("sendPhoto", payload)
 
 
+_EXT_TO_MIME = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+
+
 async def send_photo_file(
     chat_id: str, file_path: Path | str, caption: str = "", timeout: float = 15.0
 ) -> dict[str, Any]:
@@ -115,7 +123,7 @@ async def send_photo_file(
     path = Path(file_path)
     if not path.is_file():
         raise ZaloBotError("Không tìm thấy tệp ảnh sản phẩm để gửi Zalo.")
-    mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+    mime = _EXT_TO_MIME.get(path.suffix.lower()) or mimetypes.guess_type(path.name)[0] or "image/jpeg"
     if mime not in {"image/jpeg", "image/png", "image/webp"}:
         mime = "image/jpeg"
     form_data: dict[str, str] = {"chat_id": target}

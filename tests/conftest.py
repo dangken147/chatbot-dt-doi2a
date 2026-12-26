@@ -83,6 +83,8 @@ def _reset_runtime_singletons() -> None:
     pimg_mod = sys.modules.get("app.product_images")
     if pimg_mod is not None:
         pimg_mod._IMAGE_URL_CACHE.clear()
+    sheets_sync._clear_sync_error()
+    sheets_sync.clear_gsheet_cache()
     main_mod = sys.modules.get("app.main")
     if main_mod is not None:
         for attr in ("_auth_fail_limiter", "_chat_rate_limiter"):
