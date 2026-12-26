@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from typing import Any
 
 from rapidfuzz import fuzz
@@ -568,7 +569,7 @@ class AgentToolExecutor:
             "price_display": price_txt,
             "price_formatted": price_txt,
             "buy_url": p.get("buy_url") or "",
-            "target_users": p.get("target_users") or [],
+            "target_users": list(p.get("target_users") or []),
             "image_url": product_image_url(p["sku"]) if include_image else "",
         }
 
@@ -771,8 +772,23 @@ class AgentToolExecutor:
             scored = []
 
         if not preserve_last_products:
-            # Chặn khớp nhầm các dạng hàng không bán trong danh mục (vd tổ yến thô nguyên tổ chưa nhặt lông)
-            if any(k in norm_q_raw for k in ("yen tho", "nguyen to", "chua nhat long", "to yen tho", "yen rut long", "yen tinh che")):
+            # Chặn khớp nhầm các dạng hàng không bán (tổ yến thô nguyên tổ) nhưng KHÔNG chặn "yến thố" / "yến tươi thố 800g"
+            _q_lower = unicodedata.normalize("NFC", query or "").lower()
+            _is_raw_nest_query = any(
+                k in norm_q_raw
+                for k in ("nguyen to", "chua nhat long", "yen rut long", "yen tinh che")
+            )
+            if not _is_raw_nest_query:
+                if re.search(r"(?<![a-zà-ỹ])(?:tổ\s+)?yến\s+thô(?![a-zà-ỹ])", _q_lower):
+                    _is_raw_nest_query = True
+                elif (
+                    "thố" not in _q_lower
+                    and "800" not in norm_q_raw
+                    and "tuoi" not in norm_q_raw
+                    and re.search(r"\b(?:to\s+)?yen\s+tho\b", norm_q_raw)
+                ):
+                    _is_raw_nest_query = True
+            if _is_raw_nest_query:
                 msg_ooc = "Dạ hiện DT Food không bán tổ yến thô nguyên tổ hay yến chưa nhặt lông ạ; bên em chuyên yến chưng sẵn hũ 70ml, chè yến và yến tươi thố 800g. Anh/chị muốn em gợi ý mẫu phù hợp không ạ?"
                 self.verified_facts.append(msg_ooc)
                 self.fallback_render = msg_ooc
@@ -1044,7 +1060,7 @@ class AgentToolExecutor:
                         "price_display": price_display,
                         "orderable": orderable,
                         "sales_channel": p.get("sales_channel") or "online",
-                        "target_users": p.get("target_users") or [],
+                        "target_users": list(p.get("target_users") or []),
                         "promo": promo_label,
                         "has_image": has_img,
                         "notes": notes_out,
@@ -1101,7 +1117,7 @@ class AgentToolExecutor:
                         "price_display": price_display,
                         "orderable": orderable,
                         "sales_channel": p.get("sales_channel") or "online",
-                        "target_users": p.get("target_users") or [],
+                        "target_users": list(p.get("target_users") or []),
                         "promo": promo_label,
                         "has_image": has_img,
                         "notes": notes_out,

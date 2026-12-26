@@ -512,7 +512,21 @@ def verify_agent_reply(
     raw_src_low = __import__("unicodedata").normalize("NFC", allowed_tool_facts or "").lower()
 
     for term in ("say kho", "yen kho", "yen tho", "to yen tho", "yen tinh che"):
-        if _has_affirmative_phrase(cand_norm, raw_cand_low, term) and not re.search(rf"\b{term}\b", src_norm):
+        if re.search(rf"\b{term}\b", src_norm):
+            continue
+        if term in ("yen tho", "to yen tho"):
+            has_raw_yen_tho = False
+            for m in re.finditer(rf"\b{re.escape(term)}\b", cand_norm):
+                if _is_negated_in_clause(cand_norm, raw_cand_low, m.start()):
+                    continue
+                raw_slice = raw_cand_low[max(0, m.start() - 2) : m.end() + 2]
+                if "thố" in raw_slice:
+                    continue
+                has_raw_yen_tho = True
+                break
+            if has_raw_yen_tho:
+                return False, f"unverified_product_form:{term}"
+        elif _has_affirmative_phrase(cand_norm, raw_cand_low, term):
             return False, f"unverified_product_form:{term}"
     if (
         "rong nho" in src_norm

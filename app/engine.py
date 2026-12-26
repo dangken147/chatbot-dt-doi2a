@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 import time
+import unicodedata
 from typing import Any
 
 from app.agent_core import AgentCore
@@ -16,7 +17,7 @@ from app.config import (
     load_promotions,
     settings,
 )
-from app.database import Database
+from app.database import Database, _slim_trace
 from app.guardrails import compact_session_history, format_compact_summary
 from app.matcher import match_products_with_scores
 from app.pricing import format_vnd, is_online_product, normalize_text
@@ -28,6 +29,34 @@ from app.vision import extract_product_from_image
 logger = logging.getLogger(__name__)
 
 __all__ = ["ChatEngine", "format_compact_summary"]
+
+_VI_ACCENTED_SURNAMES = {
+    "nguyễn", "trần", "lê", "phạm", "hoàng", "huỳnh", "phan", "vũ", "võ",
+    "đặng", "bùi", "đỗ", "hồ", "ngô", "dương", "lý", "đào", "đinh", "đoàn",
+    "trương", "tô", "lâm", "cao", "tạ", "mai", "phùng", "trịnh", "vương",
+    "châu", "lương", "tăng", "hà", "nghiêm", "kiều", "khương", "thái", "bạch",
+    "la", "lưu", "ninh", "quách", "tôn", "triệu", "chu", "nông",
+}
+_VI_ASCII_SURNAMES = {
+    "nguyen", "tran", "le", "pham", "hoang", "huynh", "phan", "vu", "vo",
+    "dang", "bui", "do", "ho", "ngo", "duong", "ly", "dao", "dinh", "doan",
+    "truong", "to", "lam", "cao", "ta", "mai", "phung", "trinh", "vuong",
+    "chau", "luong", "tang", "ha", "nghiem", "kieu", "khuong", "thai", "bach",
+    "la", "luu", "ninh", "quach", "ton", "trieu", "chu", "nong",
+}
+_NON_NAME_PRODUCT_WORDS = {
+    "rong", "nho", "yen", "sao", "che", "thach", "hop", "loc", "goi",
+    "ship", "giao", "sieu", "san", "pham", "khong", "mua", "ban",
+    "khuyen", "chinh", "sach",
+}
+_NON_NAME_ACCENTED_WORDS = {
+    "huyện", "xã", "phường", "quận", "tỉnh", "thôn", "ấp", "phố", "đường",
+    "quà", "tặng", "ở", "về", "đồ", "đang", "làm", "phần", "hỗ", "trợ",
+    "cơ", "ty", "trấn",
+}
+_NON_NAME_PHRASES = (
+    "cong ty", "huu co", "van phong", "thi tran", "thi xa", "duc trong",
+)
 
 
 class ChatEngine:
@@ -356,9 +385,26 @@ class ChatEngine:
         region_locked = bool(compact_state.get("_admin_region_locked"))
         draft_name = str((order_state.get("draft_order") or {}).get("customer_name") or "")
         name_hint = customer_name if proxy_signal else (customer_name or draft_name)
-        if not name_hint and raw_text and "?" not in raw_text and 2 <= len(raw_text.split()) <= 4:
+        if not name_hint and not proxy_signal and raw_text and "?" not in raw_text and 2 <= len(raw_text.split()) <= 4:
             if not re.search(r"\d", raw_text):
-                name_hint = raw_text
+                nfc_low = unicodedata.normalize("NFC", raw_text).strip().lower()
+                nfc_words = [w for w in re.sub(r"[^\w\s]", " ", nfc_low).split() if w]
+                norm_text = normalize_text(raw_text)
+                norm_words = norm_text.split()
+                is_blocked = (
+                    not norm_words
+                    or bool(set(norm_words) & _NON_NAME_PRODUCT_WORDS)
+                    or bool(set(nfc_words) & _NON_NAME_ACCENTED_WORDS)
+                    or any(p in norm_text for p in _NON_NAME_PHRASES)
+                )
+                if not is_blocked:
+                    is_surname = (
+                        norm_words[0] in _VI_ASCII_SURNAMES
+                        if nfc_low.isascii()
+                        else (bool(nfc_words) and nfc_words[0] in _VI_ACCENTED_SURNAMES)
+                    )
+                    if order_state.get("active") or is_surname:
+                        name_hint = raw_text
         customer_pronoun: str = (
             (session.get("customer_pronoun") or "")
             if pronoun_locked
@@ -530,7 +576,7 @@ class ChatEngine:
             "compact_summary": format_compact_summary(compact_state),
             "customer_pronoun": customer_pronoun or "anh/chị",
             "customer_region": customer_region or "neutral",
-            "trace": turn_trace or {},
+            "trace": _slim_trace(turn_trace),
         }
         if vision_res is not None:
             out["vision_ocr"] = vision_res

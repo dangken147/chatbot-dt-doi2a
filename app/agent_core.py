@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import time
+import unicodedata
 from collections import OrderedDict
 from typing import Any
 from urllib.parse import urlparse
@@ -138,6 +140,17 @@ def _is_agent_result_cacheable(
     return True
 
 
+def _clone_cards(cards: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for c in cards or []:
+        if isinstance(c, dict):
+            cloned = dict(c)
+            if isinstance(cloned.get("target_users"), list):
+                cloned["target_users"] = list(cloned["target_users"])
+            out.append(cloned)
+    return out
+
+
 def _build_agent_l2_key(
     *,
     raw_text: str,
@@ -147,6 +160,7 @@ def _build_agent_l2_key(
     policies_cfg: dict[str, Any],
     products: list[dict[str, Any]],
     qa_list: list[dict[str, Any]],
+    promotions: dict[str, Any] | None = None,
 ) -> tuple[Any, ...]:
     compact = session.get("compact_state") or {}
     pronoun = (
@@ -156,16 +170,18 @@ def _build_agent_l2_key(
     region = str(compact.get("customer_region") or session.get("customer_region") or "neutral").strip() or "neutral"
     model_key = settings.llm_agent_model or settings.llm_model
     db_key = str(getattr(db, "db_path", ""))
-    policies_map = (policies_cfg or {}).get("policies") or {}
-    pol_sig = tuple(
-        sorted(
-            (str(k), bool(v.get("enabled")))
-            for k, v in policies_map.items()
-            if isinstance(v, dict)
-        )
+    # Giữ nguyên dấu tiếng Việt (NFC) và bỏ dấu câu/ký tự ẩn để tránh đụng cặp đồng âm mà vẫn trúng cache
+    _q_nfc = re.sub(r"[\u200b\ufeff]", "", unicodedata.normalize("NFC", (raw_text or "").lower())).replace("\u2011", "-")
+    accented_q = " ".join(re.sub(r"[^\w\s\-\+]|_", " ", _q_nfc).split())
+    cfg_blob = json.dumps(
+        {"policies": policies_cfg or {}, "promotions": promotions or {}},
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
     )
+    cfg_sig = hashlib.sha256(cfg_blob.encode("utf-8")).hexdigest()[:16]
     return (
-        normalize_text(raw_text),
+        accented_q,
         pronoun,
         region,
         _AGENT_DATA_GEN,
@@ -174,7 +190,7 @@ def _build_agent_l2_key(
         str(identity.get("hotline") or "").strip(),
         len(products),
         len(qa_list),
-        pol_sig,
+        cfg_sig,
     )
 
 _PROMPT_INJECTION_RE = re.compile(
@@ -730,7 +746,7 @@ def _summarize_tool_trace_entry(name: str, args: Any, result: dict[str, Any]) ->
         "name": str(name or ""),
         "args": safe_args,
         "ok": bool(result.get("ok", True)) if isinstance(result, dict) else False,
-        "summary": summary,
+        "summary": _mask_trace_phones(summary),
     }
 
 
@@ -1216,6 +1232,7 @@ class AgentCore:
                 policies_cfg=policies_cfg,
                 products=products,
                 qa_list=qa_list,
+                promotions=promotions,
             )
             cached = _AGENT_L2_CACHE.get(l2_key)
             now_mono = time.monotonic()
@@ -1232,7 +1249,7 @@ class AgentCore:
                         "intent": str(entry["intent"]),
                         "matched_level": str(entry["matched_level"]),
                         "mode_used": "agent_l2_cache",
-                        "cards": [dict(c) for c in (entry.get("cards") or [])],
+                        "cards": _clone_cards(entry.get("cards")),
                         "order_saved": None,
                         "support_saved": None,
                         "tool_calls_log": list(entry.get("tool_calls_log") or []),
@@ -1638,6 +1655,7 @@ class AgentCore:
                 cleaned_reply = repaired
                 verifier_repaired = True
             elif executor.fallback_render:
+                verifier_fallback_reason = f"tool_fallback:{ver_reason}"
                 cleaned_reply = strip_markdown(executor.fallback_render)
             else:
                 recovered = (
@@ -1662,7 +1680,7 @@ class AgentCore:
                     )
 
         mode_used = "agent_fallback_model" if used_fallback_model else "agent_live"
-        intent = executor.last_intent if tool_calls_log else "general_chat"
+        intent = executor.last_intent if (tool_calls_log or executor.last_intent != "general") else "general_chat"
         if verifier_fallback_reason:
             matched_level = f"verifier_fallback:{verifier_fallback_reason}"
         else:
@@ -1705,7 +1723,7 @@ class AgentCore:
                         "reply": cleaned_reply,
                         "intent": intent,
                         "matched_level": matched_level,
-                        "cards": [dict(c) for c in out_cards],
+                        "cards": _clone_cards(out_cards),
                         "last_products": list(session.get("last_products") or []),
                         "tool_calls_log": list(tool_calls_log),
                         "model_used": last_ok_model,
