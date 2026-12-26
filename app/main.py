@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 import re
+import sqlite3
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -849,11 +850,11 @@ async def health_check(request: Request) -> dict[str, Any]:
         "zalo_bot_configured": settings.has_zalo_bot_config,
         "zalo_webhook_ready": settings.has_zalo_webhook_config,
         "gsheet_configured": settings.has_gsheet_config,
-        "products_count": len(db.get_all_products()),
-        "qa_count": len(db.get_all_qa()),
-        "conversations_count": len(db.list_conversations()),
-        "orders_count": len(db.list_orders()),
-        "support_count": len(db.list_support_tickets()),
+        "products_count": db.count_products(),
+        "qa_count": db.count_qa(),
+        "conversations_count": db.count_conversations(),
+        "orders_count": db.count_orders(),
+        "support_count": db.count_support_tickets(),
         "agent_circuit": get_agent_circuit_status(),
         "llm_cache": get_llm_cache_stats(),
     }
@@ -1914,9 +1915,9 @@ async def api_delete_conversation(user_id: str) -> dict[str, Any]:
 async def api_orders() -> dict[str, Any]:
     items = db.list_orders()
     return {
-        "total": len(items),
+        "total": db.count_orders(),
         "items": items,
-        "unsynced_count": len(db.list_unsynced_orders()),
+        "unsynced_count": db.count_unsynced_orders(),
         "last_sheet_error": get_last_sheet_sync_error(),
     }
 
@@ -1945,9 +1946,9 @@ async def api_delete_order(order_id: int) -> dict[str, Any]:
 async def api_support() -> dict[str, Any]:
     items = db.list_support_tickets()
     return {
-        "total": len(items),
+        "total": db.count_support_tickets(),
         "items": items,
-        "unsynced_count": len(db.list_unsynced_tickets()),
+        "unsynced_count": db.count_unsynced_tickets(),
     }
 
 
@@ -2148,21 +2149,29 @@ async def api_create_bug_case(body: BugReportCreate) -> dict[str, Any]:
         ctx = db.get_message_context(body.message_id, context_limit=12)
         if ctx is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy tin nhắn gốc.")
-        item = db.create_bug_report(
-            {
-                "source": "conversation",
-                "message_id": body.message_id,
-                "user_id": ctx["user_id"],
-                "channel": ctx["channel"],
-                "category": body.category,
-                "reporter": body.reporter,
-                "user_message": ctx["user_message"],
-                "bot_reply": ctx["bot_reply"],
-                "expected_reply": body.expected_reply,
-                "transcript": ctx["transcript"],
-                "session_snapshot": ctx["session_snapshot"],
-            }
-        )
+        try:
+            item = db.create_bug_report(
+                {
+                    "source": "conversation",
+                    "message_id": body.message_id,
+                    "user_id": ctx["user_id"],
+                    "channel": ctx["channel"],
+                    "category": body.category,
+                    "reporter": body.reporter,
+                    "user_message": ctx["user_message"],
+                    "bot_reply": ctx["bot_reply"],
+                    "expected_reply": body.expected_reply,
+                    "transcript": ctx["transcript"],
+                    "session_snapshot": ctx["session_snapshot"],
+                }
+            )
+        except sqlite3.IntegrityError:
+            dup = db.find_bug_report_by_message_id(body.message_id)
+            dup_label = f"Case #{dup['id']}" if dup else "hệ thống"
+            raise HTTPException(
+                status_code=409,
+                detail=f"Tin nhắn này đã được ghi nhận tại {dup_label}.",
+            ) from None
     else:
         manual = (body.manual_transcript or "").strip()
         if not manual and not body.user_message.strip() and not body.bot_reply.strip():

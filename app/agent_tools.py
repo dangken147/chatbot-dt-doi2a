@@ -1042,37 +1042,13 @@ class AgentToolExecutor:
                 self.cards = []
             for idx, p in enumerate(hits, 1):
                 pos_idx = ord_matched_pos if ord_matched_pos is not None else idx
-                price = int(p.get("retail_price") or 0)
-                orderable = price > 0 and is_online_product(p)
-                price_display = format_vnd(price) if price > 0 else "liên hệ báo giá"
-                promo_rule = get_sku_promo(p["sku"], self.promotions)
-                promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
-                notes_full = _sanitize_copy(str(p.get("notes") or "").strip())
-                notes_out = notes_full if want_full_notes else ""
-                has_img = bool(product_image_url(p["sku"]))
-                items_out.append(
-                    {
-                        "index": pos_idx,
-                        "sku": p["sku"],
-                        "name": _sanitize_copy(p["name"]),
-                        "brand": p.get("brand") or "",
-                        "retail_price": price if price > 0 else None,
-                        "price_display": price_display,
-                        "orderable": orderable,
-                        "sales_channel": p.get("sales_channel") or "online",
-                        "target_users": list(p.get("target_users") or []),
-                        "promo": promo_label,
-                        "has_image": has_img,
-                        "notes": notes_out,
-                    }
-                )
+                item, full_line, notes_out = self._format_search_hit(p, pos_idx, want_full_notes)
+                items_out.append(item)
                 if not self._turn_search_cards:
                     self.cards.append(self._build_card(p))
-                line = f"{pos_idx}. {_sanitize_copy(p['name'])}: {price_display}"
-                full_line = f"{line} (Ưu đãi: {promo_label})" if promo_label else line
                 fact_lines.append(full_line)
                 if notes_out:
-                    fact_lines.append(f"{_sanitize_copy(p['name'])} — {notes_out}")
+                    fact_lines.append(f"{item['name']} — {notes_out}")
                 render_lines.append(full_line)
             self.verified_facts.extend(fact_lines)
             prod_render = (
@@ -1099,36 +1075,11 @@ class AgentToolExecutor:
                     pos_idx = len(self._turn_search_skus)
                 else:
                     pos_idx = None
-                price = int(p.get("retail_price") or 0)
-                orderable = price > 0 and is_online_product(p)
-                price_display = format_vnd(price) if price > 0 else "liên hệ báo giá"
-                promo_rule = get_sku_promo(p["sku"], self.promotions)
-                promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
-                notes_full = _sanitize_copy(str(p.get("notes") or "").strip())
-                notes_out = notes_full if want_full_notes else ""
-                has_img = bool(product_image_url(p["sku"]))
-                items_out.append(
-                    {
-                        "index": pos_idx,
-                        "sku": p["sku"],
-                        "name": _sanitize_copy(p["name"]),
-                        "brand": p.get("brand") or "",
-                        "retail_price": price if price > 0 else None,
-                        "price_display": price_display,
-                        "orderable": orderable,
-                        "sales_channel": p.get("sales_channel") or "online",
-                        "target_users": list(p.get("target_users") or []),
-                        "promo": promo_label,
-                        "has_image": has_img,
-                        "notes": notes_out,
-                    }
-                )
-                prefix = f"{pos_idx}." if pos_idx is not None else "-"
-                line = f"{prefix} {_sanitize_copy(p['name'])}: {price_display}"
-                full_line = f"{line} (Ưu đãi: {promo_label})" if promo_label else line
+                item, full_line, notes_out = self._format_search_hit(p, pos_idx, want_full_notes)
+                items_out.append(item)
                 fact_lines.append(full_line)
                 if notes_out:
-                    fact_lines.append(f"{_sanitize_copy(p['name'])} — {notes_out}")
+                    fact_lines.append(f"{item['name']} — {notes_out}")
                 if sku_u not in self._turn_search_line_skus:
                     self._turn_search_line_skus.add(sku_u)
                     self._turn_search_lines.append(full_line)
@@ -1145,6 +1096,37 @@ class AgentToolExecutor:
             else:
                 self._set_primary_fallback(prod_render)
         return {"ok": True, "count": len(items_out), "products": items_out}
+
+    def _format_search_hit(
+        self, p: dict[str, Any], pos_idx: int | None, want_full_notes: bool
+    ) -> tuple[dict[str, Any], str, str]:
+        """Chuẩn hóa 1 sản phẩm khớp thành (item_dict, full_line, notes_out) dùng chung cho 2 nhánh search."""
+        price = int(p.get("retail_price") or 0)
+        orderable = price > 0 and is_online_product(p)
+        price_display = format_vnd(price) if price > 0 else "liên hệ báo giá"
+        promo_rule = get_sku_promo(p["sku"], self.promotions)
+        promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
+        notes_full = _sanitize_copy(str(p.get("notes") or "").strip())
+        notes_out = notes_full if want_full_notes else ""
+        clean_name = _sanitize_copy(p["name"])
+        item = {
+            "index": pos_idx,
+            "sku": p["sku"],
+            "name": clean_name,
+            "brand": p.get("brand") or "",
+            "retail_price": price if price > 0 else None,
+            "price_display": price_display,
+            "orderable": orderable,
+            "sales_channel": p.get("sales_channel") or "online",
+            "target_users": list(p.get("target_users") or []),
+            "promo": promo_label,
+            "has_image": bool(product_image_url(p["sku"])),
+            "notes": notes_out,
+        }
+        prefix = f"{pos_idx}." if pos_idx is not None else "-"
+        line = f"{prefix} {clean_name}: {price_display}"
+        full_line = f"{line} (Ưu đãi: {promo_label})" if promo_label else line
+        return item, full_line, notes_out
 
     def _parse_item_list(self, raw_items: Any) -> tuple[list[dict[str, Any]], list[str]]:
         if not isinstance(raw_items, list) or not raw_items:
@@ -1174,10 +1156,15 @@ class AgentToolExecutor:
                 continue
             sku_key = p["sku"].upper()
             if sku_key in merged:
+                if merged[sku_key]["qty"] + qty > 999:
+                    errors.append(f"Tổng số lượng cho '{p['name']}' vượt quá giới hạn tối đa (999).")
+                    continue
                 merged[sku_key]["qty"] += qty
             else:
                 merged[sku_key] = {"product": p, "qty": qty}
                 order_keys.append(sku_key)
+        if errors:
+            return [], errors
         return [merged[k] for k in order_keys], errors
 
     def _tool_quote_cart(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -1261,8 +1248,18 @@ class AgentToolExecutor:
         parts: list[str] = []
         sources: list[str] = []
 
+        # Kiểm tra chính sách cửa hàng trước để tránh chèn trùng 2 đoạn vận chuyển khi policy van_chuyen đang bật
+        policy_disabled = False
+        pol = detect_policy_query(query, norm, self.policies_cfg, self.identity)
+        has_enabled_shipping_policy = bool(
+            pol and pol.get("key") == "van_chuyen" and pol.get("enabled")
+        )
+
         # 1. Chính sách giao hàng / ship
-        if topic == "shipping" or any(k in norm for k in ("ship", "giao hang", "van chuyen", "phi giao")):
+        if (
+            not has_enabled_shipping_policy
+            and (topic == "shipping" or any(k in norm for k in ("ship", "giao hang", "van chuyen", "phi giao")))
+        ):
             ship_txt = format_shipping_reply(self.promotions, hotline)
             if ship_txt:
                 parts.append(ship_txt)
@@ -1279,10 +1276,8 @@ class AgentToolExecutor:
                 self.last_intent = "promo_policy"
 
         # 3. Chính sách cửa hàng (thanh toán, đổi trả, bảo hành, giao hàng...)
-        policy_disabled = False
-        pol = detect_policy_query(query, norm, self.policies_cfg, self.identity)
         if pol:
-            content = str(pol.get("content") or pol.get("draft") or pol.get("reply") or "").strip()
+            content = str(pol.get("draft") or pol.get("reply") or "").strip()
             if content:
                 parts.append(content)
                 sources.append(f"policy:{pol.get('key')}")
@@ -1744,10 +1739,7 @@ class AgentToolExecutor:
             if phone_val and not self.dry_run:
                 tid = self.db.update_latest_support_ticket_phone(self.user_id, phone_val)
                 if tid is not None:
-                    for t in self.db.list_support_tickets(limit=20):
-                        if int(t.get("id") or 0) == tid:
-                            self.support_saved = t
-                            break
+                    self.support_saved = self.db.get_support_ticket(tid)
         else:
             ticket_payload = {
                 "user_id": self.user_id,

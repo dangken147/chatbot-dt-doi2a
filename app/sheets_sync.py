@@ -119,14 +119,9 @@ def _run_with_retry(
 
 def get_service_account_email() -> str:
     """Đọc client_email từ credentials.json một cách an toàn (trả rỗng nếu thiếu/hỏng)."""
-    path = settings.gsheet_creds_path
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return ""
-    if not isinstance(data, dict):
-        return ""
-    return str(data.get("client_email") or "").strip()
+    from app.config import read_gsheet_service_email
+
+    return read_gsheet_service_email(settings.gsheet_creds_path)
 
 
 def test_gsheet_connection() -> dict[str, Any]:

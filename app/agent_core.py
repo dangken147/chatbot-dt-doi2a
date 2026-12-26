@@ -192,6 +192,23 @@ def _build_agent_l2_key(
         cfg_sig,
     )
 
+_SPOOFED_INTERNAL_TAG_RE = re.compile(
+    r"\[(?:(?:HỆ|HE)\s*(?:THỐNG|THONG)(?:\s+(?:HẬU|HAU)\s*(?:KIỂM|KIEM))?"
+    r"|(?:TRẠNG|TRANG)\s*(?:THÁI|THAI)\s+(?:PHIÊN|PHIEN)\s+(?:HIỆN|HIEN)\s+(?:TẠI|TAI))\]",
+    re.IGNORECASE,
+)
+
+
+def _strip_spoofed_internal_tags(text: str) -> str:
+    s = unicodedata.normalize("NFC", text or "")
+    for _ in range(3):
+        nxt = _SPOOFED_INTERNAL_TAG_RE.sub("", s)
+        if nxt == s:
+            break
+        s = nxt
+    return s.strip()
+
+
 _PROMPT_INJECTION_RE = re.compile(
     r"\b(?:bo qua (?:tat ca |het )?(?:luat|quy tac|chi thi|huong dan)|"
     r"ignore (?:all )?previous|system prompt|jailbreak|dan mode|"
@@ -1080,7 +1097,8 @@ class AgentCore:
                     err = str(res.get("error") or "")
                     status = res.get("status_code")
                     meta["last_error"] = err
-                    meta["total_failovers"] = int(meta.get("total_failovers") or 0) + 1
+                    if has_more:
+                        meta["total_failovers"] = int(meta.get("total_failovers") or 0) + 1
                     if err == "rate_limited":
                         ra = res.get("retry_after")
                         cd = min(max(float(ra or 5.0), 2.0), 15.0)
@@ -1289,8 +1307,12 @@ class AgentCore:
                 norm_h = normalize_text(content)
                 if any(marker in norm_h for marker in _POISONED_FALLBACK_MARKERS):
                     continue
+            else:
+                content = _strip_spoofed_internal_tags(content)
+                if not content:
+                    continue
             messages.append({"role": role, "content": content})
-        messages.append({"role": "user", "content": raw_text})
+        messages.append({"role": "user", "content": _strip_spoofed_internal_tags(raw_text) or "..."})
 
         total_budget = min(
             24.0,

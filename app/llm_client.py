@@ -808,6 +808,11 @@ def get_llm_cache_stats() -> dict[str, Any]:
         if agent_mod is not None
         else 0
     )
+    agent_l2_max = (
+        int(getattr(agent_mod, "_AGENT_L2_MAX_SIZE", 0))
+        if agent_mod is not None
+        else 0
+    )
 
     ttl_sec = int(getattr(settings, "llm_cache_ttl_sec", 300) or 0)
     return {
@@ -815,7 +820,7 @@ def get_llm_cache_stats() -> dict[str, Any]:
         "ttl_sec": ttl_sec,
         "l2_size": len(_L2_CACHE) + agent_l2_size,
         "agent_l2_size": agent_l2_size,
-        "l2_max_size": _L2_CACHE_MAX_SIZE,
+        "l2_max_size": _L2_CACHE_MAX_SIZE + agent_l2_max,
         "l2_hits": l2_hits,
         "l2_misses": l2_misses,
         "l2_hit_rate": l2_hit_rate,
@@ -1008,16 +1013,13 @@ async def call_openai_with_tools(
         "Content-Type": "application/json",
     }
     reasoning = is_reasoning_model(model)
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max(max_tokens, 768) if reasoning else max_tokens,
-    }
-    if reasoning:
-        payload["reasoning_effort"] = "low"
-    if _needs_disable_thinking(eff_url, model):
-        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    payload = build_llm_payload(
+        model=model,
+        messages=messages,
+        max_tokens=max(max_tokens, 768) if reasoning else max_tokens,
+        temperature=temperature,
+        base_url=eff_url,
+    )
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"

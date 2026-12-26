@@ -7,7 +7,6 @@ import io
 import json
 import re
 import sqlite3
-import sys
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -15,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.config import settings
+from app.config import notify_agent_data_changed, settings
 from app.pricing import normalize_sales_channel
 
 
@@ -23,10 +22,8 @@ def now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _notify_agent_data_changed() -> None:
-    agent_mod = sys.modules.get("app.agent_core")
-    if agent_mod is not None and hasattr(agent_mod, "bump_agent_data_version"):
-        agent_mod.bump_agent_data_version()
+def _normalize_sku(sku: str) -> str:
+    return re.sub(r"\s*-\s*", "-", str(sku or "").strip().upper())
 
 
 PRODUCT_CSV_FIELDNAMES = [
@@ -466,6 +463,16 @@ class Database:
                 ON chat_bug_reports (message_id);
                 """
             )
+            try:
+                conn.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_bug_reports_msg_id_uniq
+                    ON chat_bug_reports (message_id)
+                    WHERE message_id IS NOT NULL
+                    """
+                )
+            except sqlite3.IntegrityError:
+                pass
             # Tự động migrate an toàn nếu DB cũ chưa có cột mới
             cols = {
                 r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()
@@ -563,7 +570,7 @@ class Database:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        re.sub(r"\s*-\s*", "-", str(p["sku"]).strip().upper()),
+                        _normalize_sku(p["sku"]),
                         int(p.get("stt", 0)),
                         str(p.get("barcode", "")).strip(),
                         str(p["name"]).strip(),
@@ -578,30 +585,32 @@ class Database:
                         normalize_sales_channel(p.get("sales_channel")),
                     ),
                 )
-        _notify_agent_data_changed()
+        notify_agent_data_changed()
         return len(items)
 
     def upsert_product(self, item: dict[str, Any]) -> dict[str, Any]:
-        sku = str(item["sku"]).strip().upper()
-        if not item.get("stt"):
+        sku = _normalize_sku(item["sku"])
+        payload = {**item, "sku": sku}
+        if not payload.get("stt"):
             with self._connect() as conn:
                 existing = conn.execute(
                     "SELECT stt FROM products WHERE sku = ?", (sku,)
                 ).fetchone()
                 if existing:
-                    item["stt"] = existing["stt"]
+                    payload["stt"] = existing["stt"]
                 else:
                     max_stt = conn.execute("SELECT COALESCE(MAX(stt), 0) FROM products").fetchone()[0]
-                    item["stt"] = int(max_stt) + 1
-        self.upsert_products([{**item, "sku": sku}])
-        return self.get_product_by_sku(sku) or item
+                    payload["stt"] = int(max_stt) + 1
+        self.upsert_products([payload])
+        return self.get_product_by_sku(sku) or payload
 
     def delete_product(self, sku: str) -> bool:
+        norm_sku = _normalize_sku(sku)
         with self._connect() as conn:
-            cur = conn.execute("DELETE FROM products WHERE UPPER(sku) = UPPER(?)", (sku.strip(),))
+            cur = conn.execute("DELETE FROM products WHERE UPPER(sku) = UPPER(?)", (norm_sku,))
             deleted = cur.rowcount > 0
         if deleted:
-            _notify_agent_data_changed()
+            notify_agent_data_changed()
         return deleted
 
     def get_all_products(self) -> list[dict[str, Any]]:
@@ -636,9 +645,10 @@ class Database:
         return buf.getvalue()
 
     def get_product_by_sku(self, sku: str) -> dict[str, Any] | None:
+        norm_sku = _normalize_sku(sku)
         with self._connect() as conn:
             r = conn.execute(
-                "SELECT * FROM products WHERE UPPER(sku) = UPPER(?)", (sku,)
+                "SELECT * FROM products WHERE UPPER(sku) = UPPER(?)", (norm_sku,)
             ).fetchone()
         if not r:
             return None
@@ -656,6 +666,7 @@ class Database:
         is_trap = 1 if str(is_trap_raw).strip().lower() in {"1", "true", "yes", "co", "có"} else 0
         with self._connect() as conn:
             if not qid:
+                conn.execute("BEGIN IMMEDIATE")
                 rows = conn.execute("SELECT id FROM knowledge_qa").fetchall()
                 max_num = max(
                     (
@@ -688,7 +699,7 @@ class Database:
             row = conn.execute("SELECT * FROM knowledge_qa WHERE id = ?", (qid,)).fetchone()
         out = dict(row)
         out["is_trap"] = bool(out["is_trap"])
-        _notify_agent_data_changed()
+        notify_agent_data_changed()
         return out
 
     def delete_qa(self, qid: str) -> bool:
@@ -697,7 +708,7 @@ class Database:
             conn.execute("DELETE FROM qa_embeddings WHERE UPPER(qa_id) = UPPER(?)", (qid.strip(),))
             deleted = cur.rowcount > 0
         if deleted:
-            _notify_agent_data_changed()
+            notify_agent_data_changed()
         return deleted
 
     def import_qa_csv(self, csv_text: str, replace: bool = False) -> dict[str, Any]:
@@ -815,6 +826,10 @@ class Database:
                 inserted = len(final_rows)
                 updated = 0
                 conn.execute("DELETE FROM knowledge_qa")
+                try:
+                    conn.execute("DELETE FROM qa_embeddings")
+                except sqlite3.OperationalError:
+                    pass
             else:
                 deleted_old = 0
                 updated = sum(1 for row_tuple in final_rows if row_tuple[0] in existing_ids)
@@ -830,7 +845,7 @@ class Database:
                 final_rows,
             )
 
-        _notify_agent_data_changed()
+        notify_agent_data_changed()
         return {
             "imported": len(final_rows),
             "inserted": inserted,
@@ -1224,6 +1239,26 @@ class Database:
             order_id = cur.lastrowid
         return {**order, "id": order_id, "created_at": created_at, "status": order.get("status", "Mới")}
 
+    def count_products(self) -> int:
+        with self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM products").fetchone()[0])
+
+    def count_qa(self) -> int:
+        with self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM knowledge_qa").fetchone()[0])
+
+    def count_conversations(self) -> int:
+        with self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(DISTINCT user_id) FROM chat_messages").fetchone()[0])
+
+    def count_orders(self) -> int:
+        with self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0])
+
+    def count_unsynced_orders(self) -> int:
+        with self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM orders WHERE sheet_synced = 0").fetchone()[0])
+
     def list_orders(self, limit: int = 100) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -1276,6 +1311,21 @@ class Database:
             )
             ticket_id = cur.lastrowid
         return {**ticket, "id": ticket_id, "created_at": created_at, "status": ticket.get("status", "Chờ xử lý")}
+
+    def count_support_tickets(self) -> int:
+        with self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM support_tickets").fetchone()[0])
+
+    def count_unsynced_tickets(self) -> int:
+        with self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM support_tickets WHERE sheet_synced = 0").fetchone()[0])
+
+    def get_support_ticket(self, ticket_id: int) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM support_tickets WHERE id = ?", (int(ticket_id),)
+            ).fetchone()
+        return dict(row) if row else None
 
     def list_support_tickets(self, limit: int = 100) -> list[dict[str, Any]]:
         with self._connect() as conn:

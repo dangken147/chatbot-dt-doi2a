@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -146,7 +147,7 @@ def normalize_gsheet_id(raw: str) -> str:
     return m.group(1) if m else s
 
 
-def _read_gsheet_service_email(path: Path) -> str:
+def read_gsheet_service_email(path: Path) -> str:
     """Đọc an toàn client_email từ tệp Service Account JSON (không bao giờ lộ khóa)."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -155,6 +156,16 @@ def _read_gsheet_service_email(path: Path) -> str:
     if not isinstance(data, dict):
         return ""
     return str(data.get("client_email") or "").strip()
+
+
+def notify_agent_data_changed() -> None:
+    """Thông báo vô hiệu hóa cache L2 của AgentCore khi dữ liệu kho/cấu hình thay đổi."""
+    agent_mod = sys.modules.get("app.agent_core")
+    if agent_mod is not None and hasattr(agent_mod, "bump_agent_data_version"):
+        agent_mod.bump_agent_data_version()
+
+
+_ENV_WRITE_LOCK = threading.Lock()
 
 
 class Settings:
@@ -450,7 +461,7 @@ class Settings:
             else str(self.gsheet_creds_path),
             "GSHEET_CONFIGURED": self.has_gsheet_config,
             "GSHEET_CREDS_EXISTS": self.gsheet_creds_path.exists(),
-            "GSHEET_SERVICE_EMAIL": _read_gsheet_service_email(self.gsheet_creds_path),
+            "GSHEET_SERVICE_EMAIL": read_gsheet_service_email(self.gsheet_creds_path),
             "ZALO_BOT_TOKEN": mask_secret(self.zalo_bot_token),
             "ZALO_BOT_TOKEN_SET": bool(self.zalo_bot_token),
             "ZALO_BOT_WEBHOOK_SECRET": mask_secret(self.zalo_bot_webhook_secret),
@@ -481,10 +492,6 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
     Cập nhật an toàn các khóa được phép vào file .env local rồi nạp lại nóng.
     Không ghi đè khóa bí mật nếu người dùng giữ nguyên chuỗi che (••••) hoặc bỏ trống khi chưa yêu cầu xóa.
     """
-    existing_lines: list[str] = []
-    if ENV_PATH.exists():
-        existing_lines = ENV_PATH.read_text(encoding="utf-8").splitlines()
-
     filtered: dict[str, str] = {}
     for k, v in updates.items():
         if k not in ALLOWED_ENV_KEYS or v is None:
@@ -582,29 +589,34 @@ def save_env_settings(updates: dict[str, Any]) -> dict[str, Any]:
             "COMPACT_KEEP_RECENT phải nhỏ hơn COMPACT_AFTER_MESSAGES khi bật nén tự động."
         )
 
-    seen: set[str] = set()
-    new_lines: list[str] = []
-    for line in existing_lines:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in line:
-            new_lines.append(line)
-            continue
-        key = line.split("=", 1)[0].strip()
-        if key in filtered:
-            new_lines.append(f"{key}={filtered[key]}")
-            seen.add(key)
-        else:
-            new_lines.append(line)
+    with _ENV_WRITE_LOCK:
+        existing_lines: list[str] = []
+        if ENV_PATH.exists():
+            existing_lines = ENV_PATH.read_text(encoding="utf-8").splitlines()
 
-    for key, val in filtered.items():
-        if key not in seen:
-            new_lines.append(f"{key}={val}")
+        seen: set[str] = set()
+        new_lines: list[str] = []
+        for line in existing_lines:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in line:
+                new_lines.append(line)
+                continue
+            key = line.split("=", 1)[0].strip()
+            if key in filtered:
+                new_lines.append(f"{key}={filtered[key]}")
+                seen.add(key)
+            else:
+                new_lines.append(line)
 
-    _atomic_write_text(ENV_PATH, "\n".join(new_lines).rstrip() + "\n")
-    for key, val in filtered.items():
-        os.environ[key] = val
-    settings.reload()
-    return settings.to_safe_dict()
+        for key, val in filtered.items():
+            if key not in seen:
+                new_lines.append(f"{key}={val}")
+
+        _atomic_write_text(ENV_PATH, "\n".join(new_lines).rstrip() + "\n")
+        for key, val in filtered.items():
+            os.environ[key] = val
+        settings.reload()
+        return settings.to_safe_dict()
 
 
 _BOT_IDENTITY_CACHE: tuple[str, int, int, dict[str, Any]] | None = None
@@ -666,7 +678,7 @@ def save_bot_identity(data: dict[str, Any]) -> dict[str, Any]:
     _atomic_write_text(path, json.dumps(current, ensure_ascii=False, indent=2) + "\n")
     _BOT_IDENTITY_CACHE = None
     _SYSTEM_PROMPT_CACHE = None
-    _notify_agent_data_changed()
+    notify_agent_data_changed()
     return current
 
 
@@ -752,17 +764,11 @@ def load_company_profile() -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _notify_agent_data_changed() -> None:
-    agent_mod = sys.modules.get("app.agent_core")
-    if agent_mod is not None and hasattr(agent_mod, "bump_agent_data_version"):
-        agent_mod.bump_agent_data_version()
-
-
 def save_company_profile(data: dict[str, Any]) -> dict[str, Any]:
     """Lưu cập nhật hồ sơ công ty chuẩn."""
     path = DATA_DIR / "company_profile.json"
     _atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    _notify_agent_data_changed()
+    notify_agent_data_changed()
     return data
 
 
@@ -1009,7 +1015,7 @@ def save_promotions(data: dict[str, Any]) -> dict[str, Any]:
             base = None
     normalized = normalize_promotions_payload(data, base=base)
     _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
-    _notify_agent_data_changed()
+    notify_agent_data_changed()
     return normalized
 
 
@@ -1591,5 +1597,5 @@ def save_policies(data: dict[str, Any]) -> dict[str, Any]:
     normalized = normalize_policies_payload(data, base=current)
     path = DATA_DIR / "policies.json"
     _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
-    _notify_agent_data_changed()
+    notify_agent_data_changed()
     return normalized
