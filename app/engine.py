@@ -93,6 +93,7 @@ from app.pronoun import apply_pronoun, detect_proxy_order_signal, resolve_pronou
 from app.sheets_sync import sync_order_to_sheet, sync_support_to_sheet
 from app.tool_router import route_with_llm_tools
 from app.vision import extract_product_from_image
+from app.product_images import product_image_path
 
 logger = logging.getLogger(__name__)
 
@@ -437,6 +438,7 @@ class ChatEngine:
                 "retail_price": p["retail_price"],
                 "price_formatted": format_vnd(p["retail_price"]),
                 "buy_url": p.get("buy_url", ""),
+                "image_url": f"/product-images/{p['sku']}" if product_image_path(p["sku"]) else "",
             }
             for p in products[:3]
         ]
@@ -2200,7 +2202,42 @@ class ChatEngine:
 
                 # Câu hỏi danh mục / đếm SKU phải lấy số liệu trực tiếp từ SQLite.
                 catalog_query = route.get("catalog_query")
-                if catalog_query:
+                asks_product_image = bool(
+                    re.search(
+                        r"\b(?:gui|xem|muon xem|xin xem|cho xem|cho em xem|gui em)\s+(?:anh|hinh)"
+                        r"(?:\s+(?:mau|san pham))?\b"
+                        r"|\b(?:co|shop co|em co)\s+(?:anh|hinh)\s+(?:mau|san pham|khong|ko|kh|k)\b"
+                        r"|\b(?:anh|hinh)\s+san pham\b",
+                        norm_query_raw,
+                    )
+                )
+                by_sku_image = {p["sku"]: p for p in products}
+                image_context = (
+                    matched_prods
+                    if matched_prods
+                    else [by_sku_image[sku] for sku in dict.fromkeys(last_products) if sku in by_sku_image]
+                )
+                image_products = [p for p in image_context if product_image_path(p["sku"])][:3]
+                if asks_product_image and image_context:
+                    if image_products:
+                        cards = self._build_product_cards(image_products)
+                        matched_prods = image_products
+                        reply = (
+                            "Dạ em gửi ảnh các mẫu mình vừa xem ạ. "
+                            "Anh/chị thích mẫu nào thì nhắn số thứ tự hoặc tên mẫu để em hỗ trợ tiếp nhé!"
+                        )
+                    else:
+                        cards = []
+                        matched_prods = image_context[:3]
+                        reply = (
+                            "Dạ hiện em chưa có ảnh cho các mẫu vừa xem. "
+                            "Anh/chị cho em biết mẫu muốn xem, em gửi thông tin chi tiết nhé!"
+                        )
+                    intent = "product_catalog"
+                    matched_level = "exact"
+                    mode_used = "deterministic_catalog"
+                    _short_circuit = True
+                elif catalog_query:
                     reply = answer_catalog_query(catalog_query, products)
                     intent = "product_catalog"
                     matched_level = "exact"

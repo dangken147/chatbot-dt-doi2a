@@ -974,6 +974,31 @@
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
+    .msg-product-images {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 9px;
+    }
+    .msg-product-image-card {
+      width: min(170px, 46%);
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface-2);
+    }
+    .msg-product-image-card img {
+      display: block;
+      width: 100%;
+      height: 145px;
+      object-fit: contain;
+      background: #fff;
+    }
+    .msg-product-image-caption {
+      padding: 6px 8px;
+      font-size: 12px;
+      line-height: 1.35;
+    }
     .msg-user {
       align-self: flex-end;
       background: var(--fb);
@@ -5927,6 +5952,7 @@
           return;
         }
         log.innerHTML = res.messages.map(renderChatMessageHtml).join("");
+        restoreProductImagesForConversation(userId);
         log.scrollTop = log.scrollHeight;
       } catch (e) {
         renderLoadError("chatLog", e.message, () => loadConversationDetail(userId));
@@ -6047,6 +6073,63 @@
         (messageText ? `<div class="msg-body">${esc(messageText)}</div>` : "") +
         `<div class="msg-meta"><span>${metaText}</span>${bugBtn}</div>` +
       `</div>`;
+    }
+
+    function productImageCacheKey(userId) {
+      return `dt_product_images:${userId}`;
+    }
+
+    function readProductImageCache(userId) {
+      try {
+        const value = JSON.parse(localStorage.getItem(productImageCacheKey(userId)) || "{}");
+        return value && typeof value === "object" ? value : {};
+      } catch (_) { return {}; }
+    }
+
+    function renderProductImagesInReply(messageId, cards, scroll = false) {
+      const items = (cards || []).filter(card => card && card.image_url).slice(0, 3);
+      if (!items.length) return;
+      const bubble = document.querySelector(`#chatLog .msg-bot[data-msg-id="${CSS.escape(String(messageId))}"]`);
+      if (!bubble || bubble.querySelector(".msg-product-images")) return;
+      const gallery = document.createElement("div");
+      gallery.className = "msg-product-images";
+      for (const card of items) {
+        const item = document.createElement("div");
+        item.className = "msg-product-image-card";
+        const image = document.createElement("img");
+        image.src = card.image_url;
+        image.alt = card.name || "Ảnh sản phẩm";
+        image.loading = "eager";
+        const caption = document.createElement("div");
+        caption.className = "msg-product-image-caption";
+        caption.textContent = `${card.name || card.sku || "Sản phẩm"}${card.price_formatted ? ` · ${card.price_formatted}` : ""}`;
+        item.append(image, caption);
+        gallery.append(item);
+      }
+      const meta = bubble.querySelector(".msg-meta");
+      bubble.insertBefore(gallery, meta || null);
+      if (scroll) {
+        const log = document.getElementById("chatLog");
+        if (log) log.scrollTop = log.scrollHeight;
+      }
+    }
+
+    function restoreProductImagesForConversation(userId) {
+      const cache = readProductImageCache(userId);
+      Object.entries(cache).forEach(([messageId, cards]) => renderProductImagesInReply(messageId, cards));
+    }
+
+    function showProductImagesInLatestReply(cards) {
+      const items = (cards || []).filter(card => card && card.image_url).slice(0, 3);
+      if (!items.length || !state.activeUserId) return;
+      const latestReply = [...(state.activeMessages || [])].reverse().find(message => message.role === "assistant");
+      if (!latestReply) return;
+      const cache = readProductImageCache(state.activeUserId);
+      cache[String(latestReply.id)] = items;
+      const ids = Object.keys(cache).sort((a, b) => Number(a) - Number(b));
+      ids.slice(0, Math.max(0, ids.length - 50)).forEach(id => delete cache[id]);
+      try { localStorage.setItem(productImageCacheKey(state.activeUserId), JSON.stringify(cache)); } catch (_) {}
+      renderProductImagesInReply(latestReply.id, items, true);
     }
 
     /* ==================== POLLER LỊCH SỬ GẦN THỜI GIAN THỰC ==================== */
@@ -6884,6 +6967,7 @@
       const channel = state.activeChannel || "messenger";
       state.activeUserId = uid;
       setChatSendState(true);
+      let chatResponse = null;
       try {
         if (imageFile && state.conversationMode === "human") {
           throw new Error("Gửi ảnh trong chế độ nhân viên chưa được hỗ trợ.");
@@ -6894,7 +6978,7 @@
           form.append("message", msg);
           form.append("channel", channel);
           form.append("dry_run", "false");
-          await api("/api/chat/image", { method: "POST", body: form });
+          chatResponse = await api("/api/chat/image", { method: "POST", body: form });
         } else if (state.conversationMode === "human") {
           await api(`/api/conversations/${encodeURIComponent(uid)}/messages`, {
             method: "POST",
@@ -6902,7 +6986,7 @@
             body: JSON.stringify({ message: msg }),
           });
         } else {
-          await api("/api/chat", {
+          chatResponse = await api("/api/chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ user_id: uid, message: msg, channel, dry_run: false }),
@@ -6913,6 +6997,7 @@
         clearPendingChatImage();
         setChatSendState(false);
         await loadHistoryBundle();
+        showProductImagesInLatestReply(chatResponse?.cards);
       } catch (e) {
         setChatSendState(false, `Chưa gửi được. Tin nhắn và ảnh vẫn được giữ để thử lại. ${e.message}`);
         toast("Lỗi gửi tin: " + e.message);

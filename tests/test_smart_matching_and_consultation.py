@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -185,3 +187,71 @@ def test_unknown_off_topic_still_hits_hotline_fallback(smart_client):
     r = _chat(client, "u_off_topic", "Câu hỏi chưa có trong kho")
     assert "chưa có thông tin khớp" in r["reply"].lower(), r["reply"]
     assert "0833 83 11 83" in r["reply"], r["reply"]
+
+
+def test_product_image_followups_reuse_recent_product_context(smart_client, monkeypatch):
+    client, _ = smart_client
+    monkeypatch.setattr(engine_mod, "product_image_path", lambda _sku: Path("sample.jpg"))
+    uid = "u_product_image_followup"
+
+    listed = _chat(client, uid, "chè yến giá bao nhiêu")
+    assert listed["cards"], listed
+
+    asked = _chat(client, uid, "có ảnh mẫu ko e")
+    assert asked["intent"] == "product_catalog", asked
+    assert "gửi ảnh" in asked["reply"].lower(), asked["reply"]
+    assert asked["cards"] and all(card["image_url"] for card in asked["cards"]), asked
+
+    clarified = _chat(client, uid, "ảnh sản phẩm á")
+    assert clarified["intent"] == "product_catalog", clarified
+    assert clarified["cards"] and all(card["image_url"] for card in clarified["cards"]), clarified
+
+
+def test_product_image_endpoint_is_public_and_serves_the_mapped_file(smart_client, tmp_path, monkeypatch):
+    client, _ = smart_client
+    image_file = tmp_path / "sample.jpg"
+    image_file.write_bytes(b"test image payload")
+    monkeypatch.setattr(main_mod, "product_image_path", lambda sku: image_file if sku == "KN-YDP70" else None)
+
+    response = client.get("/product-images/KN-YDP70")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.content == b"test image payload"
+
+
+def test_messenger_webhook_sends_product_images_after_reply(smart_client, monkeypatch):
+    _, _ = smart_client
+    sent = []
+
+    async def fake_chat(**_kwargs):
+        return {
+            "reply": "Dạ em gửi ảnh sản phẩm ạ!",
+            "cards": [{"image_url": "/product-images/KN-YDP70"}],
+            "intent": "product_catalog",
+            "mode_used": "deterministic_catalog",
+            "latency_ms": 1,
+        }
+
+    async def fake_send(recipient_id, reply_text="", image_url=""):
+        sent.append((recipient_id, reply_text, image_url))
+        return True
+
+    monkeypatch.setattr(main_mod.engine, "chat", fake_chat)
+    monkeypatch.setattr(main_mod, "_send_meta_message", fake_send)
+    payload = {
+        "entry": [{
+            "messaging": [{
+                "sender": {"id": "psid_image_test"},
+                "message": {"mid": "m_image_test", "text": "có ảnh mẫu không"},
+            }]
+        }]
+    }
+
+    result = asyncio.run(
+        main_mod._process_meta_webhook_body(payload, send_live=True, public_base_url="https://chat.example")
+    )
+    assert result["processed_count"] == 1, result
+    assert sent == [
+        ("psid_image_test", "Dạ em gửi ảnh sản phẩm ạ!", ""),
+        ("psid_image_test", "", "https://chat.example/product-images/KN-YDP70"),
+    ]

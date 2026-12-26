@@ -46,6 +46,7 @@ from app.config import (
 )
 from app.database import BUG_CATEGORIES, BUG_STATUSES, Database
 from app.engine import ChatEngine, format_compact_summary
+from app.product_images import product_image_path
 from app.llm_client import (
     MAX_LLM_REPLY_CHARS,
     build_llm_payload,
@@ -198,7 +199,7 @@ _webhook_deduper = _WebhookDeduper(ttl_sec=600.0, max_items=2000)
 async def admin_basic_auth(request: Request, call_next):
     """Khóa Trang Quản Trị bằng ADMIN_PASSWORD; hỗ trợ khóa tách riêng CHAT_API_KEY cho nhóm /api/chat."""
     path = request.url.path
-    if request.method == "OPTIONS" or path in PUBLIC_PATHS:
+    if request.method == "OPTIONS" or path in PUBLIC_PATHS or path.startswith("/product-images/"):
         return await call_next(request)
 
     client_ip = request.client.host if request.client else "unknown"
@@ -401,6 +402,14 @@ async def serve_dashboard():
     if not index_path.exists():
         return PlainTextResponse("Không tìm thấy static/index.html", status_code=404)
     return FileResponse(str(index_path))
+
+
+@app.get("/product-images/{sku}", include_in_schema=False)
+async def serve_product_image(sku: str):
+    image_path = product_image_path(sku)
+    if image_path is None:
+        raise HTTPException(status_code=404, detail="Chưa có ảnh cho sản phẩm này")
+    return FileResponse(str(image_path), headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/customer-sim", include_in_schema=False)
@@ -1972,13 +1981,18 @@ async def meta_webhook_verify(
     raise HTTPException(status_code=403, detail="Sai hoặc chưa cấu hình META_VERIFY_TOKEN")
 
 
-async def _send_meta_message(recipient_id: str, reply_text: str) -> bool:
+async def _send_meta_message(recipient_id: str, reply_text: str = "", image_url: str = "") -> bool:
     """Bắn HTTP POST về Graph API /me/messages nếu đã cấu hình META_PAGE_ACCESS_TOKEN."""
     if not settings.meta_page_access_token:
         return False
     url = "https://graph.facebook.com/v21.0/me/messages"
     params = {"access_token": settings.meta_page_access_token}
-    payload = {"recipient": {"id": recipient_id}, "message": {"text": reply_text}}
+    message: dict[str, Any]
+    if image_url:
+        message = {"attachment": {"type": "image", "payload": {"url": image_url, "is_reusable": True}}}
+    else:
+        message = {"text": reply_text}
+    payload = {"recipient": {"id": recipient_id}, "message": message}
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(url, params=params, json=payload)
@@ -1987,7 +2001,9 @@ async def _send_meta_message(recipient_id: str, reply_text: str) -> bool:
         return False
 
 
-async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = True) -> dict[str, Any]:
+async def _process_meta_webhook_body(
+    body: dict[str, Any], send_live: bool = True, public_base_url: str = ""
+) -> dict[str, Any]:
     processed: list[dict[str, Any]] = []
     skipped_echo = 0
     skipped_duplicate = 0
@@ -2043,7 +2059,17 @@ async def _process_meta_webhook_body(body: dict[str, Any], send_live: bool = Tru
                 image_urls=image_urls or None,
                 is_sticker=is_sticker,
             )
-            sent_to_meta = await _send_meta_message(sender_id, res["reply"]) if send_live else False
+            sent_to_meta = False
+            if send_live:
+                sent_to_meta = await _send_meta_message(sender_id, res["reply"])
+                image_urls_to_send = [
+                    f"{public_base_url.rstrip('/')}{card['image_url']}"
+                    for card in (res.get("cards") or [])[:3]
+                    if card.get("image_url") and public_base_url
+                ]
+                for image_url in image_urls_to_send:
+                    image_sent = await _send_meta_message(sender_id, image_url=image_url)
+                    sent_to_meta = sent_to_meta and image_sent
             processed.append(
                 {
                     "sender_id": sender_id,
@@ -2086,7 +2112,21 @@ async def meta_webhook_receive(request: Request, background_tasks: BackgroundTas
     except Exception:
         raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ") from None
     if settings.has_meta_token:
-        background_tasks.add_task(_process_meta_webhook_body, body, True)
+        public_base_url = str(request.base_url).rstrip("/")
+        forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",", 1)[0].strip()
+        forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip()
+        if not forwarded_proto:
+            forwarded_proto = (
+                "https"
+                if request.headers.get("cf-ray")
+                or '"scheme":"https"' in request.headers.get("cf-visitor", "")
+                else request.url.scheme
+            )
+        if forwarded_host:
+            public_base_url = f"{forwarded_proto}://{forwarded_host}"
+        elif forwarded_proto != request.url.scheme:
+            public_base_url = f"{forwarded_proto}://{request.url.netloc}"
+        background_tasks.add_task(_process_meta_webhook_body, body, True, public_base_url)
         return {"status": "EVENT_RECEIVED", "queued": True}
     return await _process_meta_webhook_body(body, send_live=True)
 

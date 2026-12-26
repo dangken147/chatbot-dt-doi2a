@@ -17,6 +17,9 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
+# Product image bundle is delivered separately from the source branch.
+static/product_images/*
+
 # Dữ liệu sao lưu & prompt thử nghiệm cục bộ
 backups/
 data/prompts/*.txt
