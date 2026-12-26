@@ -60,6 +60,13 @@ from app.llm_client import (
     is_reasoning_model,
 )
 from app.pricing import VALID_SALES_CHANNELS, is_online_product
+from app.product_images import (
+    delete_custom_product_image,
+    has_custom_product_image,
+    product_image_path,
+    product_image_url,
+    save_custom_product_image,
+)
 from app.pronoun import VALID_PRONOUNS, VALID_REGIONS, inspect_region_signals
 from app.sheets_sync import (
     get_last_sheet_sync_error,
@@ -207,7 +214,7 @@ _webhook_debouncer = MessageDebouncer(
 async def admin_basic_auth(request: Request, call_next):
     """Khóa Trang Quản Trị bằng ADMIN_PASSWORD; hỗ trợ khóa tách riêng CHAT_API_KEY cho nhóm /api/chat."""
     path = request.url.path
-    if request.method == "OPTIONS" or path in PUBLIC_PATHS:
+    if request.method == "OPTIONS" or path in PUBLIC_PATHS or path.startswith("/product-images/"):
         return await call_next(request)
 
     client_ip = request.client.host if request.client else "unknown"
@@ -427,6 +434,14 @@ async def serve_customer_simulator():
     if not page_path.exists():
         return PlainTextResponse("Không tìm thấy static/customer_sim.html", status_code=404)
     return FileResponse(str(page_path))
+
+
+@app.get("/product-images/{sku}", include_in_schema=False)
+async def serve_product_image(sku: str):
+    image_path = product_image_path(sku)
+    if image_path is None:
+        raise HTTPException(status_code=404, detail="Chưa có ảnh cho sản phẩm này")
+    return FileResponse(str(image_path), headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/graph", include_in_schema=False)
@@ -1011,6 +1026,17 @@ async def api_import_qa_csv(
 # =========================================================================
 # PHÂN HỆ 2: QUẢN LÝ 43 SKU
 # =========================================================================
+def _with_product_image_meta(product: dict[str, Any]) -> dict[str, Any]:
+    sku = str(product.get("sku") or "")
+    url = product_image_url(sku)
+    return {
+        **product,
+        "image_url": url,
+        "has_image": bool(url),
+        "has_custom_image": has_custom_product_image(sku),
+    }
+
+
 @app.get("/api/products")
 async def api_products(q: str = "", category: str = "", sales_channel: str = "") -> dict[str, Any]:
     items = db.get_all_products()
@@ -1030,7 +1056,8 @@ async def api_products(q: str = "", category: str = "", sales_channel: str = "")
             or needle in p["category"].lower()
             or needle in (p.get("brand") or "").lower()
         ]
-    return {"total": len(items), "items": items}
+    enriched = [_with_product_image_meta(p) for p in items]
+    return {"total": len(enriched), "items": enriched}
 
 
 @app.get("/api/products/export-csv")
@@ -1048,7 +1075,7 @@ async def api_create_product(body: ProductUpsert) -> dict[str, Any]:
     if body.sales_channel not in VALID_SALES_CHANNELS:
         raise HTTPException(status_code=400, detail="sales_channel chỉ nhận 'online' hoặc 'offline_only'.")
     saved = db.upsert_product(body.model_dump())
-    return {"status": "ok", "item": saved, "total": len(db.get_all_products())}
+    return {"status": "ok", "item": _with_product_image_meta(saved), "total": len(db.get_all_products())}
 
 
 @app.put("/api/products/{sku}")
@@ -1058,7 +1085,61 @@ async def api_update_product(sku: str, body: ProductUpsert) -> dict[str, Any]:
     payload = body.model_dump()
     payload["sku"] = sku
     saved = db.upsert_product(payload)
-    return {"status": "ok", "item": saved, "total": len(db.get_all_products())}
+    return {"status": "ok", "item": _with_product_image_meta(saved), "total": len(db.get_all_products())}
+
+
+@app.post("/api/products/{sku}/image")
+async def api_upload_product_image(sku: str, image: UploadFile = File(...)) -> dict[str, Any]:
+    """Tải hoặc thay ảnh đại diện riêng cho 1 SKU (JPEG/PNG/WebP <= 4 MB)."""
+    product = db.get_product_by_sku(sku)
+    if not product:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy SKU {sku}")
+    try:
+        raw = await image.read(MAX_IMAGE_BYTES + 1)
+    finally:
+        await image.close()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Ảnh tải lên đang trống.")
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Ảnh vượt quá giới hạn 4 MB.")
+    actual_mime = _sniff_upload_image_mime(raw)
+    if not actual_mime or actual_mime not in ALLOWED_IMAGE_MIMES:
+        raise HTTPException(status_code=415, detail="Chỉ hỗ trợ ảnh JPEG, PNG hoặc WebP hợp lệ.")
+    declared_mime = (image.content_type or "").split(";", 1)[0].strip().lower()
+    if declared_mime == "image/jpg":
+        declared_mime = "image/jpeg"
+    if declared_mime and declared_mime != actual_mime:
+        raise HTTPException(status_code=415, detail="Định dạng ảnh không khớp với nội dung file.")
+    try:
+        save_custom_product_image(product["sku"], raw, actual_mime)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    meta = _with_product_image_meta(product)
+    return {
+        "status": "ok",
+        "sku": meta["sku"],
+        "image_url": meta["image_url"],
+        "has_image": meta["has_image"],
+        "has_custom_image": meta["has_custom_image"],
+    }
+
+
+@app.delete("/api/products/{sku}/image")
+async def api_delete_product_image(sku: str) -> dict[str, Any]:
+    """Xóa ảnh tải riêng của SKU (tự quay lại ảnh gốc nếu SKU có ảnh trong gói)."""
+    product = db.get_product_by_sku(sku)
+    if not product:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy SKU {sku}")
+    removed = delete_custom_product_image(product["sku"])
+    meta = _with_product_image_meta(product)
+    return {
+        "status": "ok",
+        "sku": meta["sku"],
+        "removed": removed,
+        "image_url": meta["image_url"],
+        "has_image": meta["has_image"],
+        "has_custom_image": meta["has_custom_image"],
+    }
 
 
 @app.delete("/api/products/{sku}")

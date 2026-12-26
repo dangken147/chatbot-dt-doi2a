@@ -21,3 +21,6 @@ Thumbs.db
 backups/
 data/prompts/*.txt
 data/policies.json
+
+# Gói ảnh sản phẩm & ảnh tải lên theo SKU (phân phối tách rời mã nguồn)
+static/product_images/

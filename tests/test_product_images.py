@@ -1,0 +1,289 @@
+"""Layer-1 contract tests for product image store, cards_json persistence, AgentCore image tool, and webhooks."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.config as cfg
+import app.main as main_mod
+from app.database import Database
+from app.engine import ChatEngine
+
+# Minimal valid 1x1 JPEG and 1x1 PNG payloads
+MINI_JPEG = bytes.fromhex(
+    "ffd8ffe000104a46494600010101004800480000ffdb0043000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b1016101113141515150c0f171816141812141514ffc0000b080001000101011100ffc40014000100000000000000000000000000000009ffc40014100100000000000000000000000000000000ffda0008010100003f0037ff00d9"
+)
+MINI_PNG = (
+    b"\x89PNG\r\n\x1a\n"
+    b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+    b"\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N"
+    b"\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+def _basic_auth_header(password: str, username: str = "admin") -> dict[str, str]:
+    token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+    return {"Authorization": f"Basic {token}"}
+
+
+@pytest.fixture()
+def image_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Isolated DB, config, and product_images directory inside tmp_path."""
+    import app.product_images as img_mod
+
+    img_dir = tmp_path / "product_images"
+    custom_dir = img_dir / "custom"
+    img_dir.mkdir(parents=True)
+    # Seed a few bundled images matching _SKU_IMAGE_FILES
+    (img_dir / "product_18.jpg").write_bytes(MINI_JPEG)  # KN-YDP70
+    (img_dir / "product_32.jpg").write_bytes(MINI_JPEG)  # KN-YKT70
+    (img_dir / "product_22.jpg").write_bytes(MINI_JPEG)  # TTRN, TTRN500, TTRN1000
+    (img_dir / "product_05.jpg").write_bytes(MINI_JPEG)  # DT-YKD70
+
+    monkeypatch.setattr(img_mod, "PRODUCT_IMAGES_DIR", img_dir)
+    monkeypatch.setattr(img_mod, "CUSTOM_PRODUCT_IMAGES_DIR", custom_dir)
+
+    data_dir = tmp_path / "data"
+    prompts_dir = data_dir / "prompts"
+    prompts_dir.mkdir(parents=True)
+    (data_dir / "bot_identity.json").write_text(
+        json.dumps({"brand_name": "DT Food — DT Group", "hotline": "0833 83 11 83"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (data_dir / "company_profile.json").write_text("{}", encoding="utf-8")
+    (data_dir / "promotions.json").write_text(
+        json.dumps(
+            {
+                "currency": "VNĐ",
+                "allow_stacking": False,
+                "shipping_policy": {"status": "active", "note": "Giao hàng 3-5 ngày."},
+                "sku_promos": [],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    env_file = tmp_path / ".env"
+    env_file.write_text("LLM_MODE=offline\nADMIN_PASSWORD=\n", encoding="utf-8")
+
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    monkeypatch.setattr(cfg, "DATA_DIR", data_dir)
+    monkeypatch.setattr(cfg, "PROMPTS_DIR", prompts_dir)
+    monkeypatch.setattr(cfg, "ENV_PATH", env_file)
+    monkeypatch.setattr(cfg.settings, "llm_mode", "offline")
+    monkeypatch.setattr(cfg.settings, "admin_password", "")
+    monkeypatch.setattr(cfg.settings, "chat_api_key", "")
+    monkeypatch.setattr(cfg.settings, "meta_page_access_token", "")
+    monkeypatch.setattr(cfg.settings, "meta_app_secret", "")
+    monkeypatch.setattr(cfg.settings, "zalo_bot_token", "")
+    monkeypatch.setattr(cfg.settings, "zalo_bot_webhook_secret", "")
+    monkeypatch.setattr(cfg.settings, "webhook_debounce_sec", 0.0)
+
+    temp_db = Database(db_path=tmp_path / "isolated_images.db")
+    temp_db.upsert_products(
+        [
+            {
+                "sku": "KN-YDP70",
+                "stt": 1,
+                "name": "Yến chưng đường phèn 18% KHANEST - (Hũ lẻ)",
+                "brand": "KhaNest",
+                "category": "Yến sào",
+                "retail_price": 41000,
+                "target_users": ["gia đình"],
+                "synonyms": ["Yến chưng đường phèn 70ml"],
+                "notes": "Thành phần: Nước, Đường phèn 5,4g, Sợi yến tươi 3,6g, Rong nho 250mg.",
+                "sales_channel": "online",
+            },
+            {
+                "sku": "KN-YKT70",
+                "stt": 4,
+                "name": "Khanest - Yến chưng dành cho trẻ em Taurine + Lysine",
+                "brand": "KhaNest",
+                "category": "Yến sào",
+                "retail_price": 42000,
+                "target_users": ["trẻ em", "gia đình"],
+                "synonyms": ["yến trẻ em"],
+                "notes": "Thành phần: Sợi yến tươi 3,6g, Taurine 50mg, Lysine 40mg.",
+                "sales_channel": "online",
+            },
+            {
+                "sku": "DT-YKD70",
+                "stt": 16,
+                "name": "DTNest - Yến chưng không đường 70ml",
+                "brand": "DTNest",
+                "category": "Yến sào",
+                "retail_price": 50000,
+                "target_users": ["người ăn kiêng", "người lớn tuổi"],
+                "synonyms": ["yến không đường"],
+                "notes": "Thành phần: Sợi yến tươi 6g, Isomalt 0,6g, Bột sữa 7%.",
+                "sales_channel": "online",
+            },
+            {
+                "sku": "TTRN",
+                "stt": 30,
+                "name": "Thạch thanh rong nho 3 vị (15 cây/Hộp)",
+                "brand": "Okinawa",
+                "category": "Thạch rong nho",
+                "retail_price": 77000,
+                "target_users": ["gia đình", "trẻ em"],
+                "synonyms": ["thạch thanh"],
+                "notes": "Thành phần: Rong nho 90%, nước muối bão hòa 10%.",
+                "sales_channel": "online",
+            },
+            {
+                "sku": "TTRN500",
+                "stt": 31,
+                "name": "Thạch thanh rong nho 500gr",
+                "brand": "Okinawa",
+                "category": "Thạch rong nho",
+                "retail_price": 66000,
+                "target_users": ["gia đình"],
+                "synonyms": ["thạch 500g"],
+                "notes": "Có 3 vị: dâu, táo xanh, xoài.",
+                "sales_channel": "online",
+            },
+            {
+                "sku": "BJVD",
+                "stt": 39,
+                "name": "Baby Joy - Nước trái cây yến sào rong nho (vị dâu)",
+                "brand": "Baby Joy",
+                "category": "Nước Baby Joy",
+                "retail_price": 330000,
+                "target_users": ["trẻ em"],
+                "synonyms": ["baby joy dâu"],
+                "notes": "Thành phần: Tổ yến tươi 3,5g, chiết xuất dâu 2,5g.",
+                "sales_channel": "online",
+            },
+        ]
+    )
+    temp_engine = ChatEngine(temp_db)
+    monkeypatch.setattr(main_mod, "db", temp_db)
+    monkeypatch.setattr(main_mod, "engine", temp_engine)
+    main_mod._auth_fail_limiter._hits.clear()
+    main_mod._chat_rate_limiter._hits.clear()
+    main_mod._webhook_deduper._seen.clear()
+
+    return TestClient(main_mod.app), temp_db, temp_engine, img_dir, custom_dir
+
+
+def test_product_image_path_resolves_bundled_custom_and_blocks_traversal(image_env):
+    import app.product_images as img_mod
+
+    _, _, _, img_dir, custom_dir = image_env
+
+    # Bundled SKU resolves
+    assert img_mod.product_image_path("kn-ydp70") == (img_dir / "product_18.jpg").resolve()
+    assert img_mod.product_image_url("KN-YDP70").startswith("/product-images/KN-YDP70?v=")
+    assert not img_mod.has_custom_product_image("KN-YDP70")
+
+    # Missing-image SKU returns None / ""
+    assert img_mod.product_image_path("BJVD") is None
+    assert img_mod.product_image_url("BJVD") == ""
+
+    # Path traversal & invalid SKU names are rejected
+    for bad in ("../.env", "..\\app\\main.py", "KN/YDP70", "", "  ", ".hidden"):
+        assert img_mod.product_image_path(bad) is None
+        assert img_mod.product_image_url(bad) == ""
+
+    # Custom upload for shared-image SKU TTRN500 overrides ONLY TTRN500, leaving TTRN on bundled product_22.jpg
+    saved = img_mod.save_custom_product_image("TTRN500", MINI_PNG, "image/png")
+    assert saved.parent == custom_dir.resolve()
+    assert img_mod.product_image_path("TTRN500") == saved
+    assert img_mod.has_custom_product_image("TTRN500")
+    assert img_mod.product_image_path("TTRN") == (img_dir / "product_22.jpg").resolve()
+    assert not img_mod.has_custom_product_image("TTRN")
+
+    # Replacing PNG with JPEG cleans up old PNG
+    saved_jpg = img_mod.save_custom_product_image("TTRN500", MINI_JPEG, "image/jpeg")
+    assert saved_jpg.suffix == ".jpg"
+    assert not saved.exists()
+
+    # Deleting custom image restores bundled image
+    assert img_mod.delete_custom_product_image("TTRN500") is True
+    assert not img_mod.has_custom_product_image("TTRN500")
+    assert img_mod.product_image_path("TTRN500") == (img_dir / "product_22.jpg").resolve()
+
+
+def test_public_product_image_endpoint_bypasses_auth_and_handles_missing(image_env, monkeypatch):
+    client, _, _, _, _ = image_env
+    monkeypatch.setattr(cfg.settings, "admin_password", "secret123")
+
+    # Public endpoint serves bundled image without Basic Auth
+    r_ok = client.get("/product-images/KN-YDP70")
+    assert r_ok.status_code == 200
+    assert r_ok.content == MINI_JPEG
+    assert "max-age=" in r_ok.headers.get("cache-control", "")
+
+    # Missing image SKU returns 404 (not 401)
+    r_miss = client.get("/product-images/BJVD")
+    assert r_miss.status_code == 404
+
+    # Path traversal attempt returns 404
+    r_trav = client.get("/product-images/..%2F..%2F.env")
+    assert r_trav.status_code == 404
+
+
+def test_admin_product_image_upload_validation_and_delete(image_env, monkeypatch):
+    client, _, _, _, _ = image_env
+    monkeypatch.setattr(cfg.settings, "admin_password", "secret123")
+    headers = _basic_auth_header("secret123")
+
+    # Protected behind admin auth
+    r_unauth = client.post(
+        "/api/products/BJVD/image",
+        files={"image": ("bjvd.png", MINI_PNG, "image/png")},
+    )
+    assert r_unauth.status_code == 401
+
+    # Unknown SKU -> 404
+    r_unknown = client.post(
+        "/api/products/NO-SUCH-SKU/image",
+        headers=headers,
+        files={"image": ("x.png", MINI_PNG, "image/png")},
+    )
+    assert r_unknown.status_code == 404
+
+    # Spoofed MIME (text pretending to be JPEG) -> 415
+    r_bad_mime = client.post(
+        "/api/products/BJVD/image",
+        headers=headers,
+        files={"image": ("fake.jpg", b"not a real jpeg", "image/jpeg")},
+    )
+    assert r_bad_mime.status_code == 415
+
+    # Valid upload for BJVD (missing-image SKU) -> 200 and visible in GET /api/products & public endpoint
+    r_up = client.post(
+        "/api/products/BJVD/image",
+        headers=headers,
+        files={"image": ("bjvd.png", MINI_PNG, "image/png")},
+    )
+    assert r_up.status_code == 200, r_up.text
+    body = r_up.json()
+    assert body["has_image"] is True
+    assert body["has_custom_image"] is True
+    assert body["image_url"].startswith("/product-images/BJVD?v=")
+
+    r_list = client.get("/api/products", headers=headers)
+    assert r_list.status_code == 200
+    by_sku = {item["sku"]: item for item in r_list.json()["items"]}
+    assert by_sku["BJVD"]["has_image"] is True
+    assert by_sku["BJVD"]["has_custom_image"] is True
+    assert by_sku["KN-YDP70"]["has_image"] is True
+    assert by_sku["KN-YDP70"]["has_custom_image"] is False
+
+    r_pub = client.get("/product-images/BJVD")
+    assert r_pub.status_code == 200
+    assert r_pub.content == MINI_PNG
+
+    # Delete custom upload on BJVD -> back to has_image=False
+    r_del = client.delete("/api/products/BJVD/image", headers=headers)
+    assert r_del.status_code == 200
+    assert r_del.json()["has_image"] is False
+    assert r_del.json()["has_custom_image"] is False
+    assert client.get("/product-images/BJVD").status_code == 404
