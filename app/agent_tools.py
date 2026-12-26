@@ -670,7 +670,7 @@ class AgentToolExecutor:
                     excluded.add(str(item).strip().upper())
 
         aud_targets = _canonical_audiences(f"{audience_raw} {query}")
-        norm_q_raw = normalize_text(query)
+        norm_q_raw = _normalize_search_units(normalize_text(query))
         preserve_last_products = False
 
         # Nếu khách hỏi đích danh số thứ tự ("1", "mẫu 1", "sản phẩm số 1") trên danh sách vừa gợi ý
@@ -710,16 +710,46 @@ class AgentToolExecutor:
                 }
             # Bỏ chữ "tuổi" (có dấu) và cụm "<số> tuổi" để không trùng không dấu với "yến tươi"
             query_no_age = re.sub(r"\b\d{1,2}\s*tuổi\b|\btuổi\b", " ", query, flags=re.IGNORECASE)
-            norm_q_no_age = _CHILD_AGE_RE.sub(" ", normalize_text(query_no_age))
+            norm_q_no_age = _normalize_search_units(_CHILD_AGE_RE.sub(" ", normalize_text(query_no_age)))
             q_tokens = [t for t in norm_q_no_age.split() if len(t) >= 2 and t not in _SEARCH_FILLER_TOKENS]
             norm_q = " ".join(q_tokens)
             exact_sku_q = norm_q_raw.replace(" ", "")
             wants_no_sugar = ("khong duong" in norm_q_raw) and ("duong phen" not in norm_q_raw)
+            explicit_diet_q = any(
+                k in norm_q_raw for k in ("an kieng", "tieu duong", "giam can", "eat clean", "kieng duong")
+            )
+            if wants_no_sugar and not audience_raw and not explicit_diet_q:
+                aud_targets.discard("nguoi an kieng")
+
+            q_brands = _detect_brands(norm_q_raw)
+            search_pack_cues = (
+                "loc", "hop qua", "khay", "tho", "hu le", "6 hu", "4 hu",
+                "hop 5 goi", "hop 12 goi", "goi zip",
+                "70ml", "100g", "240g", "500g", "1000g", "15 cay",
+            )
+            search_strict_pack_cues = {
+                "loc", "hop qua", "khay", "tho", "hu le",
+                "hop 5 goi", "hop 12 goi", "goi zip",
+            }
+            has_specific_pack_cue = any(_has_cue(norm_q_raw, c) for c in search_pack_cues)
+            is_rong_nho_q = ("rong nho" in norm_q_raw) and ("che" not in norm_q_raw) and ("yen" not in norm_q_raw)
+            wants_detail_notes = bool(_DETAIL_NOTES_QUERY_RE.search(norm_q_raw))
             all_norm_cats = {
                 normalize_text(str(p.get("category") or ""))
                 for p in self.products
                 if p.get("category")
             }
+            combined_user_norm = normalize_text(f"{query} {self.raw_user_message}")
+            is_browsing_query = bool(
+                audience_raw
+                or max_price is not None
+                or min_price is not None
+                or (norm_q in all_norm_cats)
+                or re.search(
+                    r"\b(?:cac loai|nhung loai|cac mau|nhung mau|uu dai|khuyen mai|goi y|noi bat|ban chay|phu hop|mau khac|them mau)\b",
+                    combined_user_norm,
+                )
+            )
 
             for p in self.products:
                 sku_up = str(p["sku"]).upper()
@@ -731,33 +761,44 @@ class AgentToolExecutor:
                 if min_price is not None and price < min_price:
                     continue
 
-                norm_name = normalize_text(p.get("name") or "")
+                norm_name = _normalize_search_units(normalize_text(p.get("name") or ""))
                 norm_cat = normalize_text(str(p.get("category") or ""))
+                norm_brand = normalize_text(str(p.get("brand") or ""))
+                norm_syn = _normalize_search_units(
+                    normalize_text(" ".join(str(x) for x in (p.get("synonyms") or [])))
+                )
                 p_auds = _product_audiences(p)
-                if wants_no_sugar and "khong duong" not in norm_name and "nguoi an kieng" not in p_auds:
+                if wants_no_sugar and "khong duong" not in norm_name:
                     continue
                 if audience_raw and aud_targets and not (aud_targets & p_auds):
                     continue
+                if len(q_brands) == 1:
+                    p_brands = _detect_brands(f"{norm_brand} {norm_name}")
+                    if not (q_brands & p_brands):
+                        continue
 
                 sku_compact = normalize_text(p["sku"]).replace(" ", "")
                 is_exact_sku = bool(exact_sku_q and exact_sku_q == sku_compact)
                 score = 0.0
                 if aud_targets and (aud_targets & p_auds):
                     score += 45.0
+                if len(q_brands) == 1:
+                    score += 25.0
                 if is_exact_sku:
                     score += 150.0
                 elif norm_q:
-                    hay = normalize_text(
-                        " ".join(
-                            [
-                                str(p.get("sku") or ""),
-                                str(p.get("name") or ""),
-                                str(p.get("brand") or ""),
-                                str(p.get("category") or ""),
-                                " ".join(str(x) for x in (p.get("synonyms") or [])),
-                                " ".join(str(x) for x in (p.get("target_users") or [])),
-                                str(p.get("notes") or ""),
-                            ]
+                    hay = _normalize_search_units(
+                        normalize_text(
+                            " ".join(
+                                [
+                                    str(p.get("sku") or ""),
+                                    str(p.get("name") or ""),
+                                    str(p.get("brand") or ""),
+                                    str(p.get("category") or ""),
+                                    " ".join(str(x) for x in (p.get("synonyms") or [])),
+                                    " ".join(str(x) for x in (p.get("target_users") or [])),
+                                ]
+                            )
                         )
                     )
                     if norm_cat and norm_q == norm_cat:
@@ -768,8 +809,32 @@ class AgentToolExecutor:
                         overlap = sum(1 for t in q_tokens if t in hay)
                         score += (overlap / len(q_tokens)) * 35.0
                     score += fuzz.token_set_ratio(norm_q, norm_name) * 0.35
-                    # Tránh thạch rong nho đè lên rong nho tách nước khi khách chỉ hỏi "rong nho"
-                    if "thach" in (norm_name + " " + norm_cat) and "thach" not in norm_q:
+                    if wants_detail_notes:
+                        norm_notes = _normalize_search_units(normalize_text(str(p.get("notes") or "")))
+                        if norm_notes and any(t in norm_notes for t in q_tokens):
+                            score += 15.0
+                    is_single_jar = _is_single_jar_product(norm_name, norm_syn)
+                    for cue in search_pack_cues:
+                        in_q = _has_cue(norm_q_raw, cue)
+                        if cue == "70ml":
+                            in_p = _has_cue(norm_name, "70ml") or (is_single_jar and _has_cue(norm_syn, "70ml"))
+                        elif cue == "hu le":
+                            in_p = is_single_jar
+                        else:
+                            in_p = _has_cue(norm_name, cue)
+                        if in_q and in_p:
+                            score += 22.0
+                        elif in_q and not in_p:
+                            score -= 16.0
+                        elif has_specific_pack_cue and (not in_q) and in_p and cue in search_strict_pack_cues:
+                            score -= 16.0
+                    # Tách sạch Chè yến khỏi truy vấn "rong nho" và giữ Okinawa trên Thạch rong nho
+                    if is_rong_nho_q:
+                        if norm_cat == "che yen" or "che yen" in norm_name:
+                            score -= 45.0
+                        elif "thach" in (norm_name + " " + norm_cat) and "thach" not in norm_q_raw:
+                            score -= 12.0
+                    elif "thach" in (norm_name + " " + norm_cat) and "thach" not in norm_q_raw:
                         score -= 25.0
                     if not aud_targets and max_price is None and min_price is None and score < 32.0:
                         continue
@@ -786,9 +851,22 @@ class AgentToolExecutor:
 
             # Khi truy vấn cụm sản phẩm đặc thù (>=2 từ, không phải tên danh mục chung), ưu tiên đúng dòng khớp cụm trong tên
             if norm_q and len(q_tokens) >= 2 and norm_q not in all_norm_cats and not aud_targets and max_price is None and min_price is None:
-                exact_name_hits = [pair for pair in scored if norm_q in normalize_text(pair[1].get("name") or "")]
+                exact_name_hits = [
+                    pair
+                    for pair in scored
+                    if norm_q in _normalize_search_units(normalize_text(pair[1].get("name") or ""))
+                ]
                 if exact_name_hits:
                     scored = exact_name_hits
+
+            # Khi khách hỏi đích danh 1 SKU cụ thể (có dấu hiệu đóng gói/khối lượng) và top-1 bỏ xa top-2 -> trả gọn 1 SKU
+            if (
+                not is_browsing_query
+                and has_specific_pack_cue
+                and len(scored) >= 2
+                and (scored[0][0] - scored[1][0]) >= 18.0
+            ):
+                scored = [scored[0]]
 
             # Khi khách hỏi sản phẩm nổi bật / không lọc cụ thể -> chọn đa dạng mỗi danh mục 1 mẫu tiêu biểu trước
             if not norm_q and not aud_targets and max_price is None and min_price is None and len(scored) > 1:
@@ -811,6 +889,40 @@ class AgentToolExecutor:
                         break
                     round_idx += 1
                 hits = diverse
+            elif (
+                is_rong_nho_q
+                and "thach" not in norm_q_raw
+                and not q_brands
+                and not has_specific_pack_cue
+                and limit >= 5
+                and len(scored) >= 4
+            ):
+                # Đảm bảo câu hỏi chung về "rong nho" gồm đủ Okinawa (#1-#3) + đại diện Thạch thanh & Thạch mềm (không lặp thừa 1 nhóm)
+                picked: list[dict[str, Any]] = []
+                picked_skus: set[str] = set()
+                for _, p in scored:
+                    if normalize_text(str(p.get("category") or "")) == "rong nho" and len(picked) < 3:
+                        picked.append(p)
+                        picked_skus.add(str(p["sku"]).upper())
+                for _, p in scored:
+                    pn = normalize_text(p.get("name") or "")
+                    if "thach thanh" in pn and str(p["sku"]).upper() not in picked_skus and len(picked) < limit:
+                        picked.append(p)
+                        picked_skus.add(str(p["sku"]).upper())
+                        break
+                for _, p in scored:
+                    pn = normalize_text(p.get("name") or "")
+                    if "thach mem" in pn and str(p["sku"]).upper() not in picked_skus and len(picked) < limit:
+                        picked.append(p)
+                        picked_skus.add(str(p["sku"]).upper())
+                        break
+                for _, p in scored:
+                    if len(picked) >= limit:
+                        break
+                    if str(p["sku"]).upper() not in picked_skus:
+                        picked.append(p)
+                        picked_skus.add(str(p["sku"]).upper())
+                hits = picked[:limit]
             else:
                 hits = [p for _, p in scored[:limit]]
 

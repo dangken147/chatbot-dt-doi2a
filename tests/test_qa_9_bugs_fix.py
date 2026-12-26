@@ -554,3 +554,51 @@ def test_resolve_sku_multi_item_no_cross_bleed_and_conflicting_pack_hint_ignored
     assert res_s["total_price"] == 82000
 
 
+def test_case03_04_05_01_search_products_narrows_specific_sku_and_triggers_single_image(
+    tmp_path: Path,
+) -> None:
+    # Case 03: DTNest yến chưng không đường hũ 70ml -> ONLY DT-YKD70 (NO hộp quà, NO rong nho DT-RT100)
+    ex3 = _make_real_executor(tmp_path, raw_user_message="DTNest yến chưng không đường hũ 70ml giá bao nhiêu ạ?")
+    r3 = ex3.execute("search_products", {"query": "DTNest yến chưng không đường hũ 70ml"})
+    assert [p["sku"] for p in r3["products"]] == ["DT-YKD70"]
+    assert len(ex3.resolved_output_cards()) == 1
+
+    # Case 04: Rong nho Okinawa gói zip 100g -> ONLY DT-RT100 (NO CYRN, NO other packs)
+    ex4 = _make_real_executor(
+        tmp_path, raw_user_message="Rong nho Okinawa gói zip 100g bên mình bán bao nhiêu một gói vậy em?"
+    )
+    r4 = ex4.execute("search_products", {"query": "Rong nho Okinawa gói zip 100g"})
+    assert [p["sku"] for p in r4["products"]] == ["DT-RT100"]
+    assert len(ex4.resolved_output_cards()) == 1
+
+    # Case 05: Hộp 5 gói rong nho Okinawa 100g -> ONLY DT-RH100 (NO CYH2/HCYTT, NO other packs)
+    ex5 = _make_real_executor(
+        tmp_path, raw_user_message="Hộp 5 gói rong nho Okinawa 100g giá hiện tại bao nhiêu vậy?"
+    )
+    r5 = ex5.execute("search_products", {"query": "Hộp 5 gói rong nho Okinawa 100g"})
+    assert [p["sku"] for p in r5["products"]] == ["DT-RH100"]
+    assert len(ex5.resolved_output_cards()) == 1
+
+    # Case 01: KhaNest yến chưng đường phèn hũ 70ml -> ONLY KN-YDP70 (41.000đ)
+    ex1 = _make_real_executor(
+        tmp_path, raw_user_message="Chị ơi, KhaNest yến chưng đường phèn hũ 70ml giá bao nhiêu vậy?"
+    )
+    r1 = ex1.execute("search_products", {"query": "KhaNest yến chưng đường phèn hũ 70ml"})
+    assert [p["sku"] for p in r1["products"]] == ["KN-YDP70"]
+
+
+def test_case10_search_products_rong_nho_excludes_che_yen_and_includes_thach_groups(
+    tmp_path: Path,
+) -> None:
+    ex = _make_real_executor(
+        tmp_path, raw_user_message="Dạo này bên mình đang có ưu đãi gì cho các loại rong nho vậy em?"
+    )
+    r = ex.execute("search_products", {"query": "rong nho", "limit": 5})
+    skus = [p["sku"] for p in r["products"]]
+    assert skus[0] == "DT-RT100"
+    assert not any(s in {"CYRN", "CYH2", "HCYTT"} for s in skus), f"Chè yến leaked into rong nho: {skus}"
+    assert any(s in {"TTRN", "TTRN500"} for s in skus), f"Missing Thạch thanh rong nho: {skus}"
+    assert "TM4V" in skus, f"Missing Thạch mềm rong nho 4 vị: {skus}"
+
+
+
