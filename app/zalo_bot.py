@@ -6,6 +6,7 @@ Webhook xác thực bằng header ``X-Bot-Api-Secret-Token`` do Zalo gửi kèm.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import mimetypes
 from pathlib import Path
@@ -122,7 +123,7 @@ async def send_photo_file(
     if clean_caption:
         form_data["caption"] = clean_caption
     try:
-        file_bytes = path.read_bytes()
+        file_bytes = await asyncio.to_thread(path.read_bytes)
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(
                 api_url("sendPhoto", bot_token),

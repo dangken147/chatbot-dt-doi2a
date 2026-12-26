@@ -3392,6 +3392,7 @@
               <option value="all">Tất cả kênh</option>
               <option value="messenger">Messenger</option>
               <option value="zalo">Zalo</option>
+              <option value="web">Web API</option>
               <option value="web_test">Chat thử</option>
             </select>
             <button type="button" class="btn btn-sm" id="regActiveFilterChip" onclick="clearRegionFilter()" hidden>Lọc: <span id="regActiveFilterLabel"></span> ✕</button>
@@ -4151,7 +4152,10 @@
       btn.classList.add("active");
       document.getElementById(`sub-${parent}-${name}`).classList.add("active");
       if (sec.classList.contains("active")) _updateTabHash(parent, name);
-      if (parent === "history") syncHistoryViewportMode();
+      if (parent === "history") {
+        syncHistoryViewportMode();
+        if (name === "orders") loadOrdersAndSupport();
+      }
     }
 
     function closeModal(id) {
@@ -6170,6 +6174,12 @@
       renderConversationList();
     }
 
+    function _buildConvListSig(ch, q, items) {
+      return `${ch}|${q}|${state.activeUserId}|` + items.map(c =>
+        `${c.user_id}:${c.channel || ""}:${c.customer_name || ""}:${c.message_count}:${c.last_msg_id ?? c.last_at ?? ""}:${c.order_active ? 1 : 0}:${c.order_step || ""}`
+      ).join(",");
+    }
+
     async function loadConversations({ preserveActive = false } = {}) {
       try {
         const ch = document.getElementById("channelFilter").value;
@@ -6178,6 +6188,7 @@
         if (!preserveActive) state.renderedUserId = "";
         await renderConversationList({ preserveActive });
       } catch (e) {
+        state.lastConvListSig = "";
         renderLoadError("convItems", e.message, () => loadConversations({ preserveActive }));
         toast("Không tải được danh sách hội thoại: " + e.message);
       }
@@ -6227,6 +6238,7 @@
       }
 
       list.innerHTML = buildConversationListHtml(items);
+      state.lastConvListSig = _buildConvListSig(ch, q, items);
 
       if (!preserveActive && (switched || (state.activeUserId && state.renderedUserId !== state.activeUserId))) {
         await selectConversation(state.activeUserId, state.activeChannel);
@@ -6255,6 +6267,7 @@
     async function selectConversation(userId, channel = "messenger") {
       state.activeUserId = userId;
       state.activeChannel = channel;
+      state.lastConvListSig = "";
       setActiveConvControlsDisabled(false);
       document.getElementById("activeUserLabel").textContent = userId;
       const badge = document.getElementById("activeChannelBadge");
@@ -6549,10 +6562,14 @@
     }
 
     async function pollActiveConversation() {
-      if (state.chatPollInFlight) return;
+      if (state.chatPollInFlight) {
+        state.chatPollQueued = true;
+        return;
+      }
       const uid = state.activeUserId;
       if (!uid) return;
       state.chatPollInFlight = true;
+      state.chatPollQueued = false;
       try {
         const res = await api(
           `/api/conversations/${encodeURIComponent(uid)}/updates?after_id=${Number(state.lastMsgId || 0)}`
@@ -6609,12 +6626,17 @@
         announceConv(`Có ${fresh.length} tin nhắn mới`);
       } finally {
         state.chatPollInFlight = false;
+        if (state.chatPollQueued) {
+          state.chatPollQueued = false;
+          pollActiveConversation();
+        }
       }
     }
 
     async function refreshConversationListSilently() {
       const ch = document.getElementById("channelFilter")?.value || "all";
       const res = await api(`/api/conversations?channel=${encodeURIComponent(ch)}`);
+      if ((document.getElementById("channelFilter")?.value || "all") !== ch) return;
       state.conversations = res.items || [];
       const q = (document.getElementById("convSearchInput")?.value || "").trim().toLowerCase();
       const items = state.conversations.filter(c => {
@@ -6629,6 +6651,9 @@
       if (countEl) countEl.textContent = items.length;
       const list = document.getElementById("convItems");
       if (!list) return;
+      const sig = _buildConvListSig(ch, q, items);
+      if (state.lastConvListSig === sig) return;
+      state.lastConvListSig = sig;
       if (!items.length) {
         list.innerHTML = `<div class="empty-cell" style="padding:20px;">${state.conversations.length ? "Không tìm thấy hội thoại khớp bộ lọc." : "Chưa có hội thoại nào."}</div>`;
         return;
@@ -7382,6 +7407,7 @@
       state.activeUserId = uid;
       setChatSendState(true);
       try {
+        let chatRes = null;
         if (imageFile && state.conversationMode === "human") {
           throw new Error("Gửi ảnh trong chế độ nhân viên chưa được hỗ trợ.");
         } else if (imageFile) {
@@ -7391,15 +7417,15 @@
           form.append("message", msg);
           form.append("channel", channel);
           form.append("dry_run", "false");
-          await api("/api/chat/image", { method: "POST", body: form });
+          chatRes = await api("/api/chat/image", { method: "POST", body: form });
         } else if (state.conversationMode === "human") {
-          await api(`/api/conversations/${encodeURIComponent(uid)}/messages`, {
+          chatRes = await api(`/api/conversations/${encodeURIComponent(uid)}/messages`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ message: msg }),
           });
         } else {
-          await api("/api/chat", {
+          chatRes = await api("/api/chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ user_id: uid, message: msg, channel, dry_run: false }),
@@ -7409,7 +7435,15 @@
         inp.value = "";
         clearPendingChatImage();
         setChatSendState(false);
-        await loadHistoryBundle();
+        if (state.renderedUserId === uid) {
+          await pollActiveConversation();
+        } else {
+          await loadConversationDetail(uid);
+        }
+        await refreshConversationListSilently();
+        if (chatRes && (chatRes.order_saved || chatRes.support_saved)) {
+          await Promise.all([loadOrdersAndSupport(), loadHealth()]);
+        }
       } catch (e) {
         setChatSendState(false, `Chưa gửi được. Tin nhắn và ảnh vẫn được giữ để thử lại. ${e.message}`);
         toast("Lỗi gửi tin: " + e.message);
@@ -7686,7 +7720,7 @@
         );
       });
       tbody.innerHTML = rows.map(s => {
-        const chLabel = s.channel === "messenger" ? "Messenger" : (s.channel === "web_test" ? "Chat thử" : s.channel);
+        const chLabel = s.channel === "messenger" ? "Messenger" : (s.channel === "zalo" ? "Zalo" : (s.channel === "web" ? "Web API" : (s.channel === "web_test" ? "Chat thử" : s.channel)));
         const curP = s.customer_pronoun || "anh/chị";
         const curR = s.customer_region || "neutral";
         const pOpts = ["anh/chị", "quý khách", "anh", "chị", "cô", "chú", "bác"]

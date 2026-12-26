@@ -461,6 +461,21 @@ class Database:
 
                 CREATE INDEX IF NOT EXISTS idx_chat_bug_reports_msg_id
                 ON chat_bug_reports (message_id);
+
+                CREATE INDEX IF NOT EXISTS idx_chat_bug_reports_user_msg
+                ON chat_bug_reports (user_id, message_id);
+
+                CREATE INDEX IF NOT EXISTS idx_orders_unsynced
+                ON orders (sheet_synced, id);
+
+                CREATE INDEX IF NOT EXISTS idx_support_tickets_unsynced
+                ON support_tickets (sheet_synced, id);
+
+                CREATE INDEX IF NOT EXISTS idx_support_tickets_user_id
+                ON support_tickets (user_id, id DESC);
+
+                CREATE INDEX IF NOT EXISTS idx_chat_messages_channel_user_id
+                ON chat_messages (channel, user_id, id);
                 """
             )
             try:
@@ -1136,6 +1151,88 @@ class Database:
             ).fetchone()
         return int(row["last_id"] if row else 0)
 
+    def get_conversation_updates_bundle(
+        self, user_id: str, after_id: int, limit: int = 200
+    ) -> dict[str, Any]:
+        """Gom 6 truy vấn của endpoint poll /updates vào duy nhất 1 kết nối SQLite."""
+        with self._connect() as conn:
+            msg_rows = conn.execute(
+                """
+                SELECT * FROM chat_messages
+                WHERE user_id = ? AND id > ?
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (user_id, int(after_id), limit),
+            ).fetchall()
+            agg_row = conn.execute(
+                "SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id FROM chat_messages WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            sess_row = conn.execute(
+                "SELECT * FROM sessions WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            mode_row = conn.execute(
+                "SELECT mode, source FROM conversation_control WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            rep_rows = conn.execute(
+                """
+                SELECT message_id, id FROM chat_bug_reports
+                WHERE user_id = ? AND message_id IS NOT NULL
+                """,
+                (user_id,),
+            ).fetchall()
+
+        messages = [_hydrate_chat_message(r) for r in msg_rows]
+        total = int(agg_row["cnt"] if agg_row else 0)
+        last_id = (
+            int(messages[-1]["id"])
+            if messages
+            else (0 if total == 0 else int(agg_row["max_id"] if agg_row else 0))
+        )
+        if not sess_row:
+            session = {
+                "user_id": user_id,
+                "history": [],
+                "order_state": {},
+                "last_products": [],
+                "compact_state": {},
+                "customer_pronoun": "",
+                "customer_region": "",
+            }
+        else:
+            def _safe_json(raw: Any, expected_type: type, default: Any) -> Any:
+                try:
+                    val = json.loads(raw or "")
+                    return val if isinstance(val, expected_type) else default
+                except Exception:
+                    return default
+
+            session = {
+                "user_id": user_id,
+                "history": _safe_json(sess_row["history_json"], list, []),
+                "order_state": _safe_json(sess_row["order_state_json"], dict, {}),
+                "last_products": _safe_json(sess_row["last_products_json"], list, []),
+                "compact_state": _safe_json(sess_row["compact_state_json"], dict, {}),
+                "customer_pronoun": (sess_row["customer_pronoun"] or "").strip(),
+                "customer_region": (sess_row["customer_region"] or "").strip(),
+            }
+        if not mode_row:
+            conv_mode = "bot"
+        else:
+            m = str(mode_row["mode"] or "bot")
+            conv_mode = "bot" if (m == "human" and str(mode_row["source"] or "legacy") != "manual") else m
+        reported_map = {int(r["message_id"]): int(r["id"]) for r in rep_rows}
+        return {
+            "messages": messages,
+            "total": total,
+            "last_id": last_id,
+            "session": session,
+            "conversation_mode": conv_mode,
+            "reported_messages": reported_map,
+        }
+
     def update_session_profile(
         self,
         user_id: str,
@@ -1282,6 +1379,16 @@ class Database:
         with self._connect() as conn:
             conn.execute("UPDATE orders SET sheet_synced = 1 WHERE id = ?", (order_id,))
 
+    def mark_orders_synced(self, order_ids: list[int]) -> None:
+        clean_ids = [int(i) for i in order_ids if i is not None]
+        if not clean_ids:
+            return
+        with self._connect() as conn:
+            conn.executemany(
+                "UPDATE orders SET sheet_synced = 1 WHERE id = ?",
+                [(i,) for i in clean_ids],
+            )
+
     def list_unsynced_orders(self, limit: int = 200) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -1368,6 +1475,16 @@ class Database:
     def mark_ticket_synced(self, ticket_id: int) -> None:
         with self._connect() as conn:
             conn.execute("UPDATE support_tickets SET sheet_synced = 1 WHERE id = ?", (ticket_id,))
+
+    def mark_tickets_synced(self, ticket_ids: list[int]) -> None:
+        clean_ids = [int(i) for i in ticket_ids if i is not None]
+        if not clean_ids:
+            return
+        with self._connect() as conn:
+            conn.executemany(
+                "UPDATE support_tickets SET sheet_synced = 1 WHERE id = ?",
+                [(i,) for i in clean_ids],
+            )
 
     def list_unsynced_tickets(self, limit: int = 200) -> list[dict[str, Any]]:
         with self._connect() as conn:

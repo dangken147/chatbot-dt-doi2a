@@ -6,6 +6,7 @@ import asyncio
 import base64
 import ipaddress
 import json
+import logging
 import re
 import socket
 from typing import Any
@@ -15,6 +16,8 @@ import httpx
 
 from app.config import settings
 from app.llm_client import _unwrap_openai_payload
+
+logger = logging.getLogger(__name__)
 
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 ALLOWED_IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp"}
@@ -129,11 +132,12 @@ async def fetch_image_as_data_url(
                         if len(buf) > max_bytes:
                             return None, "image_too_large"
                     if not buf:
-                        return None, "image_too_large"
+                        return None, "empty_image"
                     b64 = base64.b64encode(bytes(buf)).decode("ascii")
                     return f"data:{ctype};base64,{b64}", "ok"
             return None, "too_many_redirects"
-    except Exception:
+    except Exception as exc:
+        logger.warning("Vision image fetch failed: %s", type(exc).__name__)
         return None, "image_fetch_failed"
 
 
@@ -228,8 +232,9 @@ async def _extract_with_gemini(data_url: str, user_caption: str, model: str) -> 
         if not raw_content:
             return {"ok": False, "reason": "vision_non_json"}
         return _parse_ocr_json(raw_content)
-    except Exception:
+    except Exception as exc:
         # Không trả exception text ra API vì có thể chứa URL/header/request nhạy cảm.
+        logger.warning("Vision Gemini OCR failed: %s", type(exc).__name__)
         return {"ok": False, "reason": "vision_api_failed"}
 
 
@@ -273,7 +278,8 @@ async def _extract_with_openai_compatible(
             .strip()
         )
         return _parse_ocr_json(raw_content)
-    except Exception:
+    except Exception as exc:
+        logger.warning("Vision %s OCR failed: %s", provider, type(exc).__name__)
         return {"ok": False, "reason": "vision_api_failed"}
 
 

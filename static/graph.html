@@ -701,6 +701,12 @@
     const POLL_MS = 2500;
 
     const MODE_LABELS = {
+      agent_live: "AI Agent (Chính)",
+      agent_fallback_model: "AI Agent (Dự phòng)",
+      agent_l2_cache: "Bộ nhớ đệm L2",
+      offline_minimal: "Chế độ cục bộ tối giản",
+      operator: "Nhân viên trả lời",
+      human_handoff: "Nhân viên tiếp quản",
       live_llm: "AI trực tiếp",
       verified_fallback: "Dự phòng an toàn (đã lọc AI)",
       deterministic_guardrail: "Bộ lọc an toàn (không gọi AI)",
@@ -719,6 +725,7 @@
     const INTENT_LABELS = {
       empty: "Tin trống / Mở đầu",
       general: "Hỏi đáp chung",
+      general_chat: "Trao đổi & Tư vấn chung",
       company_qa: "Hỏi đáp & Chính sách",
       company_profile: "Hồ sơ công ty",
       product_price_recommend: "Tư vấn sản phẩm & Giá",
@@ -726,8 +733,14 @@
       hard_pricing_cart: "Tính giỏ nhiều món",
       hard_pricing_promo_trap: "Khuyến mãi & Chiết khấu",
       promo_policy: "Chính sách khuyến mãi",
+      policy_van_chuyen: "Chính sách vận chuyển",
+      policy_doi_tra: "Chính sách đổi trả",
+      policy_thanh_toan: "Chính sách thanh toán",
+      policy_bao_hanh: "Chính sách bảo hành",
+      policy_khieu_nai: "Chính sách khiếu nại",
       order_flow: "Đặt hàng 6 bước",
       handoff: "Chuyển nhân viên",
+      human_handoff: "Nhân viên hỗ trợ",
       sticker_greeting: "Nhận nhãn dán",
       trap_medical_competitor: "Bẫy y tế / Đối thủ",
       trap_off_topic: "Ngoài phạm vi / Cướp lệnh",
@@ -908,7 +921,7 @@
       else if (intent === "trap_medical_competitor" || intent === "trap_off_topic" ||
         (mode === "deterministic_fallback" && reply.includes("chua co thong tin khop"))) branch = 6;
       else if (intent === "hard_pricing_promo_trap" || intent === "promo_policy" || /chiet khau|giam gia|khuyen mai|voucher|ngan sach|tam gia|duoi \d|khoang \d/.test(user)) branch = 3;
-      else if (["product_price_recommend","product_catalog","hard_pricing_cart","company_qa","company_profile","general"].includes(intent)) branch = 2;
+      else if (["product_price_recommend","product_catalog","hard_pricing_cart","company_qa","company_profile","general","general_chat"].includes(intent) || intent.startsWith("policy_")) branch = 2;
       else if (mode === "deterministic_guardrail") branch = 6;
       const names = {1:"Luồng 1 · Chào và hỏi nhu cầu",2:"Luồng 2 · Tư vấn sản phẩm",3:"Luồng 3 · Ngân sách và khuyến mãi",4:"Luồng 4 · Đặt hàng",5:"Luồng 5 · Chuyển nhân viên",6:"Luồng 6 · Ngoài phạm vi"};
       const nodes = ["customer","greeting","need"], edges = ["start","identify"];
@@ -1094,6 +1107,23 @@
       noteEl.textContent = compactSummary ? `${parts.join(" · ")} — ${compactSummary}` : parts.join(" · ");
     }
 
+    function renderInspectorMeta(data) {
+      if (!data) return;
+      renderContextMeter(data.context_meter, data.compact_summary);
+      const rawPronoun = (data.customer_pronoun || "anh/chị").trim();
+      document.getElementById("metaPronoun").textContent =
+        rawPronoun ? rawPronoun[0].toUpperCase() + rawPronoun.slice(1) : "Anh/chị";
+      const regMap = { bac: "Miền Bắc", trung: "Miền Trung", nam: "Miền Nam" };
+      document.getElementById("metaRegion").textContent = regMap[data.customer_region] || "Toàn quốc";
+      document.getElementById("statTurns").textContent = String(state.turns.length);
+      document.getElementById("metaOrder").textContent = data.order_active ? "Đang thu thông tin đơn" : "Không";
+      document.getElementById("metaCompact").textContent = data.compact_summary
+        ? `Auto-Compact: ${data.compact_summary}`
+        : "Auto-Compact: Chưa cần nén lịch sử.";
+      document.getElementById("chatCount").textContent = `${(data.messages || []).length} tin`;
+      document.getElementById("traceCount").textContent = `${state.turns.length} lượt`;
+    }
+
     function renderInspector() {
       const data = state.sessionData;
       const chatEl = document.getElementById("chatList");
@@ -1124,19 +1154,7 @@
         return;
       }
 
-      renderContextMeter(data.context_meter, data.compact_summary);
-      const rawPronoun = (data.customer_pronoun || "anh/chị").trim();
-      document.getElementById("metaPronoun").textContent =
-        rawPronoun ? rawPronoun[0].toUpperCase() + rawPronoun.slice(1) : "Anh/chị";
-      const regMap = { bac: "Miền Bắc", trung: "Miền Trung", nam: "Miền Nam" };
-      document.getElementById("metaRegion").textContent = regMap[data.customer_region] || "Toàn quốc";
-      document.getElementById("statTurns").textContent = String(state.turns.length);
-      document.getElementById("metaOrder").textContent = data.order_active ? "Đang thu thông tin đơn" : "Không";
-      document.getElementById("metaCompact").textContent = data.compact_summary
-        ? `Auto-Compact: ${data.compact_summary}`
-        : "Auto-Compact: Chưa cần nén lịch sử.";
-      document.getElementById("chatCount").textContent = `${(data.messages || []).length} tin`;
-      document.getElementById("traceCount").textContent = `${state.turns.length} lượt`;
+      renderInspectorMeta(data);
 
       chatEl.innerHTML = state.turns.map((t, idx) => {
         const userHtml = t.userText
@@ -1219,7 +1237,7 @@
         renderInspector();
         selectTurn(state.selectedTurnIdx, Boolean(animateOnNew && isNewTurn));
       } else {
-        renderInspector();
+        renderInspectorMeta(data);
       }
     }
 

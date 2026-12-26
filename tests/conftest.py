@@ -75,6 +75,14 @@ def _reset_runtime_singletons() -> None:
     llm_mod = sys.modules.get("app.llm_client")
     if llm_mod is not None and hasattr(llm_mod, "clear_llm_cache"):
         llm_mod.clear_llm_cache()
+    cfg._JSON_FILE_CACHE.clear()
+    rag_mod = sys.modules.get("app.qa_rag")
+    if rag_mod is not None:
+        rag_mod._RAG_INDEX_CACHE.clear()
+        rag_mod._MEM_VEC_CACHE.clear()
+    pimg_mod = sys.modules.get("app.product_images")
+    if pimg_mod is not None:
+        pimg_mod._IMAGE_URL_CACHE.clear()
     main_mod = sys.modules.get("app.main")
     if main_mod is not None:
         for attr in ("_auth_fail_limiter", "_chat_rate_limiter"):

@@ -1091,7 +1091,10 @@ async def api_export_qa_csv():
 async def api_import_qa_csv(
     file: UploadFile = File(...), replace: bool = Query(False)
 ) -> dict[str, Any]:
-    raw = await file.read(MAX_CSV_BYTES + 1)
+    try:
+        raw = await file.read(MAX_CSV_BYTES + 1)
+    finally:
+        await file.close()
     if len(raw) > MAX_CSV_BYTES:
         raise HTTPException(status_code=413, detail="File CSV vượt quá giới hạn 5 MB.")
     try:
@@ -1102,7 +1105,7 @@ async def api_import_qa_csv(
         result = db.import_qa_csv(text, replace=replace)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"status": "ok", **result, "total_now": len(db.get_all_qa())}
+    return {"status": "ok", **result, "total_now": db.count_qa()}
 
 
 # =========================================================================
@@ -1277,7 +1280,10 @@ async def api_export_promotions_csv():
 
 @app.post("/api/promotions/import-csv")
 async def api_import_promotions_csv(file: UploadFile = File(...)) -> dict[str, Any]:
-    raw = await file.read(MAX_CSV_BYTES + 1)
+    try:
+        raw = await file.read(MAX_CSV_BYTES + 1)
+    finally:
+        await file.close()
     if len(raw) > MAX_CSV_BYTES:
         raise HTTPException(status_code=413, detail="File CSV vượt quá giới hạn 5 MB.")
     try:
@@ -1808,23 +1814,17 @@ async def api_operator_message(user_id: str, body: OperatorMessage) -> dict[str,
 
 @app.get("/api/conversations/{user_id}/updates")
 async def api_conversation_updates(user_id: str, after_id: int = 0) -> dict[str, Any]:
-    """Cập nhật tăng dần cho poller: chỉ trả tin mới hơn `after_id` + trạng thái phiên."""
+    """Cập nhật tăng dần cho poller: dùng 1 kết nối SQLite trả tin mới hơn `after_id` + trạng thái phiên."""
     if after_id < 0:
         raise HTTPException(status_code=400, detail="after_id phải >= 0")
-    messages = db.get_conversation_messages_after(user_id, after_id)
-    total = db.count_conversation_messages(user_id)
-    session = db.get_session(user_id)
-    last_id = (
-        int(messages[-1]["id"])
-        if messages
-        else (0 if total == 0 else db.get_last_message_id(user_id))
-    )
+    bundle = db.get_conversation_updates_bundle(user_id, after_id)
+    session = bundle["session"]
     return {
         "user_id": user_id,
-        "messages": messages,
-        "conversation_mode": db.get_conversation_mode(user_id),
-        "last_id": last_id,
-        "total": total,
+        "messages": bundle["messages"],
+        "conversation_mode": bundle["conversation_mode"],
+        "last_id": bundle["last_id"],
+        "total": bundle["total"],
         "order_active": bool(
             session.get("order_state", {}).get("active")
             or session.get("order_state", {}).get("draft_order")
@@ -1834,7 +1834,7 @@ async def api_conversation_updates(user_id: str, after_id: int = 0) -> dict[str,
         "compact_summary": format_compact_summary(session.get("compact_state") or {}),
         "context_meter": _build_context_meter(session),
         "reported_messages": {
-            str(k): v for k, v in db.get_reported_message_map(user_id).items()
+            str(k): v for k, v in bundle["reported_messages"].items()
         },
     }
 
@@ -2001,8 +2001,7 @@ async def api_sync_sheets(scope: str = "all") -> dict[str, Any]:
                     done_ids = list(batch_res.get("synced_ids") or []) + list(
                         batch_res.get("skipped_ids") or []
                     )
-                    for oid in done_ids:
-                        db.mark_order_synced(oid)
+                    db.mark_orders_synced(done_ids)
                     synced_orders += len(done_ids)
                 else:
                     failed += len(pending_orders)
@@ -2026,8 +2025,7 @@ async def api_sync_sheets(scope: str = "all") -> dict[str, Any]:
                     done_ids = list(batch_res.get("synced_ids") or []) + list(
                         batch_res.get("skipped_ids") or []
                     )
-                    for tid in done_ids:
-                        db.mark_ticket_synced(tid)
+                    db.mark_tickets_synced(done_ids)
                     synced_tickets += len(done_ids)
                 else:
                     failed += len(pending_tickets)

@@ -912,5 +912,81 @@ def test_round6_database_integrity_counts_sku_norm_qa_embeddings_and_bug_unique(
         db.create_bug_report({"user_id": "u_bug", "message_id": mid, "category": "other"})
 
 
+def test_round7_db_indexes_single_conn_updates_and_caches(tmp_path, monkeypatch):
+    """Mục 15 & 19: Đủ 5 index mới, bundle poll dùng 1 kết nối, cache RAG/config tự invalidate, chịu thiếu file JSON."""
+    import app.qa_rag as qa_rag
+
+    db = Database(tmp_path / "r7_perf.db")
+    with db._connect() as conn:
+        idxs = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            ).fetchall()
+        }
+    for expected_idx in (
+        "idx_chat_bug_reports_user_msg",
+        "idx_orders_unsynced",
+        "idx_support_tickets_unsynced",
+        "idx_support_tickets_user_id",
+        "idx_chat_messages_channel_user_id",
+    ):
+        assert expected_idx in idxs, f"Thiếu SQLite index {expected_idx}"
+
+    # Bundle poll chỉ mở đúng 1 kết nối SQLite
+    m1 = db.append_chat_message("u_poll", "web", "user", "xin chào")
+    m2 = db.append_chat_message("u_poll", "web", "assistant", "chào anh")
+    connect_calls = {"n": 0}
+    orig_connect = db._connect
+
+    def counted_connect():
+        connect_calls["n"] += 1
+        return orig_connect()
+
+    monkeypatch.setattr(db, "_connect", counted_connect)
+    bundle = db.get_conversation_updates_bundle("u_poll", m1)
+    assert connect_calls["n"] == 1
+    assert bundle["total"] == 2
+    assert bundle["last_id"] == m2
+    assert len(bundle["messages"]) == 1 and bundle["messages"][0]["id"] == m2
+
+    # Missing company_profile.json / promotions.json trả mặc định sạch thay vì crash FileNotFoundError
+    empty_data = tmp_path / "empty_data"
+    empty_data.mkdir()
+    monkeypatch.setattr(cfg, "DATA_DIR", empty_data)
+    assert cfg.load_company_profile() == {}
+    assert cfg.load_promotions()["allow_stacking"] is False
+
+    # Lưu config mới phải phản ánh ngay (không trả cache cũ)
+    cfg.save_company_profile({"ten_phap_nhan": "DT Food Test"})
+    assert cfg.load_company_profile()["ten_phap_nhan"] == "DT Food Test"
+
+    # RAG index cache trúng lặp lại và cập nhật khi qa_list thay đổi
+    qa1 = [{"id": "Q1", "question": "Yến chưng bảo quản thế nào?", "answer": "Bảo quản nơi khô ráo thoáng mát."}]
+    hits1 = qa_rag.search_qa_hybrid("bảo quản yến chưng thế nào", qa1, db_path=db.db_path)
+    hits2 = qa_rag.search_qa_hybrid("bảo quản yến chưng thế nào", qa1, db_path=db.db_path)
+    assert hits1 == hits2 and len(hits1) == 1
+    qa2 = [{"id": "Q1", "question": "Chính sách bảo hành đổi trả?", "answer": "Đổi trả trong 7 ngày."}]
+    hits3 = qa_rag.search_qa_hybrid("bảo quản yến chưng thế nào", qa2, db_path=db.db_path)
+    assert hits3 == []
+
+
+def test_round7_frontend_graph_labels_no_scroll_hijack_and_tab6_web_channel():
+    """Mục 17: graph.html có nhãn Enterprise Agent + không vẽ lại khi tin không đổi; Tab 6 có kênh web."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    graph_html = (root / "static" / "graph.html").read_text(encoding="utf-8")
+    index_html = (root / "static" / "index.html").read_text(encoding="utf-8")
+
+    for tok in ("agent_live", "agent_fallback_model", "agent_l2_cache", "general_chat"):
+        assert tok in graph_html, f"graph.html thiếu nhãn/nhánh {tok}"
+    assert "else {\n        renderInspector();" not in graph_html.replace("\r\n", "\n")
+
+    assert '<option value="web">' in index_html
+    assert "lastConvListSig" in index_html
+
+
+
 
 

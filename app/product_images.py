@@ -105,12 +105,42 @@ def product_image_path(sku: str) -> Path | None:
     return path
 
 
+_IMAGE_URL_CACHE: dict[tuple[str, str, str], tuple[int, int, int, Path | None]] = {}
+_IMAGE_CACHE_GEN = 0
+
+
+def _dir_mtime_ns(p: Path) -> int:
+    try:
+        return int(p.stat().st_mtime_ns)
+    except OSError:
+        return -1
+
+
 def product_image_url(sku: str) -> str:
-    """Trả URL công khai kèm cache-buster theo mtime nếu SKU có ảnh, ngược lại trả rỗng."""
+    """Trả URL công khai kèm cache-buster theo mtime file thật (cache đường dẫn đã phân giải theo mtime thư mục)."""
     norm = normalize_image_sku(sku)
     if not norm:
         return ""
-    path = product_image_path(norm)
+    cache_key = (norm, str(PRODUCT_IMAGES_DIR), str(CUSTOM_PRODUCT_IMAGES_DIR))
+    prod_mt = _dir_mtime_ns(PRODUCT_IMAGES_DIR)
+    cust_mt = _dir_mtime_ns(CUSTOM_PRODUCT_IMAGES_DIR)
+    cached = _IMAGE_URL_CACHE.get(cache_key)
+    path: Path | None = None
+    hit_ok = False
+    if cached is not None and cached[0] == _IMAGE_CACHE_GEN and cached[1] == prod_mt and cached[2] == cust_mt:
+        path = cached[3]
+        if path is None:
+            return ""
+        try:
+            ver = int(path.stat().st_mtime_ns // 1_000_000)
+            return f"/product-images/{norm}?v={ver}"
+        except OSError:
+            hit_ok = False
+    if not hit_ok:
+        path = product_image_path(norm)
+        if len(_IMAGE_URL_CACHE) >= 256:
+            _IMAGE_URL_CACHE.clear()
+        _IMAGE_URL_CACHE[cache_key] = (_IMAGE_CACHE_GEN, prod_mt, cust_mt, path)
     if path is None:
         return ""
     try:
@@ -145,6 +175,9 @@ def save_custom_product_image(sku: str, data: bytes, mime: str) -> Path:
                 other.unlink()
             except OSError:
                 pass
+    global _IMAGE_CACHE_GEN
+    _IMAGE_CACHE_GEN += 1
+    _IMAGE_URL_CACHE.clear()
     notify_agent_data_changed()
     return target
 
@@ -167,5 +200,8 @@ def delete_custom_product_image(sku: str) -> bool:
             except OSError:
                 pass
     if removed:
+        global _IMAGE_CACHE_GEN
+        _IMAGE_CACHE_GEN += 1
+        _IMAGE_URL_CACHE.clear()
         notify_agent_data_changed()
     return removed

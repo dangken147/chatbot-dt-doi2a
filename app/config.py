@@ -6,6 +6,7 @@ import copy
 import csv
 import io
 import json
+import logging
 import os
 import re
 import sys
@@ -18,6 +19,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
@@ -166,6 +169,7 @@ def notify_agent_data_changed() -> None:
 
 
 _ENV_WRITE_LOCK = threading.Lock()
+_JSON_FILE_CACHE: dict[str, tuple[int, int, int, Any]] = {}
 
 
 class Settings:
@@ -253,6 +257,7 @@ class Settings:
         global _BOT_IDENTITY_CACHE, _SYSTEM_PROMPT_CACHE
         _BOT_IDENTITY_CACHE = None
         _SYSTEM_PROMPT_CACHE = None
+        _JSON_FILE_CACHE.clear()
         llm_mod = sys.modules.get("app.llm_client")
         if llm_mod is not None and hasattr(llm_mod, "clear_llm_cache"):
             llm_mod.clear_llm_cache()
@@ -623,6 +628,33 @@ _BOT_IDENTITY_CACHE: tuple[str, int, int, dict[str, Any]] | None = None
 _SYSTEM_PROMPT_CACHE: tuple[str, int, int, str, str] | None = None
 
 
+def _load_cached_json(path: Path, default_factory, normalizer=None) -> Any:
+    """Đọc tệp JSON cấu hình kèm cache theo (mtime_ns, size, ino); KHÔNG cache khi gặp lỗi đọc/parse."""
+    key = str(path)
+    try:
+        st = path.stat()
+    except OSError:
+        _JSON_FILE_CACHE.pop(key, None)
+        return copy.deepcopy(default_factory())
+    cached = _JSON_FILE_CACHE.get(key)
+    if (
+        cached is not None
+        and cached[0] == st.st_mtime_ns
+        and cached[1] == st.st_size
+        and cached[2] == st.st_ino
+    ):
+        return copy.deepcopy(cached[3])
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        val = normalizer(raw) if normalizer is not None else raw
+    except Exception as exc:
+        logger.warning("Failed to parse JSON config %s (%s); using default.", path.name, type(exc).__name__)
+        _JSON_FILE_CACHE.pop(key, None)
+        return copy.deepcopy(default_factory())
+    _JSON_FILE_CACHE[key] = (st.st_mtime_ns, st.st_size, st.st_ino, val)
+    return copy.deepcopy(val)
+
+
 def load_bot_identity() -> dict[str, Any]:
     """Đọc danh xưng thương hiệu và văn phong cấu hình nóng từ tab Context (cache theo mtime)."""
     global _BOT_IDENTITY_CACHE
@@ -759,15 +791,16 @@ def activate_prompt_version(filename: str) -> dict[str, Any]:
 
 
 def load_company_profile() -> dict[str, Any]:
-    """Đọc hồ sơ công ty chuẩn (bản 09/2025 + 5 GCN 2027-2028)."""
+    """Đọc hồ sơ công ty chuẩn (cache theo mtime; trả {} sạch nếu chưa có file)."""
     path = DATA_DIR / "company_profile.json"
-    return json.loads(path.read_text(encoding="utf-8"))
+    return _load_cached_json(path, lambda: {})
 
 
 def save_company_profile(data: dict[str, Any]) -> dict[str, Any]:
     """Lưu cập nhật hồ sơ công ty chuẩn."""
     path = DATA_DIR / "company_profile.json"
     _atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    _JSON_FILE_CACHE.pop(str(path), None)
     notify_agent_data_changed()
     return data
 
@@ -997,9 +1030,9 @@ def normalize_promotions_payload(
 
 
 def load_promotions() -> dict[str, Any]:
-    """Đọc cấu hình phí ship và khuyến mãi."""
+    """Đọc cấu hình phí ship và khuyến mãi (cache theo mtime; trả vỏ rỗng sạch nếu chưa có file)."""
     path = DATA_DIR / "promotions.json"
-    return json.loads(path.read_text(encoding="utf-8"))
+    return _load_cached_json(path, lambda: normalize_promotions_payload({}))
 
 
 def save_promotions(data: dict[str, Any]) -> dict[str, Any]:
@@ -1015,6 +1048,7 @@ def save_promotions(data: dict[str, Any]) -> dict[str, Any]:
             base = None
     normalized = normalize_promotions_payload(data, base=base)
     _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
+    _JSON_FILE_CACHE.pop(str(path), None)
     notify_agent_data_changed()
     return normalized
 
@@ -1438,15 +1472,9 @@ def _normalize_region_rules(raw: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def load_region_rules() -> dict[str, Any]:
-    """Đọc cấu hình bộ nhận diện 3 vùng miền (nếu chưa có file riêng thì dùng mặc định sạch)."""
+    """Đọc cấu hình bộ nhận diện 3 vùng miền (cache theo mtime; mặc định sạch nếu chưa có file)."""
     path = DATA_DIR / "region_rules.json"
-    if not path.exists():
-        return copy.deepcopy(DEFAULT_REGION_RULES)
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        raw = None
-    return _normalize_region_rules(raw)
+    return _load_cached_json(path, lambda: copy.deepcopy(DEFAULT_REGION_RULES), _normalize_region_rules)
 
 
 def save_region_rules(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1455,6 +1483,7 @@ def save_region_rules(payload: dict[str, Any]) -> dict[str, Any]:
     normalized = _normalize_region_rules(payload)
     path = DATA_DIR / "region_rules.json"
     _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
+    _JSON_FILE_CACHE.pop(str(path), None)
     llm_mod = sys.modules.get("app.llm_client")
     if llm_mod is not None and hasattr(llm_mod, "clear_llm_cache"):
         llm_mod.clear_llm_cache()
@@ -1466,6 +1495,7 @@ def reset_region_rules() -> dict[str, Any]:
     path = DATA_DIR / "region_rules.json"
     if path.exists():
         path.unlink()
+    _JSON_FILE_CACHE.pop(str(path), None)
     llm_mod = sys.modules.get("app.llm_client")
     if llm_mod is not None and hasattr(llm_mod, "clear_llm_cache"):
         llm_mod.clear_llm_cache()
@@ -1579,15 +1609,9 @@ def normalize_policies_payload(
 
 
 def load_policies() -> dict[str, Any]:
-    """Đọc 8 mảng chính sách từ DATA_DIR/policies.json (trả vỏ rỗng sạch nếu chưa có)."""
+    """Đọc 8 mảng chính sách từ DATA_DIR/policies.json (cache theo mtime; trả vỏ rỗng sạch nếu chưa có)."""
     path = DATA_DIR / "policies.json"
-    if not path.exists():
-        return normalize_policies_payload({})
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        raw = {}
-    return normalize_policies_payload(raw)
+    return _load_cached_json(path, lambda: normalize_policies_payload({}), normalize_policies_payload)
 
 
 def save_policies(data: dict[str, Any]) -> dict[str, Any]:
@@ -1597,5 +1621,6 @@ def save_policies(data: dict[str, Any]) -> dict[str, Any]:
     normalized = normalize_policies_payload(data, base=current)
     path = DATA_DIR / "policies.json"
     _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
+    _JSON_FILE_CACHE.pop(str(path), None)
     notify_agent_data_changed()
     return normalized

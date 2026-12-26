@@ -343,26 +343,51 @@ def apply_pronoun(
     return out
 
 
-def _match_terms(text: str, terms: list[str]) -> list[str]:
-    hits: list[str] = []
+_COMPILED_TERMS_CACHE: dict[tuple[str, ...], tuple[tuple[str, re.Pattern[str]], ...]] = {}
+_COMPILED_TERMS_MAX = 64
+
+
+def _get_compiled_terms(terms: list[str] | None) -> tuple[tuple[str, re.Pattern[str]], ...]:
+    cleaned: list[str] = []
     seen: set[str] = set()
     for term in terms or []:
         t = str(term or "").strip().lower()
-        if not t or t in seen:
-            continue
-        seen.add(t)
-        if re.search(rf"(?<!\w){re.escape(t)}(?!\w)", text, re.IGNORECASE):
+        if t and t not in seen:
+            seen.add(t)
+            cleaned.append(t)
+    key = tuple(cleaned)
+    cached = _COMPILED_TERMS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    compiled = tuple(
+        (t, re.compile(rf"(?<!\w){re.escape(t)}(?!\w)", re.IGNORECASE))
+        for t in cleaned
+    )
+    if len(_COMPILED_TERMS_CACHE) >= _COMPILED_TERMS_MAX:
+        _COMPILED_TERMS_CACHE.pop(next(iter(_COMPILED_TERMS_CACHE)))
+    _COMPILED_TERMS_CACHE[key] = compiled
+    return compiled
+
+
+def _match_terms(text: str, terms: list[str]) -> list[str]:
+    hits: list[str] = []
+    for t, rx in _get_compiled_terms(terms):
+        if rx.search(text):
             hits.append(t)
     return hits
 
 
 def inspect_region_signals(
-    text: str, customer_name: str = "", rules: dict[str, Any] | None = None
+    text: str,
+    customer_name: str = "",
+    rules: dict[str, Any] | None = None,
+    *,
+    include_pronoun_and_style: bool = True,
 ) -> dict[str, Any]:
     """Phân tích tín hiệu Bắc/Trung/Nam có chấm điểm và trả về chi tiết từ khóa/địa danh đã khớp."""
     cfg = rules or load_region_rules()
     enabled = bool(cfg.get("enabled", True))
-    pronoun = resolve_pronoun("", text, customer_name)
+    pronoun = resolve_pronoun("", text, customer_name) if include_pronoun_and_style else ""
     raw = (text or "").strip().lower()
     region_cfgs = cfg.get("regions") or {}
 
@@ -380,25 +405,24 @@ def inspect_region_signals(
             "enabled": enabled,
         }
 
-    # Loại các cụm từ nhiễu trước khi quét
+    # Loại các cụm từ nhiễu trước khi quét (dùng regex đã biên dịch sẵn)
     cleaned = raw
-    for noise in cfg.get("noise_phrases") or []:
-        n = str(noise or "").strip().lower()
-        if n:
-            cleaned = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", " ", cleaned, flags=re.IGNORECASE)
+    for _n, rx in _get_compiled_terms(cfg.get("noise_phrases") or []):
+        cleaned = rx.sub(" ", cleaned)
 
-    # Bước 1: Quét địa danh trước (+2 điểm/địa danh) và xóa khỏi bản sao quét từ khóa
+    # Bước 1: Quét địa danh trước (+2 điểm/địa danh) và xóa khỏi bản sao quét từ khóa bằng regex đã biên dịch sẵn
     kw_text = cleaned
-    matched_locations: list[str] = []
+    matched_location_pairs: list[tuple[str, re.Pattern[str]]] = []
     for code in ("bac", "trung", "nam"):
-        locs = _match_terms(cleaned, (region_cfgs.get(code) or {}).get("locations") or [])
-        for loc in locs:
-            matched[code].append(f"[+2 địa danh] {loc}")
-            scores[code] += 2
-            matched_locations.append(loc)
+        for loc, rx in _get_compiled_terms((region_cfgs.get(code) or {}).get("locations") or []):
+            if rx.search(cleaned):
+                matched[code].append(f"[+2 địa danh] {loc}")
+                scores[code] += 2
+                matched_location_pairs.append((loc, rx))
 
-    for loc in sorted(matched_locations, key=len, reverse=True):
-        kw_text = re.sub(rf"(?<!\w){re.escape(loc)}(?!\w)", " ", kw_text, flags=re.IGNORECASE)
+    if matched_location_pairs:
+        for _loc, rx in sorted(matched_location_pairs, key=lambda pair: len(pair[0]), reverse=True):
+            kw_text = rx.sub(" ", kw_text)
 
     # Bước 2: Quét từ khóa/tiểu từ (+1 điểm/từ khóa)
     for code in ("bac", "trung", "nam"):
@@ -417,7 +441,11 @@ def inspect_region_signals(
         if region
         else "Toàn quốc"
     )
-    style_rule = build_region_style_rule(region, pronoun, cfg) if region else ""
+    style_rule = (
+        build_region_style_rule(region, pronoun, cfg)
+        if (include_pronoun_and_style and region)
+        else ""
+    )
 
     return {
         "region": region,
@@ -435,7 +463,9 @@ def resolve_region(current: str, text: str) -> str:
     cfg = load_region_rules()
     if not cfg.get("enabled", True):
         return ""
-    detected = inspect_region_signals(text, rules=cfg)["region"]
+    detected = inspect_region_signals(
+        text, rules=cfg, include_pronoun_and_style=False
+    )["region"]
     if detected:
         return detected
     return current if current in VALID_REGIONS else ""

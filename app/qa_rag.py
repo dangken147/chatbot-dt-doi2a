@@ -7,14 +7,17 @@ import hashlib
 import json
 import math
 import sqlite3
-from collections import Counter
+from collections import Counter, OrderedDict
 from pathlib import Path
 from typing import Any
 
 from app.pricing import normalize_text
 
 _VEC_DIM = 256
-_MEM_VEC_CACHE: dict[tuple[str, str], list[float]] = {}
+_MEM_VEC_CACHE: OrderedDict[tuple[str, str], list[float]] = OrderedDict()
+_MEM_VEC_CACHE_MAX = 512
+_RAG_INDEX_CACHE: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+_RAG_INDEX_CACHE_MAX = 16
 
 _RAG_STOPWORDS = {
     "a", "an", "anh", "ban", "ben", "cac", "cai", "chi", "cho", "co", "cua",
@@ -157,8 +160,63 @@ def _load_or_sync_vectors(
         if vec is None:
             vec = _embed_dense_subword(doc)
             _MEM_VEC_CACHE[key] = vec
+            if len(_MEM_VEC_CACHE) > _MEM_VEC_CACHE_MAX:
+                _MEM_VEC_CACHE.popitem(last=False)
+        else:
+            _MEM_VEC_CACHE.move_to_end(key)
         vectors[qid] = vec
     return vectors
+
+
+def _get_or_build_rag_index(
+    qa_list: list[dict[str, Any]],
+    db_path: Path | None,
+) -> dict[str, Any]:
+    """Cache chỉ mục BM25 + vector đã giải nén theo (db_path, corpus_sig) để tránh reload SQLite mỗi lượt."""
+    sig_parts: list[str] = []
+    doc_texts: list[str] = []
+    for qa in qa_list:
+        qid = str(qa.get("id") or "").strip()
+        dtxt = _qa_doc_text(qa)
+        doc_texts.append(dtxt)
+        sig_parts.append(f"{qid}:{_qa_hash(dtxt)}")
+    corpus_sig = hashlib.sha256("|".join(sig_parts).encode("utf-8")).hexdigest()[:24]
+    cache_key = (str(db_path) if db_path else "", corpus_sig)
+    cached = _RAG_INDEX_CACHE.get(cache_key)
+    if cached is not None:
+        _RAG_INDEX_CACHE.move_to_end(cache_key)
+        return cached
+
+    doc_tokens_list: list[list[str]] = []
+    doc_tfs: list[Counter[str]] = []
+    doc_non_prod_sets: list[set[str]] = []
+    df: Counter[str] = Counter()
+    for dtxt in doc_texts:
+        toks = _content_tokens(dtxt)
+        doc_tokens_list.append(toks)
+        doc_tfs.append(Counter(toks))
+        doc_non_prod_sets.append(
+            {w for w in toks if "_" not in w and w not in _PRODUCT_GENERIC_WORDS}
+        )
+        for t in set(toks):
+            df[t] += 1
+
+    n_docs = len(qa_list)
+    avgdl = sum(len(t) for t in doc_tokens_list) / max(n_docs, 1)
+    vectors = _load_or_sync_vectors(qa_list, db_path=db_path)
+    doc_vecs = [vectors.get(str(qa.get("id") or "").strip(), []) for qa in qa_list]
+    entry = {
+        "doc_tokens_list": doc_tokens_list,
+        "doc_tfs": doc_tfs,
+        "doc_non_prod_sets": doc_non_prod_sets,
+        "df": df,
+        "avgdl": avgdl,
+        "doc_vecs": doc_vecs,
+    }
+    _RAG_INDEX_CACHE[cache_key] = entry
+    if len(_RAG_INDEX_CACHE) > _RAG_INDEX_CACHE_MAX:
+        _RAG_INDEX_CACHE.popitem(last=False)
+    return entry
 
 
 def search_qa_hybrid(
@@ -173,21 +231,19 @@ def search_qa_hybrid(
     if len(q_tokens) < 2 or not qa_list:
         return []
 
-    doc_tokens_list: list[list[str]] = []
-    df: Counter[str] = Counter()
-    for qa in qa_list:
-        toks = _content_tokens(_qa_doc_text(qa))
-        doc_tokens_list.append(toks)
-        for t in set(toks):
-            df[t] += 1
+    idx_data = _get_or_build_rag_index(qa_list, db_path=db_path)
+    doc_tokens_list: list[list[str]] = idx_data["doc_tokens_list"]
+    doc_tfs: list[Counter[str]] = idx_data["doc_tfs"]
+    doc_non_prod_sets: list[set[str]] = idx_data["doc_non_prod_sets"]
+    df: Counter[str] = idx_data["df"]
+    avgdl: float = idx_data["avgdl"]
+    doc_vecs: list[list[float]] = idx_data["doc_vecs"]
 
     n_docs = len(qa_list)
-    avgdl = sum(len(t) for t in doc_tokens_list) / max(n_docs, 1)
     k1, b = 1.5, 0.75
 
     bm25_scores: list[float] = []
-    for toks in doc_tokens_list:
-        tf = Counter(toks)
+    for toks, tf in zip(doc_tokens_list, doc_tfs):
         dl = len(toks) or 1
         sc = 0.0
         for qt in q_tokens:
@@ -198,12 +254,8 @@ def search_qa_hybrid(
             sc += idf * (f * (k1 + 1.0)) / (f + k1 * (1.0 - b + b * dl / max(avgdl, 1.0)))
         bm25_scores.append(sc)
 
-    vectors = _load_or_sync_vectors(qa_list, db_path=db_path)
     q_vec = _embed_dense_subword(query)
-    cos_scores = [
-        _cosine(q_vec, vectors.get(str(qa.get("id") or "").strip(), []))
-        for qa in qa_list
-    ]
+    cos_scores = [_cosine(q_vec, v) for v in doc_vecs]
 
     bm25_rank = {idx: r for r, idx in enumerate(sorted(range(n_docs), key=lambda i: bm25_scores[i], reverse=True), 1)}
     cos_rank = {idx: r for r, idx in enumerate(sorted(range(n_docs), key=lambda i: cos_scores[i], reverse=True), 1)}
@@ -215,8 +267,7 @@ def search_qa_hybrid(
     for idx, qa in enumerate(qa_list):
         bm = bm25_scores[idx]
         cs = cos_scores[idx]
-        doc_non_prod = {w for w in doc_tokens_list[idx] if "_" not in w and w not in _PRODUCT_GENERIC_WORDS}
-        shared_domain = q_non_prod & doc_non_prod
+        shared_domain = q_non_prod & doc_non_prod_sets[idx]
         if len(shared_domain) < 2 and not (len(shared_domain) == 1 and cs >= 0.44):
             continue
         is_trap = bool(qa.get("is_trap") or qa.get("category") == "cau_bay")
