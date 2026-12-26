@@ -408,6 +408,41 @@ def _build_dynamic_state_prompt(
     return "\n".join(lines)
 
 
+def _compact_tool_result_for_llm(tool_name: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Tạo bản sao gọn của kết quả tool chỉ để gửi LLM (không đột biến dict gốc, giữ nguyên 100% giá/SKU/cờ)."""
+    if not isinstance(result, dict):
+        return {}
+
+    def _compact_product(p: Any) -> Any:
+        if not isinstance(p, dict):
+            return p
+        out_p: dict[str, Any] = {}
+        for pk, pv in p.items():
+            if pk == "has_image":
+                out_p[pk] = bool(pv)
+                continue
+            if pv is None or pv == "" or pv == []:
+                continue
+            if pk == "sales_channel" and pv == "online":
+                continue
+            if pk == "orderable" and pv is True:
+                continue
+            out_p[pk] = pv
+        return out_p
+
+    compacted: dict[str, Any] = {}
+    for k, v in result.items():
+        if k == "products" and isinstance(v, list):
+            compacted[k] = [_compact_product(item) for item in v]
+            continue
+        if v is None or v == "":
+            continue
+        if isinstance(v, list) and not v and k not in ("products", "items"):
+            continue
+        compacted[k] = v
+    return compacted
+
+
 def _summarize_tool_trace_entry(name: str, args: Any, result: dict[str, Any]) -> dict[str, Any]:
     """Tóm tắt gọn 1 lần gọi tool cho trace (che SĐT, giới hạn độ dài)."""
     safe_args = _mask_trace_phones(args if isinstance(args, dict) else {})
@@ -982,7 +1017,11 @@ class AgentCore:
                         "role": "tool",
                         "tool_call_id": tc["id"],
                         "name": tc["name"],
-                        "content": json.dumps(result, ensure_ascii=False),
+                        "content": json.dumps(
+                            _compact_tool_result_for_llm(tc["name"], result),
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
                     }
                 )
         else:
@@ -1084,7 +1123,11 @@ class AgentCore:
                                 "role": "tool",
                                 "tool_call_id": tc["id"],
                                 "name": tc["name"],
-                                "content": json.dumps(r_tool, ensure_ascii=False),
+                                "content": json.dumps(
+                                    _compact_tool_result_for_llm(tc["name"], r_tool),
+                                    ensure_ascii=False,
+                                    separators=(",", ":"),
+                                ),
                             }
                         )
                     if (deadline - time.perf_counter()) > 1.0:
@@ -1212,7 +1255,11 @@ class AgentCore:
                                     "role": "tool",
                                     "tool_call_id": tc["id"],
                                     "name": tc["name"],
-                                    "content": json.dumps(r_tool, ensure_ascii=False),
+                                    "content": json.dumps(
+                                        _compact_tool_result_for_llm(tc["name"], r_tool),
+                                        ensure_ascii=False,
+                                        separators=(",", ":"),
+                                    ),
                                 }
                             )
                         _, refreshed_session_facts = _build_session_product_facts(session, executor.by_sku, promotions)

@@ -359,3 +359,91 @@ def test_health_exposes_circuit_and_cache_and_reset_endpoint_clears_open_circuit
     r_unauth = client.post("/api/llm/circuit/reset")
     assert r_unauth.status_code == 401
 
+
+def test_compact_tool_result_for_llm_shrinks_payload_without_dropping_facts() -> None:
+    import copy
+    import json
+
+    raw_search = {
+        "ok": True,
+        "count": 5,
+        "products": [
+            {
+                "index": 1,
+                "sku": "KN-YDP70",
+                "name": "KhaNest - Yến chưng đường phèn 70ml",
+                "brand": "KhaNest",
+                "retail_price": 41000,
+                "price_display": "41.000đ",
+                "orderable": True,
+                "sales_channel": "online",
+                "target_users": [],
+                "promo": "Mua 7 tặng 1 hũ cùng loại",
+                "has_image": True,
+                "notes": "",
+            },
+            {
+                "index": 2,
+                "sku": "DT-YK70HQ",
+                "name": "DTNest - Hộp quà yến chưng cho trẻ em (6 hũ)",
+                "brand": "DTNest",
+                "retail_price": None,
+                "price_display": "liên hệ báo giá",
+                "orderable": False,
+                "sales_channel": "offline",
+                "target_users": ["trẻ em"],
+                "promo": "",
+                "has_image": False,
+                "notes": "Hộp quà biếu sang trọng",
+            },
+        ]
+        + [
+            {
+                "index": i,
+                "sku": f"SKU-{i}",
+                "name": f"Sản phẩm mẫu {i}",
+                "brand": "DTNest",
+                "retail_price": 50000,
+                "price_display": "50.000đ",
+                "orderable": True,
+                "sales_channel": "online",
+                "target_users": [],
+                "promo": "",
+                "has_image": False,
+                "notes": "",
+            }
+            for i in range(3, 6)
+        ],
+    }
+    snapshot = copy.deepcopy(raw_search)
+    compacted = agent_core._compact_tool_result_for_llm("search_products", raw_search)
+
+    # Must NOT mutate original dict returned by executor.execute(...)
+    assert raw_search == snapshot
+
+    raw_json = json.dumps(raw_search, ensure_ascii=False)
+    compact_json = json.dumps(compacted, ensure_ascii=False, separators=(",", ":"))
+    assert len(compact_json) < len(raw_json) * 0.85, f"Expected >=15% reduction: {len(compact_json)} vs {len(raw_json)}"
+
+    # Crucial facts MUST stay intact
+    p1 = compacted["products"][0]
+    assert p1["sku"] == "KN-YDP70"
+    assert p1["price_display"] == "41.000đ"
+    assert p1["promo"] == "Mua 7 tặng 1 hũ cùng loại"
+    assert p1["has_image"] is True
+    assert "sales_channel" not in p1  # default "online" stripped
+    assert "orderable" not in p1  # default True stripped
+    assert "notes" not in p1  # empty "" stripped
+
+    p2 = compacted["products"][1]
+    assert p2["orderable"] is False  # non-default False preserved!
+    assert p2["sales_channel"] == "offline"  # non-default offline preserved!
+    assert p2["notes"] == "Hộp quà biếu sang trọng"
+
+    # Non-product flags like policy_disabled / pkd_si preserved
+    raw_lookup = {"ok": True, "found": True, "facts": "Chuyển nhân viên", "sources": ["policy:doi_tra"], "policy_disabled": True, "empty_key": ""}
+    comp_lookup = agent_core._compact_tool_result_for_llm("lookup_knowledge", raw_lookup)
+    assert comp_lookup["policy_disabled"] is True
+    assert "empty_key" not in comp_lookup
+    assert "empty_key" in raw_lookup  # raw untouched
+
