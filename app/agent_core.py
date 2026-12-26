@@ -420,6 +420,78 @@ def _strip_redundant_image_offer(reply: str) -> str:
     return cleaned.strip() or text
 
 
+def _recover_product_fallback_without_tools(
+    raw_text: str,
+    executor: AgentToolExecutor,
+    products: list[dict[str, Any]],
+    session: dict[str, Any],
+) -> tuple[str, list[dict[str, Any]]] | None:
+    """Khi LLM quên gọi tool và bị verifier chặn, tìm dòng gần nhất từ DB (không đính ảnh khi >=2 mẫu)."""
+    norm_raw = normalize_text(raw_text)
+    if not norm_raw:
+        return None
+    norm_raw = re.sub(r"\b(?:kh|k|ko)\s+duong\b", "khong duong", norm_raw)
+    if not any(
+        cue in norm_raw
+        for cue in ("yen", "che", "rong nho", "thach", "baby joy", "chen", "khong duong")
+    ):
+        return None
+
+    wants_chen = bool(re.search(r"\bchen\b", norm_raw))
+    wants_no_sugar = "khong duong" in norm_raw
+    if wants_chen and wants_no_sugar:
+        exact_both = [
+            p
+            for p in products
+            if "chen" in normalize_text(p.get("name") or "")
+            and "khong duong" in normalize_text(p.get("name") or "")
+        ]
+        if not exact_both:
+            no_sugar_hits = [
+                p
+                for p in products
+                if "khong duong" in normalize_text(p.get("name") or "")
+                and int(p.get("retail_price") or 0) > 0
+            ][:2]
+            chen_hits = [
+                p
+                for p in products
+                if "chen" in normalize_text(p.get("name") or "")
+                and int(p.get("retail_price") or 0) > 0
+            ][:2]
+            combined: list[dict[str, Any]] = []
+            seen_sku: set[str] = set()
+            for p in no_sugar_hits + chen_hits:
+                su = str(p.get("sku") or "").upper()
+                if su and su not in seen_sku:
+                    seen_sku.add(su)
+                    combined.append(p)
+            if combined:
+                session["last_products"] = [str(p["sku"]) for p in combined]
+                lines = []
+                for idx, p in enumerate(combined, 1):
+                    lines.append(
+                        f"{idx}. {_sanitize_copy(p['name'])}: {format_vnd(int(p['retail_price']))}"
+                    )
+                nums = ", ".join(str(i) for i in range(1, len(combined) + 1))
+                reply = (
+                    "Dạ hiện bên em chưa có mẫu yến sào dạng chén không đường ạ. "
+                    "Mình có các mẫu gần nhất để anh/chị tham khảo:\n"
+                    + "\n".join(lines)
+                    + f"\n\nAnh/chị nhắn số ({nums}) để em gửi ảnh chi tiết hoặc tư vấn thêm nhé!"
+                )
+                return reply, []
+
+    res = executor.execute("search_products", {"query": norm_raw, "limit": 5})
+    if res.get("ok") and (res.get("products") or []):
+        hits = res["products"]
+        if len(hits) == 1 and executor.fallback_render:
+            return strip_markdown(executor.fallback_render), executor.resolved_output_cards()
+        if len(hits) >= 2 and executor.fallback_render:
+            return strip_markdown(executor.fallback_render), []
+    return None
+
+
 def _build_session_product_facts(
     session: dict[str, Any],
     products_by_sku: dict[str, dict[str, Any]],
@@ -1568,12 +1640,26 @@ class AgentCore:
             elif executor.fallback_render:
                 cleaned_reply = strip_markdown(executor.fallback_render)
             else:
-                verifier_fallback_reason = ver_reason
-                hotline = str(identity.get("hotline") or "0833 83 11 83").strip()
-                cleaned_reply = (
-                    f"Dạ để đảm bảo thông tin chính xác nhất, anh/chị nhắn rõ tên sản phẩm cần xem "
-                    f"hoặc gọi Hotline {hotline} để bên em hỗ trợ ngay nhé!"
+                recovered = (
+                    _recover_product_fallback_without_tools(raw_text, executor, products, session)
+                    if not tool_calls_log
+                    else None
                 )
+                if recovered is not None:
+                    cleaned_reply, recovered_cards = recovered
+                    verifier_fallback_reason = f"recovered:{ver_reason}"
+                    executor.cards = recovered_cards
+                    if recovered_cards == []:
+                        executor._turn_search_cards = []
+                    if executor.last_intent == "general":
+                        executor.last_intent = "product_price_recommend"
+                else:
+                    verifier_fallback_reason = ver_reason
+                    hotline = str(identity.get("hotline") or "0833 83 11 83").strip()
+                    cleaned_reply = (
+                        f"Dạ để đảm bảo thông tin chính xác nhất, anh/chị nhắn rõ tên sản phẩm cần xem "
+                        f"hoặc gọi Hotline {hotline} để bên em hỗ trợ ngay nhé!"
+                    )
 
         mode_used = "agent_fallback_model" if used_fallback_model else "agent_live"
         intent = executor.last_intent if tool_calls_log else "general_chat"

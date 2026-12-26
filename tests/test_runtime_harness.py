@@ -1087,3 +1087,74 @@ def test_zalo_send_photo_falls_back_to_multipart_file_upload_on_424(
     assert uploaded[0][1].endswith("product_25.jpg")
     assert "77.000đ" in uploaded[0][2]
 
+
+def test_verifier_fallback_without_tools_suggests_closest_groups_text_only_for_missing_combo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure_fpt_primary_groq_backup(monkeypatch)
+    db = _setup_db(tmp_path)
+    db.upsert_products(
+        [
+            {
+                "sku": "DT-YKD70HQ",
+                "name": "DTNest - Hộp quà yến chưng không đường (6 hũ)",
+                "brand": "DTNest",
+                "category": "Yến sào",
+                "retail_price": 319000,
+                "target_users": ["người lớn tuổi"],
+                "synonyms": ["hộp quà không đường"],
+                "notes": "",
+                "sales_channel": "online",
+            },
+            {
+                "sku": "CYRN",
+                "name": "Chè Yến Rong nho (chén)",
+                "brand": "DTNest",
+                "category": "Chè yến",
+                "retail_price": 175000,
+                "target_users": ["gia đình"],
+                "synonyms": ["chè yến chén"],
+                "notes": "",
+                "sales_channel": "online",
+            },
+            {
+                "sku": "CYNV",
+                "name": "Chè Yến Ngũ vị (chén)",
+                "brand": "DTNest",
+                "category": "Chè yến",
+                "retail_price": 175000,
+                "target_users": ["gia đình"],
+                "synonyms": ["chè yến ngũ vị"],
+                "notes": "",
+                "sales_channel": "online",
+            },
+        ]
+    )
+
+    # Simulate exact 22:31 failure: LLM ignores tools and hallucinates unverified price 850.000đ
+    async def hallucinate_no_tool(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        return {
+            "ok": True,
+            "content": "Dạ yến sào chén không đường giá 850.000đ ạ.",
+            "tool_calls": [],
+            "model": model,
+            "status_code": 200,
+            "error": None,
+        }
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", hallucinate_no_tool)
+    s = db.get_session("u_combo_miss")
+    res = _run_turn(AgentCore(), db, s, "cho anh xem ảnh của mẫu yến sào chén kh đường đi em", turn_id=1)
+
+    assert "chưa có mẫu" in res["reply"].lower()
+    assert "không đường" in res["reply"].lower()
+    assert "chén" in res["reply"].lower()
+    assert "DTNest - Yến chưng không đường 70ml" in res["reply"]
+    assert "Chè Yến Rong nho (chén)" in res["reply"]
+    assert "850.000" not in res["reply"]
+    # User explicitly chose: text list only when no exact match, NO image cards attached!
+    assert all(not c.get("image_url") for c in res["cards"])
+    # last_products populated so customer can reply "số 1" next turn to see image!
+    assert "DT-YKD70" in (s.get("last_products") or [])
+    assert "CYRN" in (s.get("last_products") or [])
+
