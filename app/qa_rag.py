@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -112,7 +113,8 @@ def _load_or_sync_vectors(
     vectors: dict[str, list[float]] = {}
     if path and Path(path).exists():
         try:
-            with sqlite3.connect(str(path), timeout=3.0) as conn:
+            with contextlib.closing(sqlite3.connect(str(path), timeout=3.0)) as conn, conn:
+                conn.execute("PRAGMA busy_timeout = 3000")
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS qa_embeddings (

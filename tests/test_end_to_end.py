@@ -142,7 +142,7 @@ def _patch_mock_4b(monkeypatch: pytest.MonkeyPatch, reply_text: str, captured: l
     monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
 
-def test_00_real_workspace_stays_empty_shell():
+def test_00_real_workspace_stays_empty_shell(isolated_env):
     assert not (cfg.STATIC_DIR / "shop_nhom1_demo.html").exists()
     assert not (cfg.STATIC_DIR / "widget.js").exists()
     assert not (cfg.DATA_DIR / "products_43sku.json").exists()
@@ -150,7 +150,7 @@ def test_00_real_workspace_stays_empty_shell():
     assert cfg.load_bot_identity()["brand_name"] == ""
     assert cfg.load_company_profile() == {}
 
-    client = TestClient(main_mod.app)
+    client, _, _ = isolated_env
     auth = ("doi2a", cfg.settings.admin_password) if cfg.settings.admin_password else None
     assert client.get("/", auth=auth).status_code == 200
     assert client.get("/graph", auth=auth).status_code == 200

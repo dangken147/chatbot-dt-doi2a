@@ -365,5 +365,3 @@ def test_settings_api_backup_fields_masking_and_test_llm_backup(tmp_path: Path, 
                 config.os.environ.pop(k, None)
             else:
                 config.os.environ[k] = v
-        config.ENV_PATH = config.BASE_DIR / ".env"
-        config.settings.reload()

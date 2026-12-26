@@ -346,7 +346,7 @@ def test_config_mtime_cache_reloads_immediately_when_file_changes(tmp_path: Path
     assert cfg.load_system_prompt() == "Xin chào từ DT Food V2 Updated bản 2 đã cập nhật"
 
 
-def test_l2_edge_cases_diacritics_ttl_zero_expiry_clear_gen_and_pool(monkeypatch):
+def test_l2_edge_cases_diacritics_ttl_zero_expiry_clear_gen_and_pool(monkeypatch, tmp_path):
     _configure_live_openai(monkeypatch)
     calls = 0
 
@@ -451,6 +451,7 @@ def test_l2_edge_cases_diacritics_ttl_zero_expiry_clear_gen_and_pool(monkeypatch
     asyncio.run(_check_pool())
 
     # 6. Validate LLM_CACHE_TTL_SEC trong save_env_settings
+    monkeypatch.setattr(cfg, "ENV_PATH", tmp_path / ".env")
     for bad in ("-1", "3601", "abc"):
         with pytest.raises(ValueError, match="LLM_CACHE_TTL_SEC"):
             cfg.save_env_settings({"LLM_CACHE_TTL_SEC": bad})
