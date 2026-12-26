@@ -1019,3 +1019,71 @@ def test_strip_redundant_image_offer_when_card_has_image(
     assert "xem ảnh" not in res["reply"].lower()
     assert "tính giá" in res["reply"].lower()
 
+
+def test_zalo_send_photo_falls_back_to_multipart_file_upload_on_424(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import main as app_main, zalo_bot
+    from app.zalo_bot import ZaloBotError
+
+    img_file = tmp_path / "product_25.jpg"
+    img_file.write_bytes(b"\xff\xd8\xff\xe0dummyjpeg")
+    captured_post: dict[str, Any] = {}
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"ok": True, "result": {"message_id": "m_photo_1"}}
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return None
+
+        async def post(self, url, data=None, files=None, **kw):
+            captured_post["url"] = url
+            captured_post["data"] = data
+            captured_post["files"] = files
+            return _FakeResp()
+
+    monkeypatch.setattr(zalo_bot.settings, "zalo_bot_token", "fake_token")
+    monkeypatch.setattr(zalo_bot.httpx, "AsyncClient", _FakeClient)
+    out = asyncio.run(zalo_bot.send_photo_file("chat_99", img_file, "Okinawa · 77.000đ"))
+    assert out["ok"] is True
+    assert captured_post["url"].endswith("/sendPhoto")
+    assert captured_post["data"]["chat_id"] == "chat_99"
+    assert captured_post["data"]["caption"] == "Okinawa · 77.000đ"
+    assert captured_post["files"]["photo"][0] == "product_25.jpg"
+    assert captured_post["files"]["photo"][2] == "image/jpeg"
+
+    # Integration: _send_zalo_reply_with_images retries via send_photo_file when URL returns 424
+    uploaded: list[tuple[str, str, str]] = []
+
+    async def _ok_text(chat_id: str, text: str):
+        return {"ok": True}
+
+    async def _fail_url_424(chat_id: str, photo_url: str, caption: str = ""):
+        raise ZaloBotError("Zalo Bot API lỗi mã 424: The photo URL is invalid.")
+
+    async def _ok_file(chat_id: str, file_path: Any, caption: str = ""):
+        uploaded.append((chat_id, str(file_path), caption))
+        return {"ok": True}
+
+    monkeypatch.setattr(app_main, "zalo_send_text", _ok_text)
+    monkeypatch.setattr(app_main, "zalo_send_photo", _fail_url_424)
+    monkeypatch.setattr(app_main, "zalo_send_photo_file", _ok_file)
+    monkeypatch.setattr(app_main, "product_image_path", lambda sku: img_file if sku == "DT-RT100" else None)
+
+    cards = [{"sku": "DT-RT100", "name": "Okinawa", "price_formatted": "77.000đ", "image_url": "/product-images/DT-RT100?v=1"}]
+    asyncio.run(app_main._send_zalo_reply_with_images("chat_99", "Dạ em gửi ảnh ạ!", cards, "https://bot.example.com"))
+    assert len(uploaded) == 1
+    assert uploaded[0][0] == "chat_99"
+    assert uploaded[0][1].endswith("product_25.jpg")
+    assert "77.000đ" in uploaded[0][2]
+

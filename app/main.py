@@ -88,6 +88,7 @@ from app.zalo_bot import (
     normalize_update,
     safe_bot_name,
     send_photo as zalo_send_photo,
+    send_photo_file as zalo_send_photo_file,
     send_text as zalo_send_text,
     set_webhook as zalo_set_webhook,
     verify_webhook_secret,
@@ -2289,6 +2290,15 @@ async def _send_zalo_reply_with_images(
         try:
             await zalo_send_photo(chat_id, full_url, caption)
         except ZaloBotError as exc:
+            err_txt = str(exc)
+            sku = str(card.get("sku") or "").strip()
+            local_img = product_image_path(sku) if sku else None
+            if local_img is not None and ("424" in err_txt or "photo url" in err_txt.lower()):
+                try:
+                    await zalo_send_photo_file(chat_id, local_img, caption)
+                    continue
+                except ZaloBotError as exc_up:
+                    logger.warning("Zalo sendPhoto multipart fallback failed for chat %s: %s", chat_id, exc_up)
             logger.warning("Zalo sendPhoto failed for chat %s: %s", chat_id, exc)
 
 

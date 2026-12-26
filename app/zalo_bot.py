@@ -7,7 +7,9 @@ Webhook xác thực bằng header ``X-Bot-Api-Secret-Token`` do Zalo gửi kèm.
 from __future__ import annotations
 
 import hmac
+import mimetypes
 import re
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -98,6 +100,56 @@ async def send_photo(chat_id: str, photo_url: str, caption: str = "") -> dict[st
     if clean_caption:
         payload["caption"] = clean_caption
     return await call_api("sendPhoto", payload)
+
+
+async def send_photo_file(
+    chat_id: str, file_path: Path | str, caption: str = "", timeout: float = 15.0
+) -> dict[str, Any]:
+    """Tải trực tiếp file ảnh local lên Zalo Bot API (/sendPhoto multipart/form-data, hỗ trợ tối đa 10MB)."""
+    bot_token = settings.zalo_bot_token
+    if not bot_token:
+        raise ZaloBotError("Chưa cấu hình ZALO_BOT_TOKEN.")
+    target = (chat_id or "").strip()
+    if not target:
+        raise ZaloBotError("Thiếu chat_id để gửi ảnh Zalo.")
+    path = Path(file_path)
+    if not path.is_file():
+        raise ZaloBotError("Không tìm thấy tệp ảnh sản phẩm để gửi Zalo.")
+    mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+    if mime not in {"image/jpeg", "image/png", "image/webp"}:
+        mime = "image/jpeg"
+    form_data: dict[str, str] = {"chat_id": target}
+    clean_caption = (caption or "").strip()[:MAX_TEXT_LEN]
+    if clean_caption:
+        form_data["caption"] = clean_caption
+    try:
+        file_bytes = path.read_bytes()
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(
+                api_url("sendPhoto", bot_token),
+                data=form_data,
+                files={"photo": (path.name, file_bytes, mime)},
+            )
+    except (httpx.HTTPError, OSError):
+        raise ZaloBotError("Không tải được ảnh lên Zalo Bot API.") from None
+    try:
+        data = resp.json()
+    except ValueError:
+        raise ZaloBotError(
+            f"Zalo Bot trả về dữ liệu không hợp lệ (HTTP {resp.status_code})."
+        ) from None
+    if not isinstance(data, dict):
+        raise ZaloBotError("Zalo Bot trả về dữ liệu không hợp lệ.")
+    if resp.status_code >= 400 or not data.get("ok"):
+        code = data.get("error_code")
+        desc = (
+            data.get("description")
+            or data.get("message")
+            or f"HTTP {resp.status_code}"
+        )
+        prefix = f"mã {code}: " if code not in (None, "") else ""
+        raise ZaloBotError(f"Zalo Bot API lỗi {prefix}{desc}")
+    return data
 
 
 def split_text(text: str) -> list[str]:
