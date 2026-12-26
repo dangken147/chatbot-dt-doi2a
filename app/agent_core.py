@@ -7,6 +7,7 @@ import json
 import re
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 from app.agent_tools import AGENT_TOOL_SCHEMAS, AgentToolExecutor, _sanitize_copy
 from app.config import settings
@@ -30,10 +31,13 @@ from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 
 MAX_TOOL_ROUNDS = 4
 HISTORY_WINDOW_MESSAGES = 12
+_OUTAGE_BACKOFF_LADDER: tuple[float, ...] = (60.0, 180.0, 600.0)
+_HALF_OPEN_PROBE_TIMEOUT_SEC = 4.0
 _UNAVAILABLE_COOLDOWN_SEC = 180.0
 _EMPTY_RESPONSE_COOLDOWN_SEC = 15.0
 _AUTH_NOTFOUND_COOLDOWN_SEC = 300.0
 _MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
+_MODEL_CIRCUIT_META: dict[tuple[str, str], dict[str, Any]] = {}
 
 _PROMPT_INJECTION_RE = re.compile(
     r"\b(?:bo qua (?:tat ca |het )?(?:luat|quy tac|chi thi|huong dan)|"
@@ -82,8 +86,98 @@ _POISONED_FALLBACK_MARKERS = (
 
 
 def clear_agent_cooldowns() -> None:
-    """Xóa cooldown 429 trong RAM khi reload cấu hình hoặc đổi API key."""
+    """Xóa trạng thái Circuit-Breaker và cooldown trong RAM khi reload cấu hình hoặc Admin bấm Reset."""
     _MODEL_COOLDOWN_UNTIL.clear()
+    _MODEL_CIRCUIT_META.clear()
+
+
+def _build_configured_candidates() -> list[tuple[str, str, str, float, bool]]:
+    """Dựng danh sách ứng viên (base_url, api_key, model, max_timeout, is_fallback) theo cấu hình hiện hành."""
+    primary = settings.llm_agent_model
+    candidates: list[tuple[str, str, str, float, bool]] = []
+    seen_keys: set[tuple[str, str]] = set()
+
+    def _add(base_url: str, api_key: str, model_name: str, timeout_sec: float, is_fb: bool) -> None:
+        b = (base_url or "").strip().rstrip("/")
+        k = (api_key or "").strip()
+        m = (model_name or "").strip()
+        if not (b and k and m):
+            return
+        key = (b, m)
+        if key in seen_keys:
+            return
+        seen_keys.add(key)
+        candidates.append((b, k, m, timeout_sec, is_fb))
+
+    if settings.has_openai_config and primary:
+        _add(
+            settings.llm_base_url,
+            settings.llm_api_key,
+            primary,
+            settings.llm_agent_primary_timeout_sec,
+            False,
+        )
+
+    has_primary = bool(candidates)
+    if settings.llm_fallback_enabled or not has_primary:
+        if settings.has_backup_openai_config:
+            for idx_bm, bm in enumerate(settings.llm_backup_models):
+                _add(
+                    settings.llm_backup_base_url,
+                    settings.llm_backup_api_key,
+                    bm,
+                    settings.llm_agent_fallback_timeout_sec
+                    if has_primary or idx_bm > 0
+                    else settings.llm_agent_primary_timeout_sec,
+                    bool(has_primary or idx_bm > 0),
+                )
+        if settings.has_openai_config and settings.llm_fallback_enabled:
+            for fb_model in settings.llm_fallback_models:
+                _add(
+                    settings.llm_base_url,
+                    settings.llm_api_key,
+                    fb_model,
+                    settings.llm_agent_fallback_timeout_sec,
+                    True,
+                )
+    return candidates
+
+
+def _compute_circuit_state(cd_key: tuple[str, str], now: float) -> tuple[str, float, int]:
+    """Trả (state, cooldown_remaining_sec, consecutive_failures) cho 1 cặp (base_url, model)."""
+    until = _MODEL_COOLDOWN_UNTIL.get(cd_key, 0.0)
+    meta = _MODEL_CIRCUIT_META.get(cd_key) or {}
+    failures = int(meta.get("consecutive_failures") or 0)
+    if until > now:
+        return "open", round(until - now, 1), max(1, failures)
+    if failures > 0 or cd_key in _MODEL_COOLDOWN_UNTIL:
+        return "half_open", 0.0, max(1, failures)
+    return "closed", 0.0, 0
+
+
+def get_agent_circuit_status() -> list[dict[str, Any]]:
+    """Snapshot trạng thái Circuit-Breaker 3 trạng thái cho /api/health & Admin UI."""
+    now = time.monotonic()
+    out: list[dict[str, Any]] = []
+    for base_url, _api_key, model_name, _max_t, is_fb in _build_configured_candidates():
+        cd_key = (base_url, model_name)
+        state, rem_sec, failures = _compute_circuit_state(cd_key, now)
+        meta = _MODEL_CIRCUIT_META.get(cd_key) or {}
+        out.append(
+            {
+                "provider": (urlparse(base_url).hostname or base_url),
+                "model": model_name,
+                "role": "backup" if is_fb else "primary",
+                "state": state,
+                "cooldown_remaining_sec": rem_sec,
+                "consecutive_failures": failures,
+                "total_calls": int(meta.get("total_calls") or 0),
+                "total_failovers": int(meta.get("total_failovers") or 0),
+                "last_error": str(meta.get("last_error") or ""),
+                "last_latency_ms": int(meta.get("last_latency_ms") or 0),
+            }
+        )
+    return out
 
 
 def _is_prompt_injection(raw_text: str) -> bool:
@@ -478,54 +572,11 @@ class AgentCore:
         deadline: float,
         temperature: float = 0.2,
         failed_in_turn: set[tuple[str, str]] | None = None,
+        trace_attempts: list[dict[str, Any]] | None = None,
+        round_num: int = 1,
     ) -> tuple[dict[str, Any], bool]:
-        """Thử Primary trước; lỗi 429/400/5xx/timeout thì nhảy sang Backup chéo provider rồi mới tới model cùng provider."""
-        primary = settings.llm_agent_model
-        candidates: list[tuple[str, str, str, float, bool]] = []
-        seen_keys: set[tuple[str, str]] = set()
-
-        def _add_candidate(base_url: str, api_key: str, model_name: str, timeout_sec: float, is_fb: bool) -> None:
-            b = (base_url or "").strip().rstrip("/")
-            k = (api_key or "").strip()
-            m = (model_name or "").strip()
-            if not (b and k and m):
-                return
-            key = (b, m)
-            if key in seen_keys:
-                return
-            seen_keys.add(key)
-            candidates.append((b, k, m, timeout_sec, is_fb))
-
-        if settings.has_openai_config and primary:
-            _add_candidate(
-                settings.llm_base_url,
-                settings.llm_api_key,
-                primary,
-                settings.llm_agent_primary_timeout_sec,
-                False,
-            )
-
-        has_primary = bool(candidates)
-        if settings.llm_fallback_enabled or not has_primary:
-            if settings.has_backup_openai_config:
-                for idx_bm, bm in enumerate(settings.llm_backup_models):
-                    _add_candidate(
-                        settings.llm_backup_base_url,
-                        settings.llm_backup_api_key,
-                        bm,
-                        settings.llm_agent_fallback_timeout_sec if has_primary or idx_bm > 0 else settings.llm_agent_primary_timeout_sec,
-                        bool(has_primary or idx_bm > 0),
-                    )
-            if settings.has_openai_config and settings.llm_fallback_enabled:
-                for fb_model in settings.llm_fallback_models:
-                    _add_candidate(
-                        settings.llm_base_url,
-                        settings.llm_api_key,
-                        fb_model,
-                        settings.llm_agent_fallback_timeout_sec,
-                        True,
-                    )
-
+        """Thử Primary trước; lỗi 429/400/5xx/timeout thì nhảy sang Backup chéo provider kèm Circuit-Breaker 3 trạng thái."""
+        candidates = _build_configured_candidates()
         last_res: dict[str, Any] = {"ok": False, "content": "", "tool_calls": [], "model": "", "status_code": None, "error": "no_model"}
 
         for attempt in range(2):
@@ -555,12 +606,19 @@ class AgentCore:
                 if rem < 0.8:
                     all_rate_limited = False
                     break
+                cd_key = (base_url, model_name)
+                cb_state, _, _ = _compute_circuit_state(cd_key, time.monotonic())
+                is_probe = cb_state == "half_open"
                 has_more = idx_c < len(ordered) - 1
                 call_timeout = (
                     min(max_t, max(1.5, rem - 2.0))
                     if has_more and rem > 2.2
                     else min(max_t, rem)
                 )
+                if is_probe:
+                    call_timeout = min(call_timeout, _HALF_OPEN_PROBE_TIMEOUT_SEC)
+
+                t_call = time.perf_counter()
                 res = await call_openai_with_tools(
                     messages=messages,
                     tools=tools,
@@ -571,33 +629,62 @@ class AgentCore:
                     base_url=base_url,
                     api_key=api_key,
                 )
-                cd_key = (base_url, model_name)
+                call_ms = int((time.perf_counter() - t_call) * 1000)
+                meta = _MODEL_CIRCUIT_META.setdefault(
+                    cd_key,
+                    {"consecutive_failures": 0, "total_calls": 0, "total_failovers": 0, "last_error": "", "last_latency_ms": 0},
+                )
+                meta["total_calls"] = int(meta.get("total_calls") or 0) + 1
+                meta["last_latency_ms"] = call_ms
+                if trace_attempts is not None and len(trace_attempts) < 8:
+                    trace_attempts.append(
+                        {
+                            "model": model_name,
+                            "host": (urlparse(base_url).hostname or ""),
+                            "round": int(round_num),
+                            "ok": bool(res.get("ok")),
+                            "error": str(res.get("error") or ""),
+                            "ms": call_ms,
+                            "fallback": bool(is_fb),
+                            "probe": is_probe,
+                        }
+                    )
                 if res.get("ok"):
                     _MODEL_COOLDOWN_UNTIL.pop(cd_key, None)
+                    meta["consecutive_failures"] = 0
+                    meta["last_error"] = ""
                     return res, is_fb
                 last_res = res
                 if failed_in_turn is not None:
                     failed_in_turn.add(cd_key)
                 err = str(res.get("error") or "")
                 status = res.get("status_code")
+                meta["last_error"] = err
+                meta["total_failovers"] = int(meta.get("total_failovers") or 0) + 1
                 if err == "rate_limited":
                     ra = res.get("retry_after")
                     cd = min(max(float(ra or 5.0), 2.0), 15.0)
+                    meta["consecutive_failures"] = max(1, int(meta.get("consecutive_failures") or 0))
                     _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + cd
                 else:
                     all_rate_limited = False
                     if err == "empty_response":
+                        meta["consecutive_failures"] = int(meta.get("consecutive_failures") or 0) + 1
                         _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + _EMPTY_RESPONSE_COOLDOWN_SEC
                     elif (
                         err in ("timeout", "network_error")
                         or (isinstance(status, int) and status >= 500)
                         or err.startswith("http_5")
                     ):
-                        _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + _UNAVAILABLE_COOLDOWN_SEC
+                        failures = int(meta.get("consecutive_failures") or 0) + 1
+                        meta["consecutive_failures"] = failures
+                        ladder_cd = _OUTAGE_BACKOFF_LADDER[min(failures - 1, len(_OUTAGE_BACKOFF_LADDER) - 1)]
+                        _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + ladder_cd
                     elif (
                         (isinstance(status, int) and status in (401, 403, 404))
                         or err in ("http_401", "http_403", "http_404")
                     ):
+                        meta["consecutive_failures"] = int(meta.get("consecutive_failures") or 0) + 1
                         _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + _AUTH_NOTFOUND_COOLDOWN_SEC
 
             if attempt == 0 and all_rate_limited and candidates and (deadline - time.perf_counter()) > 2.2:

@@ -96,7 +96,7 @@ def test_failover_timeout_sets_180s_cooldown_and_completes_round2_on_backup(
     assert r1["mode_used"] == "agent_fallback_model"
 
     cd_until = agent_core._MODEL_COOLDOWN_UNTIL.get(("https://token-api.fpt.ai/v1", "Qwen4-35B-A3B"), 0.0)
-    assert cd_until > time.monotonic() + 150.0
+    assert cd_until > time.monotonic() + 45.0
 
     # Turn 2 during 180s cooldown skips Primary FPT immediately
     r2 = _run_turn(core, db, session, "chào em", turn_id=2)
