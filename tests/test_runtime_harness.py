@@ -316,3 +316,46 @@ def test_minimal_offline_fallback_handles_wholesale_pkd_and_disabled_policy(
     assert r3["matched_level"] == "offline_policy"
     assert "3-5 ngày" in r3["reply"]
 
+
+def test_health_exposes_circuit_and_cache_and_reset_endpoint_clears_open_circuit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+    from app import main as app_main
+
+    _configure_fpt_primary_groq_backup(monkeypatch)
+    monkeypatch.setattr(app_main.settings, "admin_password", "")
+
+    async def fail_fpt(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        if "token-api.fpt.ai" in base_url:
+            return {"ok": False, "content": "", "tool_calls": [], "model": model, "status_code": 503, "error": "http_503"}
+        return {"ok": True, "content": "Dạ ok!", "tool_calls": [], "model": model, "status_code": 200, "error": None}
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", fail_fpt)
+    asyncio.run(AgentCore()._call_with_failover([{"role": "user", "content": "hi"}], None, deadline=time.perf_counter() + 18.0))
+
+    client = TestClient(app_main.app)
+    r_health = client.get("/api/health")
+    assert r_health.status_code == 200
+    h = r_health.json()
+    assert isinstance(h.get("agent_circuit"), list) and len(h["agent_circuit"]) >= 2
+    primary = next(c for c in h["agent_circuit"] if c["role"] == "primary")
+    assert primary["state"] == "open"
+    assert primary["cooldown_remaining_sec"] > 0
+    assert isinstance(h.get("llm_cache"), dict)
+    assert "l2_hits" in h["llm_cache"]
+
+    # Reset without password when ADMIN_PASSWORD is empty -> 200 OK & state returns closed
+    r_reset = client.post("/api/llm/circuit/reset")
+    assert r_reset.status_code == 200
+    body = r_reset.json()
+    assert body["ok"] is True
+    primary_after = next(c for c in body["agent_circuit"] if c["role"] == "primary")
+    assert primary_after["state"] == "closed"
+    assert primary_after["consecutive_failures"] == 0
+
+    # When ADMIN_PASSWORD is enabled, POST /api/llm/circuit/reset MUST require Admin auth (401 without token)
+    monkeypatch.setattr(app_main.settings, "admin_password", "secret_demo_pw")
+    r_unauth = client.post("/api/llm/circuit/reset")
+    assert r_unauth.status_code == 401
+

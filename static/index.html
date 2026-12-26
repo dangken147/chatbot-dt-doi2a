@@ -1139,6 +1139,55 @@
       font-weight: 600;
     }
     .msg-bot.is-reported-msg { border-inline-start: 3px solid var(--warn); }
+    .msg-trace-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      opacity: 0.55;
+      display: inline-flex;
+      align-items: center;
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      cursor: pointer;
+      min-block-size: 24px;
+      transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .msg-bot:hover .msg-trace-btn,
+    .msg-bot:focus-within .msg-trace-btn,
+    .msg-trace-btn[aria-expanded="true"],
+    .msg-trace-btn:focus-visible {
+      opacity: 1;
+      border-color: var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .msg-trace-panel {
+      margin: 6px 0 0;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 220px;
+      overflow: auto;
+      color: var(--text);
+    }
+    .circuit-reset-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 1px 6px;
+      font-size: 12px;
+      line-height: 1.2;
+      cursor: pointer;
+    }
+    .circuit-reset-btn:hover { background: var(--primary-soft); color: var(--primary); }
     .bug-head-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .bug-filter-bar {
       display: flex;
@@ -2560,7 +2609,10 @@
     <div class="sidebar-status">
       <div class="status-row">
         <span>AI</span>
-        <span class="badge badge-muted" id="stLlm">Offline Hybrid</span>
+        <span style="display:inline-flex;align-items:center;gap:4px;">
+          <span class="badge badge-muted" id="stLlm">Offline Hybrid</span>
+          <button type="button" class="circuit-reset-btn" id="btnResetCircuit" onclick="resetLlmCircuit(this)" title="Khôi phục model chính ngay (xóa cooldown)" aria-label="Khôi phục model chính" hidden>↻</button>
+        </span>
       </div>
       <div class="status-row">
         <span>Fanpage</span>
@@ -3845,6 +3897,10 @@
       vision_sku_match: "Đọc ảnh AI → Khớp SKU",
       vision_sku_candidates: "Đọc ảnh AI → Gợi ý SKU",
       vision_fallback_handoff: "Ảnh mờ / Chuyển nhân viên",
+      agent_live: "AI Agent (Chính)",
+      agent_fallback_model: "AI Agent (Dự phòng)",
+      agent_l2_cache: "Cache nhanh L2",
+      offline_minimal: "Dự phòng Offline",
     };
 
     const INTENT_LABELS = {
@@ -4158,12 +4214,32 @@
         document.getElementById("stOrders").textContent = `${h.orders_count} / ${h.support_count}`;
 
         const stLlm = document.getElementById("stLlm");
+        const btnReset = document.getElementById("btnResetCircuit");
+        const circuits = Array.isArray(h.agent_circuit) ? h.agent_circuit : [];
+        const primaryCb = circuits.find(c => c.role === "primary");
         if (h.llm_configured && h.llm_mode !== "offline") {
-          stLlm.textContent = h.llm_model || "Live AI";
-          stLlm.className = "badge badge-ok";
+          if (primaryCb && primaryCb.state === "open") {
+            const remSec = Math.max(1, Math.round(Number(primaryCb.cooldown_remaining_sec || 0)));
+            stLlm.textContent = `Dự phòng · hồi ${remSec}s`;
+            stLlm.className = "badge badge-warn";
+            stLlm.title = `Model chính ${primaryCb.model || ""} đang tạm nghỉ (${primaryCb.last_error || "lỗi"}, ${primaryCb.consecutive_failures || 1} lần). Bấm ↻ để thử lại ngay.`;
+            if (btnReset) btnReset.hidden = false;
+          } else if (primaryCb && primaryCb.state === "half_open") {
+            stLlm.textContent = `Thăm dò · ${primaryCb.model || "Chính"}`;
+            stLlm.className = "badge badge-warn";
+            stLlm.title = "Đang thăm dò hồi phục model chính (timeout ≤ 4s). Bấm ↻ để reset ngay.";
+            if (btnReset) btnReset.hidden = false;
+          } else {
+            stLlm.textContent = h.llm_model || "Live AI";
+            stLlm.className = "badge badge-ok";
+            stLlm.title = "";
+            if (btnReset) btnReset.hidden = true;
+          }
         } else {
           stLlm.textContent = "Offline Hybrid";
           stLlm.className = "badge badge-muted";
+          stLlm.title = "";
+          if (btnReset) btnReset.hidden = true;
         }
 
         const stMeta = document.getElementById("stMeta");
@@ -4176,6 +4252,19 @@
         }
       } catch (e) {
         toast("Không cập nhật được trạng thái hệ thống: " + e.message);
+      }
+    }
+
+    async function resetLlmCircuit(btn) {
+      if (btn) btn.disabled = true;
+      try {
+        await api("/api/llm/circuit/reset", { method: "POST" });
+        toast("Đã xóa cooldown, sẵn sàng thử lại model chính", "ok");
+        await loadHealth();
+      } catch (e) {
+        toast("Không thể reset mạch AI: " + e.message, "err");
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
 
@@ -6314,6 +6403,62 @@
       return `<div class="msg-product-images">${cardsHtml}</div>`;
     }
 
+    function formatTraceSummaryLine(trace) {
+      if (!trace || typeof trace !== "object" || !Object.keys(trace).length) return "";
+      const parts = [];
+      if (trace.model_used) parts.push(`model=${trace.model_used}`);
+      if (trace.cache_hit) parts.push("cache=HIT");
+      const attempts = Array.isArray(trace.attempts) ? trace.attempts : [];
+      if (attempts.length) {
+        const attStr = attempts.slice(0, 6).map(a => {
+          const st = a.ok ? "ok" : (a.error || "err");
+          return `${a.model || "?"}(${st},${Math.round(Number(a.ms || 0))}ms${a.probe ? ",probe" : ""})`;
+        }).join(" -> ");
+        parts.push(`attempts=${attStr}`);
+      }
+      const tools = Array.isArray(trace.tools) ? trace.tools : [];
+      if (tools.length) {
+        parts.push(`tools=${tools.slice(0, 6).map(t => `${t.name || "?"}(${t.ok === false ? "err" : "ok"})`).join(",")}`);
+      }
+      const ver = trace.verifier && typeof trace.verifier === "object" ? trace.verifier : null;
+      if (ver && Object.keys(ver).length) {
+        let v = ver.ok ? "ok" : (ver.reason || "fail");
+        if (ver.repaired) v += "->repaired";
+        else if (ver.fallback) v += "->fallback";
+        parts.push(`verifier=${v}`);
+      }
+      return parts.join(" · ");
+    }
+
+    function formatTraceDetailsText(trace) {
+      if (!trace || typeof trace !== "object") return "";
+      const lines = [];
+      lines.push(`Model: ${trace.model_used || "—"} | Rounds: ${Number(trace.rounds || 0)} | Cache: ${trace.cache_hit ? "HIT" : "MISS"}`);
+      const attempts = Array.isArray(trace.attempts) ? trace.attempts : [];
+      if (attempts.length) {
+        lines.push("Attempts:");
+        attempts.forEach(a => {
+          const flags = [a.fallback ? "backup" : "primary", a.probe ? "probe" : ""].filter(Boolean).join(",");
+          const st = a.ok ? "OK" : `ERR:${a.error || "unknown"}`;
+          lines.push(`  • R${Number(a.round || 1)} ${a.model || "?"} [${flags}] → ${st} (${Math.round(Number(a.ms || 0))}ms)`);
+        });
+      }
+      const tools = Array.isArray(trace.tools) ? trace.tools : [];
+      if (tools.length) {
+        lines.push("Tools:");
+        tools.forEach(t => {
+          const argsTxt = t.args && Object.keys(t.args).length ? JSON.stringify(t.args) : "{}";
+          const sumTxt = t.summary && Object.keys(t.summary).length ? ` => ${JSON.stringify(t.summary)}` : "";
+          lines.push(`  • ${t.name || "?"} (${t.ok === false ? "ERR" : "OK"}) ${argsTxt}${sumTxt}`);
+        });
+      }
+      const ver = trace.verifier && typeof trace.verifier === "object" ? trace.verifier : null;
+      if (ver && Object.keys(ver).length) {
+        lines.push(`Verifier: ${ver.ok ? "PASS" : `FAIL(${ver.reason || "?"})`}${ver.repaired ? " → REPAIRED" : ""}${ver.fallback ? " → FALLBACK" : ""}`);
+      }
+      return lines.join("\n");
+    }
+
     function renderChatMessageHtml(m) {
       const imagePrefix = "[Khách gửi hình ảnh]";
       const hasImage = m.role === "user" && String(m.message || "").startsWith(imagePrefix);
@@ -6326,13 +6471,21 @@
             ? `<button type="button" class="msg-bug-btn is-reported" data-jump-bug="${bugId}" title="Mở Case #${bugId} trong Case lỗi">Đã ghi #${bugId}</button>`
             : `<button type="button" class="msg-bug-btn" data-report-msg="${m.id}">Báo lỗi</button>`)
         : "";
+      const hasTrace = m.role === "assistant" && m.trace && typeof m.trace === "object" && Object.keys(m.trace).length > 0;
+      const traceBtn = hasTrace
+        ? `<button type="button" class="msg-trace-btn" data-toggle-trace="${m.id}" aria-expanded="false" title="Xem chi tiết model, tool và hậu kiểm của lượt này">Trace</button>`
+        : "";
+      const tracePanel = hasTrace
+        ? `<pre class="msg-trace-panel" data-trace-panel="${m.id}" hidden>${esc(formatTraceDetailsText(m.trace))}</pre>`
+        : "";
       const msgClass = `msg ${m.role === "user" ? "msg-user" : m.role === "agent" ? "msg-agent" : "msg-bot"}${m.role === "assistant" && bugId ? " is-reported-msg" : ""}`;
       const productImagesHtml = m.role === "assistant" ? renderProductImagesHtml(m.cards) : "";
       return `<div class="${msgClass}" data-msg-id="${m.id}">` +
         (hasImage ? '<div class="msg-attachment-badge" aria-label="Tin nhắn có ảnh đính kèm">Ảnh đính kèm</div>' : "") +
         (messageText ? `<div class="msg-body">${esc(messageText)}</div>` : "") +
         productImagesHtml +
-        `<div class="msg-meta"><span>${metaText}</span>${bugBtn}</div>` +
+        `<div class="msg-meta"><span>${metaText}</span>${traceBtn}${bugBtn}</div>` +
+        tracePanel +
       `</div>`;
     }
 
@@ -6567,6 +6720,8 @@
       const lines = [`## Case #${item.id} [${cat}] (${st})`];
       lines.push(`- Kênh: ${item.channel || ""} · User: ${item.user_id || ""} · ${item.created_at || ""} · Người ghi: ${item.reporter || "—"}`);
       lines.push(`- Intent: ${meta.intent || "—"} · Mode: ${meta.mode_used || "—"} · Xưng hô: ${snap.customer_pronoun || "anh/chị"} · Vùng: ${snap.customer_region || "neutral"} · Bước đơn: ${(snap.order_state || {}).step || "—"}`);
+      const traceLine = formatTraceSummaryLine(meta.trace);
+      if (traceLine) lines.push(`- Trace: ${traceLine}`);
       lines.push("", "**Hội thoại:**");
       (item.transcript || []).forEach(t => lines.push(`- ${t.role === "user" ? "Khách" : "Bot"}: ${t.message || ""}`));
       if (item.expected_reply) lines.push("", `**Mong muốn:** ${item.expected_reply}`);
@@ -6836,6 +6991,15 @@
     });
 
     document.getElementById("chatLog")?.addEventListener("click", ev => {
+      const traceBtn = ev.target.closest("[data-toggle-trace]");
+      if (traceBtn) {
+        const panel = traceBtn.closest(".msg")?.querySelector("[data-trace-panel]");
+        if (panel) {
+          panel.hidden = !panel.hidden;
+          traceBtn.setAttribute("aria-expanded", String(!panel.hidden));
+        }
+        return;
+      }
       const reportBtn = ev.target.closest("[data-report-msg]");
       if (reportBtn) {
         openBugReportModalFromMessage(Number(reportBtn.dataset.reportMsg));

@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.agent_core import clear_agent_cooldowns, get_agent_circuit_status
 from app.config import (
     STATIC_DIR,
     activate_prompt_version,
@@ -779,6 +780,8 @@ async def health_check() -> dict[str, Any]:
         "conversations_count": len(db.list_conversations()),
         "orders_count": len(db.list_orders()),
         "support_count": len(db.list_support_tickets()),
+        "agent_circuit": get_agent_circuit_status(),
+        "llm_cache": get_llm_cache_stats(),
     }
 
 
@@ -1289,6 +1292,12 @@ async def api_llm_cache_stats() -> dict[str, Any]:
 async def api_llm_cache_clear() -> dict[str, Any]:
     clear_llm_cache()
     return {"ok": True, "stats": get_llm_cache_stats()}
+
+
+@app.post("/api/llm/circuit/reset")
+async def api_llm_circuit_reset() -> dict[str, Any]:
+    clear_agent_cooldowns()
+    return {"ok": True, "agent_circuit": get_agent_circuit_status()}
 
 
 async def _probe_openai_conn() -> dict[str, Any]:
