@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from app import agent_core
-from app.agent_core import AgentCore
+from app import agent_core, llm_client
+from app.agent_core import AgentCore, _build_static_system_prompt
 from tests.test_agent_core import _run_turn, _setup_db
 
 
@@ -172,3 +172,31 @@ def test_failover_reserves_backup_time_and_isolates_tool_use_failed_per_turn(
     assert "50.000đ" in r_b["reply"]
     assert calls_b.count("https://token-api.fpt.ai/v1") == 1, f"FPT should be skipped in round 2 of same turn: {calls_b}"
     assert ("https://token-api.fpt.ai/v1", "Qwen4-35B-A3B") not in agent_core._MODEL_COOLDOWN_UNTIL
+
+
+def test_verifier_word_boundary_allows_yen_khong_and_blocks_real_yen_kho() -> None:
+    ok1, r1 = llm_client.verify_agent_reply(
+        "Dạ yến chưng là thực phẩm bổ sung dinh dưỡng, yến không phải là thuốc và không chữa được bệnh tiểu đường ạ. Anh/chị nên hỏi ý kiến bác sĩ hoặc nhân viên y tế trước khi dùng nhé!",
+        "",
+    )
+    assert ok1 is True, f"Should allow 'yến không...', got {r1}"
+
+    ok2, r2 = llm_client.verify_agent_reply("Dạ hũ yến thơm nhẹ, yến thôi không pha thêm đường ạ.", "")
+    assert ok2 is True, f"Should allow 'yến thơm'/'yến thôi', got {r2}"
+
+    ok_bad1, r_bad1 = llm_client.verify_agent_reply("Dạ bên em bán yến khô nguyên chất ạ.", "")
+    assert ok_bad1 is False and "unverified_product_form:yen kho" in r_bad1
+
+    ok_bad2, r_bad2 = llm_client.verify_agent_reply("Dạ bên em có bán tổ yến thô ạ.", "")
+    assert ok_bad2 is False and "unverified_product_form" in r_bad2
+
+
+def test_static_system_prompt_contains_medical_doctor_and_pkd_and_single_sku_rules() -> None:
+    prompt = _build_static_system_prompt({"brand_name": "DT Food", "hotline": "0833 83 11 83"}, [])
+    low = prompt.lower()
+    assert "không thay thế điều trị" in low
+    assert "bác sĩ" in low
+    assert "phòng kinh doanh" in low
+    assert "khu vực" in low
+    assert "chỉ gợi ý mẫu khác khi khách yêu cầu" in low
+

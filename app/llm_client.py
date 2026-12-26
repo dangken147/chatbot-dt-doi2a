@@ -260,7 +260,7 @@ def _has_affirmative_phrase(
     *,
     is_regex: bool = False,
 ) -> bool:
-    rx = pattern if is_regex else re.escape(pattern)
+    rx = pattern if is_regex else rf"\b{re.escape(pattern)}\b"
     for m in re.finditer(rx, punct_text):
         if not _is_negated_in_clause(punct_text, raw_lower, m.start()):
             return True
