@@ -430,11 +430,6 @@ def inspect_region_signals(
     }
 
 
-def detect_region_from_text(text: str) -> str:
-    """Nhận diện tín hiệu giọng vùng miền Bắc/Trung/Nam (0ms, không đoán bừa khi hòa)."""
-    return inspect_region_signals(text)["region"]
-
-
 def resolve_region(current: str, text: str) -> str:
     """Cập nhật vùng giọng khi có tín hiệu mới rõ ràng; ngược lại giữ vùng đã nhớ."""
     cfg = load_region_rules()

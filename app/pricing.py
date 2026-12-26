@@ -6,11 +6,7 @@ import re
 import unicodedata
 from typing import Any
 
-from rapidfuzz import fuzz
-
 SKU_CODE_RE = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)*\d[A-Z0-9]*\b|\b[A-Z]+\d+[A-Z0-9]*\b")
-QTY_UNITS_PATTERN = r"hu|hop|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon"
-EXPLICIT_QTY_RE = re.compile(rf"\b\d{{1,3}}\s*(?:{QTY_UNITS_PATTERN})\b")
 VALID_SALES_CHANNELS = frozenset({"online", "offline_only"})
 
 
@@ -135,73 +131,14 @@ def normalize_text(text: str) -> str:
     return stripped
 
 
-_PACK_SPEC_RE = re.compile(
-    r"\b(?:hop|loc|log|thung|khay|tui|goi|hu|chen)\s+\d+\s+"
-    r"(?:goi|hu|chai|lon|loc|log|khay|chen|tho|cai|tui)\b"
-)
-
-
-def strip_pack_spec_phrases(norm_text: str) -> str:
-    """Bỏ cụm quy cách đóng gói (vd 'hop 5 goi', 'loc 6 hu', 'thung 20 loc') khỏi văn bản đã chuẩn hóa.
-
-    Các cụm này mô tả cấu tạo của 1 đơn vị sản phẩm, không phải số lượng đặt hàng.
-    """
-    if not norm_text:
-        return norm_text or ""
-    return re.sub(r"\s+", " ", _PACK_SPEC_RE.sub(" ", norm_text)).strip()
-
-
 def format_vnd(amount: int) -> str:
     """Định dạng tiền Việt chuẩn (ví dụ: 750.000đ)."""
     return f"{int(amount):,}".replace(",", ".") + "đ"
 
 
-def _extract_qty(segment: str, matched_sku: str) -> int:
-    """Bóc số lượng ở đầu vế câu, bỏ qua con số thuộc mã SKU, dung tích/trọng lượng và quy cách đóng gói."""
-    cleaned = re.sub(rf"\b{re.escape(matched_sku.lower())}\b", " ", segment)
-    cleaned = re.sub(r"\b\d+\s*(?:ml|g|gr|kg|l)\b", " ", cleaned)
-    cleaned = strip_pack_spec_phrases(cleaned)
-    m = re.search(
-        rf"\b(\d{{1,3}})\s*(?:{QTY_UNITS_PATTERN}|x)?\b",
-        cleaned,
-    )
-    if m:
-        val = int(m.group(1))
-        if 1 <= val <= 500:
-            return val
-    return 1
-
-
 _UNIT_CANONICAL_MAP = {
     "log": "loc",
 }
-
-_AMBIG_QUERY_STOPWORDS = frozenset(
-    {
-        "mua", "lay", "dat", "tinh", "tong", "cong", "bao", "nhieu", "tien",
-        "thi", "gia", "cho", "minh", "em", "anh", "chi", "shop", "ben", "co",
-        "loai", "mau", "san", "pham", "het", "may", "can", "muon", "duoc",
-        "giam", "phan", "tram", "tang", "qua", "khuyen", "mai", "uu", "dai",
-        "moi", "la", "cua", "khong", "nha", "nhe", "voi", "va", "giup", "toi",
-        "tui", "hoi", "xem", "thu", "gi", "sao", "nao", "bao",
-    }
-)
-
-
-def extract_explicit_qty_and_unit(norm: str) -> tuple[int | None, str]:
-    """Tách (số lượng, đơn vị chuẩn hóa) từ câu đã chuẩn hóa, bỏ qua trọng lượng và quy cách đóng gói."""
-    if not norm:
-        return None, ""
-    cleaned = re.sub(r"\b\d+\s*(?:ml|g|gr|kg|l)\b", " ", norm)
-    cleaned = strip_pack_spec_phrases(cleaned)
-    m = re.search(rf"\b(\d{{1,3}})\s*({QTY_UNITS_PATTERN})\b", cleaned)
-    if not m:
-        return None, ""
-    qty = int(m.group(1))
-    if not (1 <= qty <= 500):
-        return None, ""
-    unit = _UNIT_CANONICAL_MAP.get(m.group(2), m.group(2))
-    return qty, unit
 
 
 def filter_products_by_unit(
@@ -216,183 +153,6 @@ def filter_products_by_unit(
         if normalize_text(infer_product_unit(p.get("name", ""))) == target
     ]
     return matched if matched else list(products)
-
-
-def resolve_single_sku_from_candidates(
-    norm: str, candidates: list[dict[str, Any]]
-) -> dict[str, Any] | None:
-    """Trả về đúng 1 SKU nếu mã/trọng lượng/quy cách/từ khóa phân biệt khóa duy nhất 1 ứng viên; None nếu còn mơ hồ."""
-    if not candidates:
-        return None
-    if len(candidates) == 1:
-        return candidates[0]
-
-    # 1. Đã nêu đích danh mã SKU
-    sku_hits = [
-        p for p in candidates
-        if str(p.get("sku") or "").strip()
-        and re.search(rf"\b{re.escape(str(p['sku']).strip().lower())}\b", norm)
-    ]
-    if len(sku_hits) == 1:
-        return sku_hits[0]
-
-    cand_names = [normalize_text(p.get("name", "")) for p in candidates]
-
-    # 2. Đã nêu trọng lượng / dung tích khóa đúng 1 mẫu (vd 100g vs 240g)
-    size_tokens = re.findall(r"\b\d+(?:g|ml|kg)\b", norm)
-    if size_tokens:
-        sized = [
-            p for p, nm in zip(candidates, cand_names)
-            if all(re.search(rf"\b{re.escape(tok)}\b", nm) for tok in size_tokens)
-        ]
-        if len(sized) == 1:
-            return sized[0]
-
-    # 3. Đã nêu quy cách gói/hũ bên trong (vd 'hop 5 goi' vs 'hop 12 goi')
-    pack_specs = _PACK_SPEC_RE.findall(norm)
-    if pack_specs:
-        packed = [
-            p for p, nm in zip(candidates, cand_names)
-            if all(ps in nm for ps in pack_specs)
-        ]
-        if len(packed) == 1:
-            return packed[0]
-
-    # 4. Kiểm tra token phân biệt giữa các ứng viên (không xuất hiện ở tất cả ứng viên)
-    cand_tok_sets = [set(re.findall(r"[a-z0-9]+", nm)) for nm in cand_names]
-    common_toks = set.intersection(*cand_tok_sets) if cand_tok_sets else set()
-    cleaned_norm = EXPLICIT_QTY_RE.sub(" ", norm)
-    q_toks = {
-        t for t in re.findall(r"[a-z0-9]+", cleaned_norm)
-        if len(t) >= 2 and t not in _AMBIG_QUERY_STOPWORDS and t not in common_toks
-    }
-    if q_toks:
-        narrowed = [
-            p for p, tset in zip(candidates, cand_tok_sets)
-            if any(t in tset for t in q_toks)
-        ]
-        if len(narrowed) == 1:
-            return narrowed[0]
-
-    return None
-
-
-def is_ambiguous_single_sku_query(
-    norm: str, candidates: list[dict[str, Any]]
-) -> bool:
-    """True khi có >=2 SKU ứng viên và câu hỏi chưa nêu mã/quy cách/đặc điểm đủ để khóa 1 SKU duy nhất."""
-    return len(candidates) >= 2 and resolve_single_sku_from_candidates(norm, candidates) is None
-
-
-def parse_cart_items(
-    text: str, products: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    """Tách danh sách (product, qty) hoàn toàn động từ danh sách SKU đang có trong SQLite."""
-    if not products:
-        return []
-
-    norm = normalize_text(text)
-    if not norm:
-        return []
-    # Câu chỉ nêu số lượng + đơn vị thuần ("6 hũ", "lấy 6 hũ", "2 gói") không có tên sản phẩm:
-    # không khớp nhầm vào quy cách "(6 hũ)" của các Lốc/Hộp quà, để engine kế thừa đúng last_products.
-    if re.fullmatch(
-        r"(?:(?:cho|lay|mua|dat|chot)\s+)?(?:(?:anh|chi|em|minh|toi)\s+)?\d{1,3}\s*(?:hu|hop|goi|loc|khay|chen|tho|chai|lon|cai)(?:\s+(?:di|nha|nhe|em|e|a))?",
-        norm,
-    ):
-        return []
-
-    by_sku = {p["sku"].upper(): p for p in products}
-    sku_keys_desc = sorted(by_sku.keys(), key=len, reverse=True)
-
-    # Tách theo '+' và ',' TRƯỚC normalize_text (vì normalize_text xóa dấu câu '+' và ',')
-    segments: list[str] = []
-    for raw_part in re.split(r"\+|,", text):
-        part_norm = normalize_text(raw_part)
-        if not part_norm:
-            continue
-        segments.extend(re.split(r"(?:\bva\b)|(?:\bvoi\b)|(?:\bcung\b)", part_norm))
-    found: list[dict[str, Any]] = []
-    seen_skus: set[str] = set()
-
-    for seg in segments:
-        seg = seg.strip()
-        if not seg:
-            continue
-
-        matched_sku: str | None = None
-
-        # 1) Khớp trực tiếp theo mã SKU trong SQLite
-        for sku_upper in sku_keys_desc:
-            if re.search(rf"\b{re.escape(sku_upper.lower())}\b", seg):
-                matched_sku = sku_upper
-                break
-
-        # 2) Khớp động theo tên sản phẩm và synonyms trong SQLite
-        if not matched_sku:
-            seg_no_qty = re.sub(
-                r"^(?:\s*(?:tinh|giup|cho|minh|em|anh|chi|co|chu|bac|lay|mua|dat|them|tong|bao\s+nhieu|len\s+don|\d{1,3}\s*(?:hu|hop(?!\s+qua)|khay|loc|log|goi|tui|chen|tho|cai|mon|sp|chai|lon)?)\b)+",
-                " ",
-                seg,
-            ).strip()
-            query_seg = seg_no_qty if len(seg_no_qty) >= 3 else seg
-
-            best_score = 0.0
-            single_jar_intent = bool(re.search(r"\b\d{1,3}\s*hu\b", seg)) and not any(
-                k in seg for k in ("hop qua", "loc", "khay")
-            )
-            box_intent = bool(re.search(r"\b\d{1,3}\s*hop\b", seg))
-            prefer_plain_rong_nho = "rong nho" in seg and "thach" not in seg
-
-            for p in products:
-                p_name_norm = normalize_text(p.get("name", ""))
-                pool = [p_name_norm] + [
-                    normalize_text(s) for s in (p.get("synonyms") or [])
-                ]
-                pack_adj = 0.0
-                for form_tok in ("hop qua", "loc", "khay", "chen", "tho"):
-                    if form_tok in seg:
-                        pack_adj += 8.0 if form_tok in p_name_norm else -12.0
-                if any(k in seg for k in ("khong duong", "kieng ngot", "kieng duong")):
-                    pack_adj += 18.0 if "khong duong" in p_name_norm else -25.0
-                elif "duong phen" in seg:
-                    pack_adj += 10.0 if "duong phen" in p_name_norm else -12.0
-                if single_jar_intent and any(k in p_name_norm for k in ("hop qua", "loc", "khay")):
-                    pack_adj -= 8.0
-                if box_intent and "hop" in p_name_norm and "hop qua" not in p_name_norm:
-                    pack_adj += 5.0
-                if prefer_plain_rong_nho and "thach" in normalize_text(p.get("category", "")):
-                    pack_adj -= 15.0
-
-                for cand in pool:
-                    if not cand or len(cand) < 3:
-                        continue
-                    if cand in query_seg:
-                        base_score = 85.0 + 20.0 * (len(cand) / max(len(query_seg), 1))
-                    elif len(query_seg) >= 4 and query_seg in cand:
-                        base_score = 92.0 + 12.0 * (len(query_seg) / max(len(cand), 1))
-                    else:
-                        base_score = (
-                            0.28 * fuzz.token_sort_ratio(query_seg, cand)
-                            + 0.72 * fuzz.token_set_ratio(query_seg, cand)
-                        )
-                    score = base_score + pack_adj
-                    if score >= 80.0 and score > best_score:
-                        best_score = score
-                        matched_sku = p["sku"].upper()
-
-        if matched_sku and matched_sku in by_sku:
-            qty = _extract_qty(seg, matched_sku)
-            if matched_sku in seen_skus:
-                for item in found:
-                    if item["product"]["sku"].upper() == matched_sku:
-                        item["qty"] += qty
-                        break
-            else:
-                seen_skus.add(matched_sku)
-                found.append({"product": by_sku[matched_sku], "qty": qty})
-
-    return found
 
 
 def build_sku_upsell_offer(
@@ -457,74 +217,6 @@ def build_sku_upsell_offer(
         "total_received": total_received,
         "effective_unit_price": effective_unit_price,
     }
-
-
-def format_upsell_pitch(
-    offer: dict[str, Any], *, cta_mode: str = "question"
-) -> str:
-    """Diễn đạt ưu đãi upsell theo hướng tư vấn bán hàng + CTA theo ngữ cảnh."""
-    unit_lbl = str(offer.get("unit_label") or "sản phẩm")
-    gift_type = str(offer.get("gift_type") or "same_sku")
-    if not offer.get("is_hot"):
-        gift_desc = (
-            str(offer.get("gift_unit") or "quà tặng")
-            if gift_type == "bonus_item"
-            else f"{unit_lbl} cùng loại"
-        )
-        return (
-            f"CTKM hiện có: mua {offer.get('buy_qty')} tặng {offer.get('free_qty')} {gift_desc} "
-            f"(nếu lấy thêm {offer.get('need')} {unit_lbl} sẽ đủ mốc quà tặng ạ)."
-        )
-
-    if gift_type == "bonus_item":
-        body = (
-            f"Tiếc quá anh/chị đang lấy {offer.get('current_qty')} {unit_lbl}, "
-            f"chỉ cần lấy thêm {offer.get('need')} {unit_lbl} "
-            f"(+{format_vnd(int(offer.get('extra_cost') or 0))}, "
-            f"tổng {format_vnd(int(offer.get('target_subtotal') or 0))}) "
-            f"là đủ mốc mua {offer.get('buy_qty')} tặng {offer.get('free_qty')} "
-            f"{offer.get('gift_unit')} (nhận ngay {offer.get('target_earned_gifts')} "
-            f"{offer.get('gift_unit')}) ạ!"
-        )
-    elif offer.get("is_next_tier"):
-        body = (
-            f"Đơn {offer.get('current_qty')} {unit_lbl} của anh/chị sát mốc ưu đãi tiếp theo rồi ạ, "
-            f"chỉ cần lấy thêm {offer.get('need')} {unit_lbl} "
-            f"(+{format_vnd(int(offer.get('extra_cost') or 0))}, "
-            f"tổng {format_vnd(int(offer.get('target_subtotal') or 0))}) "
-            f"là được tặng tổng cộng {offer.get('target_earned_gifts')} {unit_lbl} miễn phí — "
-            f"nhận đủ {offer.get('total_received')} {unit_lbl} tính ra chỉ còn "
-            f"{format_vnd(int(offer.get('effective_unit_price') or 0))}/{unit_lbl} ạ!"
-        )
-    else:
-        body = (
-            f"Tiếc quá anh/chị đang lấy {offer.get('current_qty')} {unit_lbl}, "
-            f"chỉ cần lấy thêm {offer.get('need')} {unit_lbl} "
-            f"(+{format_vnd(int(offer.get('extra_cost') or 0))}, "
-            f"tổng {format_vnd(int(offer.get('target_subtotal') or 0))}) "
-            f"là được tặng ngay {offer.get('free_qty')} {unit_lbl} trị giá "
-            f"{format_vnd(int(offer.get('gift_value') or 0))} — nhận đủ "
-            f"{offer.get('total_received')} {unit_lbl} tính ra chỉ còn "
-            f"{format_vnd(int(offer.get('effective_unit_price') or 0))}/{unit_lbl} ạ!"
-        )
-
-    target = offer.get("target_qty")
-    if cta_mode == "question":
-        return body + f" Anh/chị có muốn em lên luôn {target} {unit_lbl} nhận ưu đãi không?"
-    if cta_mode == "confirm":
-        return (
-            body
-            + f" Anh/chị nhắn 'lên {target} {unit_lbl}' để nhận thêm quà, hoặc nhắn 'Xác nhận' "
-            f"để chốt đơn {offer.get('current_qty')} {unit_lbl} hiện tại nhé!"
-        )
-    if cta_mode == "cart":
-        return (
-            body
-            + f" Anh/chị có muốn lên luôn {target} {unit_lbl} không "
-            f"(nhắn 'lên {target} {unit_lbl}' để áp quà, hoặc nhắn 'ok' / địa chỉ "
-            "để chốt đơn hiện tại nhé)?"
-        )
-    return body
 
 
 def calculate_cart(
@@ -725,33 +417,3 @@ def detect_and_solve_promo_trap(
         + f"Tổng thanh toán: {res_active['payable_formatted']} ạ."
     )
     return {"reply": reply, "calculation": res_active}
-
-
-def recommend_by_budget(
-    products: list[dict[str, Any]],
-    max_budget: int | None = None,
-    min_budget: int | None = None,
-    target_tag: str | None = None,
-    limit: int = 3,
-    prefer_closest: bool = False,
-) -> list[dict[str, Any]]:
-    """Lọc gợi ý 1-3 sản phẩm đúng ngân sách & đối tượng từ bảng SQLite hiện hành."""
-    tag_norm = normalize_text((target_tag or "").replace("_", " "))
-    candidates = []
-    for p in products:
-        price = int(p["retail_price"])
-        if max_budget is not None and price > max_budget:
-            continue
-        if min_budget is not None and price < min_budget:
-            continue
-        if tag_norm:
-            p_tags = [normalize_text(str(t).replace("_", " ")) for t in (p.get("target_users") or [])]
-            if tag_norm not in p_tags:
-                continue
-        candidates.append(p)
-
-    if max_budget and (tag_norm == "qua tang" or prefer_closest):
-        candidates.sort(key=lambda x: (-int(x["retail_price"]), x.get("stt", 0)))
-    else:
-        candidates.sort(key=lambda x: (int(x["retail_price"]), x.get("stt", 0)))
-    return candidates[:limit]

@@ -52,7 +52,6 @@ from app.engine import ChatEngine, format_compact_summary
 from app.guardrails import COMPACT_CHARS_PER_MSG
 from app.llm_client import (
     MAX_AGENT_REPLY_CHARS,
-    MAX_LLM_REPLY_CHARS,
     _unwrap_openai_payload,
     build_llm_payload,
     clear_llm_cache,

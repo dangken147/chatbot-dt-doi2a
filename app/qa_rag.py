@@ -11,7 +11,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from app.config import settings
 from app.pricing import normalize_text
 
 _VEC_DIM = 256

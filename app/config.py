@@ -242,7 +242,6 @@ class Settings:
         global _BOT_IDENTITY_CACHE, _SYSTEM_PROMPT_CACHE
         _BOT_IDENTITY_CACHE = None
         _SYSTEM_PROMPT_CACHE = None
-        import sys
         llm_mod = sys.modules.get("app.llm_client")
         if llm_mod is not None and hasattr(llm_mod, "clear_llm_cache"):
             llm_mod.clear_llm_cache()
@@ -1450,7 +1449,6 @@ def save_region_rules(payload: dict[str, Any]) -> dict[str, Any]:
     normalized = _normalize_region_rules(payload)
     path = DATA_DIR / "region_rules.json"
     _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
-    import sys
     llm_mod = sys.modules.get("app.llm_client")
     if llm_mod is not None and hasattr(llm_mod, "clear_llm_cache"):
         llm_mod.clear_llm_cache()
@@ -1462,7 +1460,6 @@ def reset_region_rules() -> dict[str, Any]:
     path = DATA_DIR / "region_rules.json"
     if path.exists():
         path.unlink()
-    import sys
     llm_mod = sys.modules.get("app.llm_client")
     if llm_mod is not None and hasattr(llm_mod, "clear_llm_cache"):
         llm_mod.clear_llm_cache()

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hmac
 import mimetypes
-import re
 from pathlib import Path
 from typing import Any
 
@@ -176,18 +175,6 @@ async def set_webhook(url: str, secret_token: str) -> dict[str, Any]:
     return await call_api(
         "setWebhook", {"url": url.strip(), "secret_token": secret_token}
     )
-
-
-async def delete_webhook() -> dict[str, Any]:
-    return await call_api("deleteWebhook")
-
-
-async def get_webhook_info() -> dict[str, Any]:
-    return await call_api("getWebhookInfo")
-
-
-async def test_webhook() -> dict[str, Any]:
-    return await call_api("testWebhook")
 
 
 def verify_webhook_secret(header_value: str | None) -> bool:
