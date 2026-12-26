@@ -441,7 +441,7 @@ async def serve_customer_simulator():
     return FileResponse(str(page_path))
 
 
-@app.get("/product-images/{sku}", include_in_schema=False)
+@app.api_route("/product-images/{sku}", methods=["GET", "HEAD"], include_in_schema=False)
 async def serve_product_image(sku: str):
     image_path = product_image_path(sku)
     if image_path is None:

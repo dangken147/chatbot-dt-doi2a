@@ -933,3 +933,89 @@ def test_case45_direct_single_product_followup_auto_attaches_image_and_sets_inte
     r4 = _run_turn(core, db, s4, "mẫu 1 anh nhận bị vỡ nắp rồi em ơi", turn_id=2)
     assert r4["cards"] == []
 
+
+def test_product_image_endpoint_supports_head_for_zalo_sendphoto(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+    import app.product_images as img_mod
+    from app import main as app_main
+
+    img_dir = tmp_path / "product_images"
+    img_dir.mkdir(parents=True)
+    mini_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00"
+        b"\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    (img_dir / "product_05.jpg").write_bytes(mini_png)
+    monkeypatch.setattr(img_mod, "PRODUCT_IMAGES_DIR", img_dir)
+    monkeypatch.setattr(img_mod, "CUSTOM_PRODUCT_IMAGES_DIR", img_dir / "custom")
+
+    client = TestClient(app_main.app)
+    r_head = client.head("/product-images/DT-YKD70?v=123")
+    assert r_head.status_code == 200, f"Zalo preflight HEAD must return 200, got {r_head.status_code}"
+    assert int(r_head.headers.get("content-length") or 0) == len(mini_png)
+
+
+def test_strip_redundant_image_offer_when_card_has_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Compound "hoặc" (exact Zalo screenshot)
+    t1 = (
+        "Dạ vâng, đây là Okinawa - Rong nho tách nước: 77.000đ.\n\n"
+        "Anh có muốn xem ảnh sản phẩm hoặc em tính giá cho anh mua theo số lượng nào không ạ?"
+    )
+    out1 = agent_core._strip_redundant_image_offer(t1)
+    assert "xem ảnh" not in out1.lower()
+    assert "tính giá cho anh mua theo số lượng" in out1
+
+    # 2. Compound ", hay" (exact Case #45 screenshot)
+    t2 = (
+        "Dạ mẫu 1 giá 41.000đ.\n\n"
+        "Anh muốn xem ảnh sản phẩm, hay em tính giá cho anh với số lượng cụ thể nhé?"
+    )
+    out2 = agent_core._strip_redundant_image_offer(t2)
+    assert "xem ảnh" not in out2.lower()
+    assert "tính giá cho anh với số lượng cụ thể" in out2
+
+    # 3. Standalone sentence removed cleanly
+    t3 = "Dạ mẫu 1 giá 41.000đ.\n\nAnh có muốn xem ảnh sản phẩm không ạ?"
+    out3 = agent_core._strip_redundant_image_offer(t3)
+    assert "xem ảnh" not in out3.lower()
+    assert "41.000đ" in out3
+
+    # 4. Non-image question untouched
+    t4 = "Anh muốn em tính giá cho số lượng nào hay lên đơn luôn ạ?"
+    assert agent_core._strip_redundant_image_offer(t4) == t4
+
+    # 5. Integration via AgentCore.run_turn when single-item image card is auto-attached
+    _configure_fpt_primary_groq_backup(monkeypatch)
+    db = _setup_db(tmp_path)
+
+    async def direct_llm(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        return {
+            "ok": True,
+            "content": (
+                "Dạ vâng, đây là KhaNest - Yến chưng đường phèn 70ml: 41.000đ.\n\n"
+                "Anh có muốn xem ảnh sản phẩm hoặc em tính giá cho anh mua theo số lượng nào không ạ?"
+            ),
+            "tool_calls": [],
+            "model": model,
+            "status_code": 200,
+            "error": None,
+        }
+
+    import app.agent_tools as tools_mod
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", direct_llm)
+    monkeypatch.setattr(agent_core, "product_image_url", lambda sku: f"/product-images/{sku}?v=1" if sku == "KN-YDP70" else "")
+    monkeypatch.setattr(tools_mod, "product_image_url", lambda sku: f"/product-images/{sku}?v=1" if sku == "KN-YDP70" else "")
+    s = db.get_session("u_strip_img")
+    s["history"] = [{"role": "user", "content": "xem mẫu"}, {"role": "assistant", "content": "1. KhaNest: 41.000đ"}]
+    s["last_products"] = ["KN-YDP70", "DT-YK70"]
+    res = _run_turn(AgentCore(), db, s, "dòng số 1 nhé", turn_id=2)
+    assert len(res["cards"]) == 1 and res["cards"][0]["image_url"].startswith("/product-images/KN-YDP70")
+    assert "xem ảnh" not in res["reply"].lower()
+    assert "tính giá" in res["reply"].lower()
+

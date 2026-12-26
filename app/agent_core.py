@@ -396,6 +396,30 @@ def _resolve_single_referenced_product(
     return None
 
 
+_REDUNDANT_IMAGE_COMPOUND_RE = re.compile(
+    r"(?:xem|coi|gửi|gui)\s+(?:thêm\s+)?(?:ảnh|hình|hình\s+ảnh)(?:\s+sản\s+phẩm|\s+sp|\s+mẫu|\s+này|\s+bao\s+bì)?"
+    r"\s*(?:,\s*)?(?:hoặc|hay)\s+",
+    re.IGNORECASE,
+)
+_REDUNDANT_IMAGE_STANDALONE_RE = re.compile(
+    r"(?:^|(?<=[\n.!?]))[^\n.!?]*\b(?:muốn|cần)\s+(?:xem|coi|gửi|gui)\s+(?:thêm\s+)?(?:ảnh|hình|hình\s+ảnh)\b[^\n.!?]*[.!?]?",
+    re.IGNORECASE,
+)
+
+
+def _strip_redundant_image_offer(reply: str) -> str:
+    """Bỏ vế hỏi thừa 'có muốn xem ảnh...' khi lượt trả lời đã tự đính kèm ảnh sản phẩm."""
+    text = str(reply or "")
+    if not text or not re.search(r"\b(?:xem|coi|gửi|gui)\s+(?:thêm\s+)?(?:ảnh|hình)\b", text, re.IGNORECASE):
+        return text
+    updated = _REDUNDANT_IMAGE_COMPOUND_RE.sub("", text)
+    if updated != text:
+        return re.sub(r"[ \t]{2,}", " ", updated).strip()
+    cleaned = _REDUNDANT_IMAGE_STANDALONE_RE.sub("", text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip() or text
+
+
 def _build_session_product_facts(
     session: dict[str, Any],
     products_by_sku: dict[str, dict[str, Any]],
@@ -1572,6 +1596,8 @@ class AgentCore:
                 out_cards = [executor._build_card(ref_prod, include_image=True)]
                 if intent == "general_chat":
                     intent = "product_price_recommend"
+        if any(str(c.get("image_url") or "").strip() for c in out_cards if isinstance(c, dict)):
+            cleaned_reply = _strip_redundant_image_offer(cleaned_reply)
         if (
             l2_cacheable
             and l2_key is not None
