@@ -7,6 +7,7 @@ import contextvars
 import hashlib
 import json
 import re
+import sys
 import time
 import weakref
 from collections import OrderedDict
@@ -756,11 +757,22 @@ def build_static_system_prefix(
     return static_prefix, prefix_hash
 
 
+def record_l2_cache_hit() -> None:
+    _CACHE_METRICS["l2_hits"] = int(_CACHE_METRICS["l2_hits"]) + 1
+
+
+def record_l2_cache_miss() -> None:
+    _CACHE_METRICS["l2_misses"] = int(_CACHE_METRICS["l2_misses"]) + 1
+
+
 def clear_llm_cache() -> None:
     """Xóa toàn bộ L2 response cache trong RAM và tăng generation để chặn in-flight ghi ngược."""
     global _L2_CACHE_GEN
     _L2_CACHE_GEN += 1
     _L2_CACHE.clear()
+    agent_mod = sys.modules.get("app.agent_core")
+    if agent_mod is not None and hasattr(agent_mod, "clear_agent_l2_cache"):
+        agent_mod.clear_agent_l2_cache()
 
 
 def get_llm_cache_stats() -> dict[str, Any]:
@@ -776,11 +788,19 @@ def get_llm_cache_stats() -> dict[str, Any]:
         round((cached_toks / prompt_toks) * 100.0, 2) if prompt_toks > 0 else 0.0
     )
 
+    agent_mod = sys.modules.get("app.agent_core")
+    agent_l2_size = (
+        len(getattr(agent_mod, "_AGENT_L2_CACHE", ()))
+        if agent_mod is not None
+        else 0
+    )
+
     ttl_sec = int(getattr(settings, "llm_cache_ttl_sec", 300) or 0)
     return {
         "enabled": ttl_sec > 0,
         "ttl_sec": ttl_sec,
-        "l2_size": len(_L2_CACHE),
+        "l2_size": len(_L2_CACHE) + agent_l2_size,
+        "agent_l2_size": agent_l2_size,
         "l2_max_size": _L2_CACHE_MAX_SIZE,
         "l2_hits": l2_hits,
         "l2_misses": l2_misses,

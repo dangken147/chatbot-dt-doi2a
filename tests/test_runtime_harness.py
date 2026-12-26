@@ -447,3 +447,220 @@ def test_compact_tool_result_for_llm_shrinks_payload_without_dropping_facts() ->
     assert "empty_key" not in comp_lookup
     assert "empty_key" in raw_lookup  # raw untouched
 
+
+def test_agent_l2_cache_hits_replays_last_products_and_separates_pronoun_region(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import llm_client
+
+    _configure_fpt_primary_groq_backup(monkeypatch)
+    monkeypatch.setattr(agent_core.settings, "llm_cache_ttl_sec", 300)
+    llm_client.clear_llm_cache()
+    db = _setup_db(tmp_path)
+    llm_calls = {"n": 0}
+
+    async def fake_llm(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        llm_calls["n"] += 1
+        has_tool_msg = any(m.get("role") == "tool" for m in messages)
+        if not has_tool_msg:
+            return {
+                "ok": True,
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"c_{llm_calls['n']}",
+                        "name": "search_products",
+                        "arguments": {"query": "DTNest yến chưng không đường 70ml"},
+                        "raw_arguments": "{}",
+                    }
+                ],
+                "model": model,
+                "status_code": 200,
+                "error": None,
+            }
+        return {
+            "ok": True,
+            "content": "Dạ DTNest - Yến chưng không đường 70ml có giá niêm yết 50.000đ ạ.",
+            "tool_calls": [],
+            "model": model,
+            "status_code": 200,
+            "error": None,
+        }
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", fake_llm)
+    core = AgentCore()
+    q = "DTNest yến chưng không đường hũ 70ml giá bao nhiêu?"
+
+    # User A (anh, neutral) -> MISS, populates cache & last_products
+    sa = db.get_session("u_cache_a")
+    sa["compact_state"] = {"customer_pronoun": "anh", "customer_region": "neutral"}
+    ra = _run_turn(core, db, sa, q, turn_id=1)
+    assert ra["mode_used"] == "agent_live"
+    assert ra["trace"]["cache_hit"] is False
+    assert "DT-YKD70" in (sa.get("last_products") or [])
+    calls_after_a = llm_calls["n"]
+    assert calls_after_a == 2
+
+    # User B (same pronoun/region, fresh session) -> HIT L2 cache (0 LLM calls) + replays last_products!
+    sb = db.get_session("u_cache_b")
+    sb["compact_state"] = {"customer_pronoun": "anh", "customer_region": "neutral"}
+    rb = _run_turn(core, db, sb, q, turn_id=1)
+    assert llm_calls["n"] == calls_after_a, "L2 cache HIT must make 0 LLM calls"
+    assert rb["mode_used"] == "agent_l2_cache"
+    assert rb["trace"]["cache_hit"] is True
+    assert rb["reply"] == ra["reply"]
+    assert "DT-YKD70" in (sb.get("last_products") or []), "L2 cache HIT must replay session['last_products'] for turn-2 follow-ups"
+    if rb["cards"]:
+        rb["cards"][0]["name"] = "MUTATED"
+
+    # Second HIT still has clean deep-copied cards
+    sb2 = db.get_session("u_cache_b2")
+    sb2["compact_state"] = {"customer_pronoun": "anh", "customer_region": "neutral"}
+    rb2 = _run_turn(core, db, sb2, q, turn_id=1)
+    assert llm_calls["n"] == calls_after_a
+    if rb2["cards"]:
+        assert rb2["cards"][0]["name"] != "MUTATED"
+
+    # User C (different pronoun "chị") -> MISS (key isolation)
+    sc = db.get_session("u_cache_c")
+    sc["compact_state"] = {"customer_pronoun": "chị", "customer_region": "neutral"}
+    rc = _run_turn(core, db, sc, q, turn_id=1)
+    assert rc["mode_used"] == "agent_live"
+    assert llm_calls["n"] == calls_after_a + 2
+
+    # User D (different region "nam") -> MISS (key isolation)
+    sd = db.get_session("u_cache_d")
+    sd["compact_state"] = {"customer_pronoun": "anh", "customer_region": "nam"}
+    rd = _run_turn(core, db, sd, q, turn_id=1)
+    assert rd["mode_used"] == "agent_live"
+    assert llm_calls["n"] == calls_after_a + 4
+
+    stats = llm_client.get_llm_cache_stats()
+    assert stats["l2_hits"] >= 2
+    assert stats["l2_size"] >= 1
+
+
+def test_agent_l2_cache_auto_invalidates_on_price_promo_policy_image_and_skips_stateful_turns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.config as cfg_mod
+    import app.product_images as img_mod
+    from app import llm_client
+
+    _configure_fpt_primary_groq_backup(monkeypatch)
+    monkeypatch.setattr(agent_core.settings, "llm_cache_ttl_sec", 300)
+    monkeypatch.setattr(cfg_mod, "DATA_DIR", tmp_path / "data")
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(img_mod, "CUSTOM_PRODUCT_IMAGES_DIR", tmp_path / "custom_imgs")
+    llm_client.clear_llm_cache()
+
+    db = _setup_db(tmp_path)
+    llm_calls = {"n": 0}
+
+    async def fake_llm(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        llm_calls["n"] += 1
+        user_txt = str(messages[-1].get("content") or "")
+        has_tool_msg = any(m.get("role") == "tool" for m in messages)
+        if "sỉ" in user_txt.lower() and not has_tool_msg:
+            return {
+                "ok": True,
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"e_{llm_calls['n']}",
+                        "name": "escalate_to_human",
+                        "arguments": {"reason": "Hỏi sỉ"},
+                        "raw_arguments": "{}",
+                    }
+                ],
+                "model": model,
+                "status_code": 200,
+                "error": None,
+            }
+        if not has_tool_msg:
+            return {
+                "ok": True,
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"s_{llm_calls['n']}",
+                        "name": "search_products",
+                        "arguments": {"query": "DTNest yến chưng không đường 70ml"},
+                        "raw_arguments": "{}",
+                    }
+                ],
+                "model": model,
+                "status_code": 200,
+                "error": None,
+            }
+        p_now = db.get_product_by_sku("DT-YKD70")
+        price_str = f"{int(p_now['retail_price']):,}".replace(",", ".") + "đ"
+        return {
+            "ok": True,
+            "content": f"Dạ DTNest - Yến chưng không đường 70ml có giá niêm yết {price_str} ạ.",
+            "tool_calls": [],
+            "model": model,
+            "status_code": 200,
+            "error": None,
+        }
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", fake_llm)
+    core = AgentCore()
+    q = "DTNest yến chưng không đường hũ 70ml giá bao nhiêu?"
+
+    # Warm cache
+    s1 = db.get_session("u_inv_1")
+    r1 = _run_turn(core, db, s1, q, turn_id=1)
+    assert "50.000đ" in r1["reply"]
+    calls_before = llm_calls["n"]
+
+    # Price mutation via db.upsert_product -> auto-invalidates L2 cache!
+    prod = db.get_product_by_sku("DT-YKD70")
+    assert prod is not None
+    prod["retail_price"] = 55000
+    db.upsert_product(prod)
+
+    s2 = db.get_session("u_inv_2")
+    r2 = _run_turn(core, db, s2, q, turn_id=1)
+    assert r2["mode_used"] != "agent_l2_cache"
+    assert llm_calls["n"] > calls_before
+    assert "55.000đ" in r2["reply"]
+
+    # Verify save_promotions, save_policies, upsert_qa, save/delete_custom_product_image each bump generation
+    gen0 = agent_core._AGENT_DATA_GEN
+    cfg_mod.save_promotions({"sku_promos": [], "shipping_policy": {"enabled": True, "note": "Ship 3 ngày"}})
+    gen1 = agent_core._AGENT_DATA_GEN
+    assert gen1 > gen0
+
+    cfg_mod.save_policies({"policies": {}})
+    gen2 = agent_core._AGENT_DATA_GEN
+    assert gen2 > gen1
+
+    db.upsert_qa({"id": "QA_CACHE_TEST", "category": "khac", "question": "Test", "answer": "Trả lời test"})
+    gen3 = agent_core._AGENT_DATA_GEN
+    assert gen3 > gen2
+
+    mini_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00"
+        b"\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    img_mod.save_custom_product_image("DT-YKD70", mini_png, "image/png")
+    gen4 = agent_core._AGENT_DATA_GEN
+    assert gen4 > gen3
+
+    img_mod.delete_custom_product_image("DT-YKD70")
+    gen5 = agent_core._AGENT_DATA_GEN
+    assert gen5 > gen4
+
+    # Mutating tool (escalate_to_human) must NEVER be cached
+    s_esc1 = db.get_session("u_esc_1")
+    r_esc1 = _run_turn(core, db, s_esc1, "Anh lấy sỉ 20 lốc yến", turn_id=1)
+    assert r_esc1["support_saved"] is not None
+    calls_after_esc1 = llm_calls["n"]
+
+    s_esc2 = db.get_session("u_esc_2")
+    r_esc2 = _run_turn(core, db, s_esc2, "Anh lấy sỉ 20 lốc yến", turn_id=1)
+    assert r_esc2["mode_used"] != "agent_l2_cache"
+    assert llm_calls["n"] > calls_after_esc1
+

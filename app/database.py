@@ -7,6 +7,7 @@ import io
 import json
 import re
 import sqlite3
+import sys
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,12 @@ from app.pricing import normalize_sales_channel
 
 def now_iso() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _notify_agent_data_changed() -> None:
+    agent_mod = sys.modules.get("app.agent_core")
+    if agent_mod is not None and hasattr(agent_mod, "bump_agent_data_version"):
+        agent_mod.bump_agent_data_version()
 
 
 PRODUCT_CSV_FIELDNAMES = [
@@ -534,6 +541,7 @@ class Database:
                         normalize_sales_channel(p.get("sales_channel")),
                     ),
                 )
+        _notify_agent_data_changed()
         return len(items)
 
     def upsert_product(self, item: dict[str, Any]) -> dict[str, Any]:
@@ -554,7 +562,10 @@ class Database:
     def delete_product(self, sku: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM products WHERE UPPER(sku) = UPPER(?)", (sku.strip(),))
-            return cur.rowcount > 0
+            deleted = cur.rowcount > 0
+        if deleted:
+            _notify_agent_data_changed()
+        return deleted
 
     def get_all_products(self) -> list[dict[str, Any]]:
         with self._connect() as conn:
@@ -640,13 +651,17 @@ class Database:
             row = conn.execute("SELECT * FROM knowledge_qa WHERE id = ?", (qid,)).fetchone()
         out = dict(row)
         out["is_trap"] = bool(out["is_trap"])
+        _notify_agent_data_changed()
         return out
 
     def delete_qa(self, qid: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM knowledge_qa WHERE UPPER(id) = UPPER(?)", (qid.strip(),))
             conn.execute("DELETE FROM qa_embeddings WHERE UPPER(qa_id) = UPPER(?)", (qid.strip(),))
-            return cur.rowcount > 0
+            deleted = cur.rowcount > 0
+        if deleted:
+            _notify_agent_data_changed()
+        return deleted
 
     def import_qa_csv(self, csv_text: str, replace: bool = False) -> dict[str, Any]:
         """Nhập bộ câu hỏi từ CSV Google Sheet/Excel (mặc định Gộp an toàn, hỗ trợ cột tiếng Việt)."""
@@ -778,6 +793,7 @@ class Database:
                 final_rows,
             )
 
+        _notify_agent_data_changed()
         return {
             "imported": len(final_rows),
             "inserted": inserted,

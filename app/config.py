@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import unicodedata
 from datetime import datetime
@@ -666,6 +667,7 @@ def save_bot_identity(data: dict[str, Any]) -> dict[str, Any]:
     _atomic_write_text(path, json.dumps(current, ensure_ascii=False, indent=2) + "\n")
     _BOT_IDENTITY_CACHE = None
     _SYSTEM_PROMPT_CACHE = None
+    _notify_agent_data_changed()
     return current
 
 
@@ -751,10 +753,17 @@ def load_company_profile() -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _notify_agent_data_changed() -> None:
+    agent_mod = sys.modules.get("app.agent_core")
+    if agent_mod is not None and hasattr(agent_mod, "bump_agent_data_version"):
+        agent_mod.bump_agent_data_version()
+
+
 def save_company_profile(data: dict[str, Any]) -> dict[str, Any]:
     """Lưu cập nhật hồ sơ công ty chuẩn."""
     path = DATA_DIR / "company_profile.json"
     _atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    _notify_agent_data_changed()
     return data
 
 
@@ -1000,6 +1009,7 @@ def save_promotions(data: dict[str, Any]) -> dict[str, Any]:
     base = {"sku_promos": existing_sku_promos} if existing_sku_promos else None
     normalized = normalize_promotions_payload(data, base=base)
     _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
+    _notify_agent_data_changed()
     return normalized
 
 
@@ -1583,4 +1593,5 @@ def save_policies(data: dict[str, Any]) -> dict[str, Any]:
     normalized = normalize_policies_payload(data, base=current)
     path = DATA_DIR / "policies.json"
     _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
+    _notify_agent_data_changed()
     return normalized

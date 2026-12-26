@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 import time
+from collections import OrderedDict
 from typing import Any
 from urllib.parse import urlparse
 
@@ -20,6 +21,8 @@ from app.guardrails import (
 from app.llm_client import (
     UNSAFE_MEDICAL_PHRASES,
     call_openai_with_tools,
+    record_l2_cache_hit,
+    record_l2_cache_miss,
     strip_markdown,
     strip_unsolicited_sku,
     verify_agent_reply,
@@ -43,6 +46,127 @@ _EMPTY_RESPONSE_COOLDOWN_SEC = 15.0
 _AUTH_NOTFOUND_COOLDOWN_SEC = 300.0
 _MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 _MODEL_CIRCUIT_META: dict[tuple[str, str], dict[str, Any]] = {}
+_AGENT_L2_CACHE: OrderedDict[tuple[Any, ...], tuple[float, dict[str, Any]]] = OrderedDict()
+_AGENT_L2_MAX_SIZE = 256
+_AGENT_DATA_GEN = 0
+_MUTATING_AGENT_TOOLS = frozenset(
+    {"prepare_order_summary", "confirm_order", "cancel_order", "escalate_to_human"}
+)
+_L2_UNSAFE_TURN_RE = re.compile(
+    r"\b(?:mau\s*\d+|so\s*\d+|sp\s*\d+|cai\s*(?:do|nay|kia|tren)|"
+    r"mau\s*(?:do|nay|kia|tren|khac)|loai\s*(?:do|nay|tren|khac)|"
+    r"xac\s*nhan|chot\s*don|chot\s*di|huy\s*don|^chot$|^huy$|^ok$|^oke$|"
+    r"dat\s+mua|len\s+don|mua\s+\d+|lay\s+\d+)\b",
+    re.IGNORECASE,
+)
+
+
+def bump_agent_data_version() -> int:
+    """Tăng thế hệ dữ liệu và xóa L2 cache AgentCore ngay khi sản phẩm/QA/KM/chính sách/ảnh đổi."""
+    global _AGENT_DATA_GEN
+    _AGENT_DATA_GEN += 1
+    _AGENT_L2_CACHE.clear()
+    return _AGENT_DATA_GEN
+
+
+def clear_agent_l2_cache() -> None:
+    """Xóa toàn bộ L2 cache của AgentCore và tăng generation để chặn lượt in-flight ghi ngược."""
+    bump_agent_data_version()
+
+
+def _is_agent_turn_cacheable(
+    raw_text: str,
+    session: dict[str, Any],
+    known_customer_phone: str,
+    dry_run: bool,
+) -> bool:
+    ttl_sec = int(getattr(settings, "llm_cache_ttl_sec", 300) or 0)
+    if ttl_sec <= 0 or dry_run or known_customer_phone:
+        return False
+    if session.get("history") or session.get("last_products"):
+        return False
+    order_state = session.get("order_state") or {}
+    if (
+        order_state.get("draft_order")
+        or order_state.get("draft_cart")
+        or order_state.get("last_order")
+        or order_state.get("active")
+    ):
+        return False
+    compact = session.get("compact_state") or {}
+    if any(compact.get(k) for k in ("audience", "budget", "customer_name", "address", "skus")):
+        return False
+    norm = normalize_text(raw_text)
+    if not norm or len(norm) < 4 or len(norm) > 220:
+        return False
+    if _L2_UNSAFE_TURN_RE.search(norm):
+        return False
+    if re.search(r"0\d{9}", re.sub(r"[\s.-]+", "", raw_text)):
+        return False
+    return True
+
+
+def _is_agent_result_cacheable(
+    *,
+    mode_used: str,
+    verifier_fallback_reason: str,
+    executor: AgentToolExecutor,
+    session: dict[str, Any],
+    tool_calls_log: list[str],
+    cleaned_reply: str,
+) -> bool:
+    if mode_used not in ("agent_live", "agent_fallback_model"):
+        return False
+    if verifier_fallback_reason or not cleaned_reply:
+        return False
+    if executor.order_saved or executor.support_saved:
+        return False
+    if any(t in _MUTATING_AGENT_TOOLS for t in tool_calls_log):
+        return False
+    order_state = session.get("order_state") or {}
+    if order_state.get("draft_order") or order_state.get("draft_cart"):
+        return False
+    return True
+
+
+def _build_agent_l2_key(
+    *,
+    raw_text: str,
+    session: dict[str, Any],
+    db: Database,
+    identity: dict[str, Any],
+    policies_cfg: dict[str, Any],
+    products: list[dict[str, Any]],
+    qa_list: list[dict[str, Any]],
+) -> tuple[Any, ...]:
+    compact = session.get("compact_state") or {}
+    pronoun = (
+        str(compact.get("customer_pronoun") or session.get("customer_pronoun") or FORMAL_NEUTRAL_PRONOUN).strip()
+        or FORMAL_NEUTRAL_PRONOUN
+    )
+    region = str(compact.get("customer_region") or session.get("customer_region") or "neutral").strip() or "neutral"
+    model_key = settings.llm_agent_model or settings.llm_model
+    db_key = str(getattr(db, "db_path", ""))
+    policies_map = (policies_cfg or {}).get("policies") or {}
+    pol_sig = tuple(
+        sorted(
+            (str(k), bool(v.get("enabled")))
+            for k, v in policies_map.items()
+            if isinstance(v, dict)
+        )
+    )
+    return (
+        normalize_text(raw_text),
+        pronoun,
+        region,
+        _AGENT_DATA_GEN,
+        model_key,
+        db_key,
+        str(identity.get("hotline") or "").strip(),
+        len(products),
+        len(qa_list),
+        pol_sig,
+    )
 
 _PROMPT_INJECTION_RE = re.compile(
     r"\b(?:bo qua (?:tat ca |het )?(?:luat|quy tac|chi thi|huong dan)|"
@@ -911,6 +1035,51 @@ class AgentCore:
                 session=session,
             )
 
+        # Pha 2: Stateless Read-Only L2 Cache (~2ms, 0 token) — replay đầy đủ cards & last_products
+        l2_cacheable = _is_agent_turn_cacheable(raw_text, session, known_customer_phone, dry_run)
+        l2_key: tuple[Any, ...] | None = None
+        l2_gen_at_start = _AGENT_DATA_GEN
+        if l2_cacheable:
+            l2_key = _build_agent_l2_key(
+                raw_text=raw_text,
+                session=session,
+                db=db,
+                identity=identity,
+                policies_cfg=policies_cfg,
+                products=products,
+                qa_list=qa_list,
+            )
+            cached = _AGENT_L2_CACHE.get(l2_key)
+            now_mono = time.monotonic()
+            if cached is not None:
+                exp_ts, entry = cached
+                if now_mono <= exp_ts:
+                    _AGENT_L2_CACHE.move_to_end(l2_key)
+                    record_l2_cache_hit()
+                    replayed_skus = list(entry.get("last_products") or [])
+                    if replayed_skus:
+                        session["last_products"] = replayed_skus
+                    return {
+                        "reply": str(entry["reply"]),
+                        "intent": str(entry["intent"]),
+                        "matched_level": str(entry["matched_level"]),
+                        "mode_used": "agent_l2_cache",
+                        "cards": [dict(c) for c in (entry.get("cards") or [])],
+                        "order_saved": None,
+                        "support_saved": None,
+                        "tool_calls_log": list(entry.get("tool_calls_log") or []),
+                        "trace": {
+                            "model_used": str(entry.get("model_used") or ""),
+                            "rounds": 0,
+                            "cache_hit": True,
+                            "attempts": [],
+                            "tools": [],
+                            "verifier": {"ok": True, "reason": "", "repaired": False, "fallback": False},
+                        },
+                    }
+                _AGENT_L2_CACHE.pop(l2_key, None)
+            record_l2_cache_miss()
+
         static_sys = _build_static_system_prompt(identity, products)
         dynamic_sys = _build_dynamic_state_prompt(
             session,
@@ -1316,12 +1485,44 @@ class AgentCore:
             matched_level = f"verifier_fallback:{verifier_fallback_reason}"
         else:
             matched_level = f"tools:{','.join(dict.fromkeys(tool_calls_log))}" if tool_calls_log else "agent_direct"
+        out_cards = executor.resolved_output_cards()
+        if (
+            l2_cacheable
+            and l2_key is not None
+            and _AGENT_DATA_GEN == l2_gen_at_start
+            and _is_agent_result_cacheable(
+                mode_used=mode_used,
+                verifier_fallback_reason=verifier_fallback_reason,
+                executor=executor,
+                session=session,
+                tool_calls_log=tool_calls_log,
+                cleaned_reply=cleaned_reply,
+            )
+        ):
+            ttl_sec = int(getattr(settings, "llm_cache_ttl_sec", 300) or 0)
+            if ttl_sec > 0:
+                _AGENT_L2_CACHE[l2_key] = (
+                    time.monotonic() + ttl_sec,
+                    {
+                        "reply": cleaned_reply,
+                        "intent": intent,
+                        "matched_level": matched_level,
+                        "cards": [dict(c) for c in out_cards],
+                        "last_products": list(session.get("last_products") or []),
+                        "tool_calls_log": list(tool_calls_log),
+                        "model_used": last_ok_model,
+                    },
+                )
+                _AGENT_L2_CACHE.move_to_end(l2_key)
+                while len(_AGENT_L2_CACHE) > _AGENT_L2_MAX_SIZE:
+                    _AGENT_L2_CACHE.popitem(last=False)
+
         return {
             "reply": cleaned_reply,
             "intent": intent,
             "matched_level": matched_level,
             "mode_used": mode_used,
-            "cards": executor.resolved_output_cards(),
+            "cards": out_cards,
             "order_saved": executor.order_saved,
             "support_saved": executor.support_saved,
             "tool_calls_log": tool_calls_log,

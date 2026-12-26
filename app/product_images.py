@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -143,6 +144,9 @@ def save_custom_product_image(sku: str, data: bytes, mime: str) -> Path:
                 other.unlink()
             except OSError:
                 pass
+    agent_mod = sys.modules.get("app.agent_core")
+    if agent_mod is not None and hasattr(agent_mod, "bump_agent_data_version"):
+        agent_mod.bump_agent_data_version()
     return target
 
 
@@ -163,4 +167,8 @@ def delete_custom_product_image(sku: str) -> bool:
                 removed = True
             except OSError:
                 pass
+    if removed:
+        agent_mod = sys.modules.get("app.agent_core")
+        if agent_mod is not None and hasattr(agent_mod, "bump_agent_data_version"):
+            agent_mod.bump_agent_data_version()
     return removed
