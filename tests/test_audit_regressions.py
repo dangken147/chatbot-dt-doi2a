@@ -863,9 +863,9 @@ def test_round6_dedup_harness_metrics_qty_cap_shipping_and_spoof_strip(tmp_path,
     cb = agent_core.get_agent_circuit_status()
     assert cb and cb[0]["total_failovers"] == 0
 
-    # 6. l2_max_size phản ánh đúng tổng trần bộ đệm L2
+    # 6. l2_max_size phản ánh đúng trần bộ đệm Agent L2
     stats = llm_client.get_llm_cache_stats()
-    assert stats["l2_max_size"] >= llm_client._L2_CACHE_MAX_SIZE + agent_core._AGENT_L2_MAX_SIZE
+    assert stats["l2_max_size"] >= agent_core._AGENT_L2_MAX_SIZE
 
 
 def test_round6_database_integrity_counts_sku_norm_qa_embeddings_and_bug_unique(tmp_path):

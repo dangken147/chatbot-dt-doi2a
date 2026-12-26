@@ -6,7 +6,6 @@ import re
 import unicodedata
 from typing import Any
 
-SKU_CODE_RE = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)*\d[A-Z0-9]*\b|\b[A-Z]+\d+[A-Z0-9]*\b")
 VALID_SALES_CHANNELS = frozenset({"online", "offline_only"})
 
 

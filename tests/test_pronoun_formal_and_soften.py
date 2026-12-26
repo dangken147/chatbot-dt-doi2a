@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 from pathlib import Path
@@ -11,7 +10,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.config as cfg
-import app.llm_client as llm_client
 import app.main as main_mod
 from app.database import Database
 from app.engine import ChatEngine
@@ -157,65 +155,6 @@ def test_chat_api_and_profile_patch_support_quy_khach_and_name_upgrade(api_env):
         client.get(f"/api/conversations/{patch_uid}").json()["customer_pronoun"]
         == FORMAL_NEUTRAL_PRONOUN
     )
-
-
-def test_llm_prompt_guardrails_for_quy_khach_and_unknown(api_env, monkeypatch):
-    q_formal = llm_client.build_upbase_question(
-        "Tôi muốn mua yến",
-        "SP-01: 120.000đ",
-        "Dạ SP-01 giá 120.000đ ạ.",
-        customer_pronoun=FORMAL_NEUTRAL_PRONOUN,
-    )
-    assert 'Gọi khách là "quý khách"' in q_formal
-    assert 'không dùng "anh/chị" hay "bạn"' in q_formal
-
-    q_unknown = llm_client.build_upbase_question(
-        "Shop ơi",
-        "SP-01: 120.000đ",
-        "Dạ SP-01 giá 120.000đ ạ.",
-        customer_pronoun="",
-    )
-    assert "Chưa rõ giới tính khách" in q_unknown
-    assert 'tuyệt đối không tự đoán "anh", "chị" hay "bạn"' in q_unknown
-
-    captured: list[list[dict[str, str]]] = []
-
-    async def fake_openai(messages):
-        captured.append(messages)
-        return "Dạ em tư vấn ạ."
-
-    monkeypatch.setattr(llm_client, "_call_openai_chat", fake_openai)
-    monkeypatch.setattr(cfg.settings, "llm_mode", "live")
-    monkeypatch.setattr(cfg.settings, "llm_base_url", "https://fake.local/v1")
-    monkeypatch.setattr(cfg.settings, "llm_api_key", "fake-key")
-    monkeypatch.setattr(cfg.settings, "llm_primary_provider", "openai")
-    monkeypatch.setattr(cfg.settings, "llm_fallback_enabled", False)
-
-    asyncio.run(
-        llm_client.generate_llm_reply(
-            "Tôi muốn mua yến",
-            "SP-01: 120.000đ",
-            [],
-            "Dạ SP-01 giá 120.000đ ạ.",
-            customer_pronoun=FORMAL_NEUTRAL_PRONOUN,
-        )
-    )
-    formal_reminder = captured[-1][-1]["content"]
-    assert 'gọi khách là "quý khách"' in formal_reminder
-    assert 'không dùng "anh/chị" hay "bạn"' in formal_reminder
-
-    asyncio.run(
-        llm_client.generate_llm_reply(
-            "Shop ơi",
-            "SP-01: 120.000đ",
-            [],
-            "Dạ SP-01 giá 120.000đ ạ.",
-            customer_pronoun="",
-        )
-    )
-    unknown_reminder = captured[-1][-1]["content"]
-    assert "chưa rõ giới tính khách" in unknown_reminder
-    assert 'tuyệt đối không tự đoán "anh", "chị" hay "bạn"' in unknown_reminder
 
 
 def test_index_html_pronoun_dropdown_includes_quy_khach():

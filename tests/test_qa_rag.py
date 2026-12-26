@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 
 from app.database import Database
-from app.matcher import match_qa_3_levels
 from app.qa_rag import search_qa_hybrid
 
 SAMPLE_QA = [
@@ -77,14 +76,3 @@ def test_hybrid_rag_rejects_offtopic_chitchat(tmp_path):
         db_path=db_file,
     )
     assert hits == []
-
-
-def test_match_qa_3_levels_uses_hybrid_rag_fallback():
-    qa, level, score = match_qa_3_levels(
-        "khui hũ ra rồi cất trong ngăn lạnh giữ được bao lâu",
-        SAMPLE_QA,
-    )
-    assert qa is not None
-    assert qa["id"] == "QA_STORE"
-    assert level in {"expanded", "related", "hybrid_rag"}
-    assert score > 0

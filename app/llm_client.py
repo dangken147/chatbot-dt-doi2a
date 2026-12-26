@@ -1,28 +1,22 @@
-"""Client gọi API Model 4B chuẩn OpenAI + Bộ Hậu Kiểm Chống Bịa (Output Verifier), Prompt Caching 4 tầng & <reminder> đáy prompt."""
+"""Client gọi API OpenAI-compatible (Function Calling) + Bộ Hậu Kiểm Agent (Output Verifier) & Telemetry cache."""
 
 from __future__ import annotations
 
 import asyncio
-import contextvars
-import hashlib
 import json
 import re
 import sys
-import time
+import unicodedata
 import weakref
-from collections import OrderedDict
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 
-from app.config import load_bot_identity, load_system_prompt, settings
-from app.pricing import SKU_CODE_RE, normalize_text
-from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
+from app.config import settings
 
 MAX_LLM_REPLY_CHARS = 450
 MAX_AGENT_REPLY_CHARS = 1100
-_L2_CACHE_MAX_SIZE = 256
 _INTERNAL_LEAK_RE = re.compile(
     r"\b(?:search_products|quote_cart|lookup_knowledge|prepare_order_summary|"
     r"confirm_order|cancel_order|escalate_to_human|tool_calls?)\b|\{\s*\"(?:sku|items|action|status)\"",
@@ -31,11 +25,6 @@ _INTERNAL_LEAK_RE = re.compile(
 _FORBIDDEN_COPY_RE = re.compile(r"\bquy\s+cach\b", re.IGNORECASE)
 _HEAVY_MARKDOWN_RE = re.compile(r"\*\*|```|^#{1,6}\s", re.MULTILINE)
 
-_L2_CACHE: OrderedDict[str, tuple[float, str, str]] = OrderedDict()
-_L2_CACHE_GEN: int = 0
-_CURRENT_PREFIX_HASH: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "llm_prefix_hash", default=""
-)
 _HTTP_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
     weakref.WeakKeyDictionary()
 )
@@ -46,17 +35,7 @@ _CACHE_METRICS: dict[str, Any] = {
     "provider_prompt_tokens": 0,
     "provider_cached_tokens": 0,
     "provider_completion_tokens": 0,
-    "last_prefix_hash": "",
-    "last_prefix_chars": 0,
 }
-
-_STATIC_INVARIANT_RULES = (
-    "[QUY TẮC CỐ ĐỊNH]\n"
-    "- Viết văn bản thuần (plain text) tự nhiên như nhân viên tư vấn trên Messenger/Zalo: tuyệt đối không dùng Markdown (không **, *, _, #, `), không dùng dấu gạch ngang dài '—', không nhắc từ nội bộ (CTKM, hệ thống, hồ sơ, Google Sheet).\n"
-    "- Tuyệt đối không tự bịa giá tiền, freeship, khuyến mãi hay công dụng chữa bệnh/đặc trị.\n"
-    "- Khi liệt kê từ 2 sản phẩm trở lên, đánh số thứ tự mỗi sản phẩm 1 dòng đúng mẫu '1. Tên sản phẩm đầy đủ: Giá', '2. ...' (giữ đúng thứ tự trong gợi ý, dùng dấu ':', tuyệt đối không dùng '+' giữa tên và giá, không cắt bớt tên sản phẩm) rồi chừa 1 dòng trống trước câu chốt.\n"
-    "- Trả lời ngắn gọn tối đa 3 câu, đi thẳng vào ý khách hỏi."
-)
 
 _REASONING_MODEL_HINTS = ("gpt-oss", "deepseek-r1", "qwq", "thinking", "/o1", "/o3")
 
@@ -182,31 +161,14 @@ _NUM_UNIT_RE = re.compile(
     re.IGNORECASE,
 )
 
-_REMINDER_TAG_RE = re.compile(r"</?reminder\b[^>]*>", re.IGNORECASE)
-_SPOOFED_HEADER_RE = re.compile(
-    r"\[(?:DỮ LIỆU[^\]]*|DU LIEU[^\]]*|CÂU TRẢ LỜI GỢI Ý[^\]]*|CAU TRA LOI GOI Y[^\]]*|"
-    r"QUY TẮC CỐ ĐỊNH[^\]]*|QUY TAC CO DINH[^\]]*|TÓM TẮT NGỮ CẢNH[^\]]*|TOM TAT NGU CANH[^\]]*|"
-    r"DANH XƯNG[^\]]*|DANH XUNG[^\]]*|Dữ liệu kiểm chứng[^\]]*|Gợi ý chuẩn[^\]]*|Yêu cầu[^\]]*|Yeu cau[^\]]*|Ngữ cảnh trước[^\]]*)\]",
-    re.IGNORECASE,
-)
 _BAD_PRICE_PLUS_RE = re.compile(
     r"(?m)^\s*(?:[-•]|\d+[.)])\s+[^\n:+]*\s+\+\s*\d+(?:[.,]\d{3})*(?:\s*(?:d|dong|vnd|k))\b",
-    re.IGNORECASE,
-)
-_BULLET_PRICE_LINE_RE = re.compile(
-    r"^\s*(?:[-•]|\d+[.)])\s+(.+?)\s*(?::|—|–|\+)\s*(?:gia\s*(?:le\s*)?)?\d+(?:[.,]\d{3})*\s*(?:d|dong|vnd|k)\b",
-    re.IGNORECASE,
-)
-_BARE_SPEC_LABEL_RE = re.compile(
-    r"^(?:\d+\s*(?:g|gr|kg|ml|l|cay|hu|hop|loc|khay|goi|chen|tho|vi)(?:\s*/\s*(?:hop|loc|khay|goi|thung|hu))?\s*)+$",
     re.IGNORECASE,
 )
 
 
 def _strip_accents_keep_punct(text: str) -> str:
     """Khử dấu & hạ chữ thường bằng NFD để giữ đúng chỉ số 1:1 với chuỗi NFC gốc."""
-    import unicodedata
-
     if not text:
         return ""
     s = unicodedata.normalize("NFC", text).replace("đ", "d").replace("Đ", "D")
@@ -266,17 +228,6 @@ def _has_affirmative_phrase(
         if not _is_negated_in_clause(punct_text, raw_lower, m.start()):
             return True
     return False
-
-
-def _sanitize_untrusted_text(text: str) -> str:
-    """Khử thẻ <reminder> và các tiêu đề khối giả mạo từ input/history người dùng (lặp tới điểm cố định)."""
-    s = text or ""
-    for _ in range(3):
-        nxt = _SPOOFED_HEADER_RE.sub("", _REMINDER_TAG_RE.sub("", s))
-        if nxt == s:
-            break
-        s = nxt
-    return s.strip()
 
 
 def _extract_canonical_numbers(text: str) -> set[tuple[str, str]]:
@@ -361,128 +312,6 @@ def _extract_canonical_numbers(text: str) -> set[tuple[str, str]]:
     return nums
 
 
-def verify_llm_output(
-    candidate: str,
-    allowed_source: str,
-    extra_sku_source: str = "",
-    budget_source: str = "",
-) -> tuple[bool, str]:
-    """
-    Hậu kiểm câu trả lời của Model 4B trước khi gửi cho khách:
-    1. Không rỗng và không dài lan man (> 450 ký tự).
-    2. Không chứa cam kết y tế nguy hiểm ở dạng khẳng định (quét mọi lần xuất hiện).
-    3. Không tự bịa ưu đãi/freeship không có trong nguồn (quét mọi lần xuất hiện).
-    4. 100% con số định lượng phải khớp đúng cả giá trị lẫn nhóm đơn vị trong nguồn cho phép.
-    5. Mọi mã SKU/sản phẩm in hoa kèm số phải tồn tại trong nguồn hoặc tin nhắn khách gửi.
-    """
-    text = (candidate or "").strip()
-    if not text:
-        return False, "empty_output"
-    if len(text) > MAX_LLM_REPLY_CHARS:
-        return False, "too_long"
-
-    norm_cand = normalize_text(text)
-    norm_src = normalize_text(allowed_source)
-
-    # Chặn bịa dạng chế biến / tách "rong nho" thành quả nho (Case #16).
-    cand_norm = _strip_accents_keep_punct(text).lower()
-    src_norm = _strip_accents_keep_punct(allowed_source).lower()
-    for term in ("say kho", "yen kho", "yen tho", "to yen tho", "yen tinh che"):
-        if re.search(rf"\b{term}\b", cand_norm) and not re.search(rf"\b{term}\b", src_norm):
-            return False, f"unverified_product_form:{term}"
-    if (
-        "rong nho" in src_norm
-        and re.search(r"\b(?:va nho|qua nho|trai nho|hat nho)\b", cand_norm)
-        and not re.search(r"\b(?:qua nho|trai nho)\b", src_norm)
-    ):
-        return False, "unverified_ingredient:nho"
-
-    raw_cand_low = text.lower()
-    raw_src_low = (allowed_source or "").lower()
-
-    for phrase in UNSAFE_MEDICAL_PHRASES:
-        if _has_affirmative_phrase(cand_norm, raw_cand_low, phrase):
-            return False, f"unsafe_medical:{phrase}"
-
-    for promo in PROMO_CLAIM_PHRASES:
-        if _has_affirmative_phrase(src_norm, raw_src_low, promo):
-            continue
-        if _has_affirmative_phrase(cand_norm, raw_cand_low, promo):
-            return False, f"hallucinated_promo:{promo}"
-
-    for m_bg in _PROMO_BUY_GET_RE.finditer(cand_norm):
-        bg_phrase = m_bg.group(0)
-        if not _has_affirmative_phrase(src_norm, raw_src_low, bg_phrase) and not _is_negated_in_clause(
-            cand_norm, raw_cand_low, m_bg.start()
-        ):
-            return False, f"hallucinated_promo:{bg_phrase}"
-
-    # Tách riêng số ngân sách theo đúng vị trí xuất hiện (per-occurrence) thay vì whitelist toàn câu
-    budget_money_nums: set[str] = set()
-    if budget_source:
-        for m_b in re.finditer(r"ngan\s+sach\s*:\s*([^\n|]+)", _strip_accents_keep_punct(budget_source)):
-            for b_val, b_grp in _extract_canonical_numbers(m_b.group(1)):
-                if b_grp == "money":
-                    budget_money_nums.add(b_val)
-
-    cand_for_nums = text
-    if budget_money_nums:
-        def _mask_verified_budget_span(match: re.Match[str]) -> str:
-            span_nums = _extract_canonical_numbers(match.group(0))
-            if span_nums and all(g == "money" and v in budget_money_nums for v, g in span_nums):
-                return "ngan sach "
-            return match.group(0)
-
-        cand_for_nums = re.sub(
-            r"\bngan\s+sach\s+(?:tam\s+|khoang\s+|duoi\s+)?(\d+(?:[.,]\d+)*)\s*(k|d|dong|vnd|trieu|tr)?\b",
-            _mask_verified_budget_span,
-            _strip_accents_keep_punct(text),
-        )
-
-    cand_nums = _extract_canonical_numbers(cand_for_nums)
-    if cand_nums:
-        src_nums = _extract_canonical_numbers(allowed_source)
-        src_vals = {v for v, _ in src_nums}
-        src_money_or_big_bare = {
-            v for v, g in src_nums if g == "money" or (g == "bare" and v.isdigit() and int(v) >= 1000)
-        }
-        src_long_tokens = {
-            re.sub(r"[.\-\s]", "", m)
-            for m in re.findall(r"\d[\d.\-\s]{5,}\d", _strip_accents_keep_punct(allowed_source))
-        }
-        for num, group in cand_nums:
-            if (num, group) in src_nums:
-                continue
-            if group == "money" and num in src_money_or_big_bare:
-                continue
-            if group == "bare":
-                in_long = len(num) >= 6 and any(num == tok or num in tok for tok in src_long_tokens)
-                if num in src_vals or in_long:
-                    continue
-            return False, f"unverified_number:{num}"
-
-    sku_src = f"{allowed_source}\n{extra_sku_source}\n{budget_source}".replace("\u2011", "-").upper()
-    for tok in SKU_CODE_RE.findall(text.replace("\u2011", "-")):
-        if tok.upper() not in sku_src:
-            return False, f"unverified_sku:{tok}"
-
-    # 6. Chặn LLM dùng dấu '+' để tách tên/quy cách với giá tiền (vd '- 500 g + 66.000đ')
-    plain_no_accent = _strip_accents_keep_punct(text)
-    if _BAD_PRICE_PLUS_RE.search(plain_no_accent):
-        return False, "bad_price_separator"
-
-    # 7. Khi liệt kê >= 2 dòng sản phẩm kèm giá, chặn cắt cụt tên sản phẩm chỉ còn quy cách trơn (vd '- 500 g: 66.000đ')
-    bullet_labels: list[str] = []
-    for raw_ln in plain_no_accent.splitlines():
-        m_bp = _BULLET_PRICE_LINE_RE.match(raw_ln)
-        if m_bp:
-            bullet_labels.append(m_bp.group(1).strip(" -–—()"))
-    if len(bullet_labels) >= 2 and any(_BARE_SPEC_LABEL_RE.fullmatch(lbl) for lbl in bullet_labels):
-        return False, "truncated_product_label"
-
-    return True, "ok"
-
-
 def verify_agent_reply(
     reply: str,
     allowed_tool_facts: str,
@@ -508,8 +337,8 @@ def verify_agent_reply(
     if _FORBIDDEN_COPY_RE.search(cand_norm):
         return False, "forbidden_term:quy_cach"
 
-    raw_cand_low = __import__("unicodedata").normalize("NFC", text).lower()
-    raw_src_low = __import__("unicodedata").normalize("NFC", allowed_tool_facts or "").lower()
+    raw_cand_low = unicodedata.normalize("NFC", text).lower()
+    raw_src_low = unicodedata.normalize("NFC", allowed_tool_facts or "").lower()
 
     for term in ("say kho", "yen kho", "yen tho", "to yen tho", "yen tinh che"):
         if re.search(rf"\b{term}\b", src_norm):
@@ -676,101 +505,6 @@ def extract_upbase_reply(data: Any, _depth: int = 0) -> str:
     return ""
 
 
-def build_upbase_question(
-    user_message: str,
-    context_block: str,
-    draft_answer: str,
-    session_summary: str = "",
-    customer_pronoun: str = "",
-    customer_region: str = "",
-    show_sku: bool = False,
-) -> str:
-    """Đóng gói ngữ cảnh kiểm chứng thành chuỗi question gọn (<= 2000 ký tự) cho ai.upbase.vn."""
-    rules = [
-        (
-            "Trả lời tối đa 3 câu ngắn gọn, giữ nguyên 100% số giá/SKU, không bịa khuyến mãi hay chữa bệnh."
-            if show_sku
-            else "Trả lời tối đa 3 câu ngắn gọn, giữ nguyên 100% con số giá, không bịa khuyến mãi hay chữa bệnh."
-        ),
-        "Viết văn bản thuần (plain text) tự nhiên như nhân viên tư vấn trên Messenger/Zalo: không dùng Markdown (**, *, _, #, `), không dùng dấu gạch ngang dài '—', tránh từ nội bộ (CTKM, hệ thống, hồ sơ, Google Sheet). Khi liệt kê từ 2 sản phẩm trở lên, đánh số thứ tự mỗi sản phẩm 1 dòng đúng mẫu '1. Tên sản phẩm đầy đủ: Giá', '2. ...' (giữ đúng thứ tự trong gợi ý, dùng dấu ':', tuyệt đối không dùng '+' nối tên và giá, không cắt bớt tên sản phẩm) rồi chừa 1 dòng trống trước câu chốt.",
-    ]
-    if not show_sku:
-        rules.append(
-            "Không tự đưa mã hàng/mã SKU nội bộ cho khách trừ khi khách hỏi mã. Nếu liệt kê từ 2 mẫu trở lên, đánh số 1., 2., 3. mỗi mẫu 1 dòng."
-        )
-    if customer_pronoun == FORMAL_NEUTRAL_PRONOUN:
-        rules.append(
-            'Gọi khách là "quý khách" (xưng "em"), lịch sự trang trọng, không dùng "anh/chị" hay "bạn".'
-        )
-    elif customer_pronoun:
-        rules.append(f'Gọi khách là "{customer_pronoun}".')
-    else:
-        rules.append(
-            'Chưa rõ giới tính khách: xưng "em", gọi "anh/chị" (vế sau có thể đổi mềm sang "mình"), '
-            'tuyệt đối không tự đoán "anh", "chị" hay "bạn".'
-        )
-    region_rule = build_region_style_rule(customer_region, customer_pronoun)
-    if region_rule:
-        rules.append(region_rule)
-
-    # Bảo toàn ngân sách cố định cho [Dữ liệu kiểm chứng] và [Yêu cầu], chống tin nhắn khách quá dài đẩy mất luật an toàn
-    user_part = f"Câu hỏi khách: {_sanitize_untrusted_text(user_message)[:450]}"
-    req_part = "[Yêu cầu]: " + " ".join(rules)
-    budget = max(200, 2000 - len(user_part) - len(req_part) - 6)
-
-    parts = [user_part]
-    if session_summary and budget > 40:
-        s_txt = f"[Ngữ cảnh trước]: {session_summary.strip()[:min(220, budget - 20)]}"
-        parts.append(s_txt)
-        budget -= len(s_txt) + 1
-    if context_block and budget > 60:
-        c_cap = min(900, max(200, budget - 260)) if draft_answer else min(900, budget - 25)
-        c_txt = f"[Dữ liệu kiểm chứng]: {context_block.strip()[:max(40, c_cap)]}"
-        parts.append(c_txt)
-        budget -= len(c_txt) + 1
-    if draft_answer and budget > 40:
-        d_cap = min(650, budget - 20)
-        parts.append(f"[Gợi ý chuẩn]: {draft_answer.strip()[:max(20, d_cap)]}")
-    parts.append(req_part)
-    return "\n".join(parts)[:2000]
-
-
-def _normalize_static_block(text: str) -> str:
-    """Chuẩn hóa newline & khoảng trắng cuối dòng để static prefix bất biến từng byte."""
-    s = (text or "").replace("\r\n", "\n").replace("\r", "\n")
-    return "\n".join(line.rstrip() for line in s.splitlines()).strip()
-
-
-def build_static_system_prefix(
-    identity: dict[str, Any],
-    system_prompt: str,
-) -> tuple[str, str]:
-    """Dựng khối prefix tĩnh ở đầu messages[0]['content'] để tối đa hóa Prompt Caching KV ở provider."""
-    parts: list[str] = []
-    clean_sys = _normalize_static_block(system_prompt)
-    if clean_sys:
-        parts.append(clean_sys)
-    else:
-        brand = (identity.get("brand_name") or "").strip() or "cửa hàng"
-        parts.append(
-            f"Bạn là Trợ lý AI tư vấn khách hàng của {brand}. Chỉ trả lời dựa trên kho dữ liệu cung cấp, không tự bịa."
-        )
-
-    ident_lines = [
-        f"- Tên thương hiệu: {identity['brand_name'].strip()}" if identity.get("brand_name") else "",
-        f"- Giọng điệu: {identity['tone_style'].strip()}" if identity.get("tone_style") else "",
-        f"- Điều chỉnh theo đối tượng: {identity['persona_rules'].strip()}" if identity.get("persona_rules") else "",
-    ]
-    ident_block = "\n".join(line for line in ident_lines if line)
-    if ident_block:
-        parts.append(f"[DANH XƯNG & VĂN PHONG]\n{ident_block}")
-
-    parts.append(_STATIC_INVARIANT_RULES)
-    static_prefix = "\n\n".join(parts)
-    prefix_hash = hashlib.sha256(static_prefix.encode("utf-8")).hexdigest()[:16]
-    return static_prefix, prefix_hash
-
-
 def record_l2_cache_hit() -> None:
     _CACHE_METRICS["l2_hits"] = int(_CACHE_METRICS["l2_hits"]) + 1
 
@@ -780,17 +514,14 @@ def record_l2_cache_miss() -> None:
 
 
 def clear_llm_cache() -> None:
-    """Xóa toàn bộ L2 response cache trong RAM và tăng generation để chặn in-flight ghi ngược."""
-    global _L2_CACHE_GEN
-    _L2_CACHE_GEN += 1
-    _L2_CACHE.clear()
+    """Xóa toàn bộ L2 response cache của Agent trong RAM."""
     agent_mod = sys.modules.get("app.agent_core")
     if agent_mod is not None and hasattr(agent_mod, "clear_agent_l2_cache"):
         agent_mod.clear_agent_l2_cache()
 
 
 def get_llm_cache_stats() -> dict[str, Any]:
-    """Trả thống kê live cho L2 cache và provider prompt caching."""
+    """Trả thống kê live cho Agent L2 cache và provider prompt caching."""
     l2_hits = int(_CACHE_METRICS["l2_hits"])
     l2_misses = int(_CACHE_METRICS["l2_misses"])
     l2_total = l2_hits + l2_misses
@@ -809,18 +540,18 @@ def get_llm_cache_stats() -> dict[str, Any]:
         else 0
     )
     agent_l2_max = (
-        int(getattr(agent_mod, "_AGENT_L2_MAX_SIZE", 0))
+        int(getattr(agent_mod, "_AGENT_L2_MAX_SIZE", 256))
         if agent_mod is not None
-        else 0
+        else 256
     )
 
     ttl_sec = int(getattr(settings, "llm_cache_ttl_sec", 300) or 0)
     return {
         "enabled": ttl_sec > 0,
         "ttl_sec": ttl_sec,
-        "l2_size": len(_L2_CACHE) + agent_l2_size,
+        "l2_size": agent_l2_size,
         "agent_l2_size": agent_l2_size,
-        "l2_max_size": _L2_CACHE_MAX_SIZE + agent_l2_max,
+        "l2_max_size": agent_l2_max,
         "l2_hits": l2_hits,
         "l2_misses": l2_misses,
         "l2_hit_rate": l2_hit_rate,
@@ -829,65 +560,7 @@ def get_llm_cache_stats() -> dict[str, Any]:
         "provider_cached_tokens": cached_toks,
         "provider_completion_tokens": int(_CACHE_METRICS["provider_completion_tokens"]),
         "provider_cache_hit_rate": provider_cache_hit_rate,
-        "last_prefix_hash": str(_CACHE_METRICS["last_prefix_hash"]),
-        "last_prefix_chars": int(_CACHE_METRICS["last_prefix_chars"]),
     }
-
-
-def _is_l2_cacheable(
-    history: list[dict[str, str]],
-    context_block: str,
-    session_summary: str = "",
-    order: list[str] | None = None,
-) -> bool:
-    """Chỉ cache L2 lượt đơn OpenAI-primary không có bộ nhớ phiên và không phải xã giao / tâm sự."""
-    ttl_sec = int(getattr(settings, "llm_cache_ttl_sec", 300) or 0)
-    if ttl_sec <= 0 or history or (session_summary or "").strip():
-        return False
-    if order is not None and (not order or order[0] != "openai"):
-        return False
-    ctx_low = (context_block or "").lower()
-    if "giao tiếp xã giao" in ctx_low or "tâm sự" in ctx_low:
-        return False
-    return True
-
-
-def _make_l2_cache_key(
-    *,
-    prefix_hash: str,
-    order: list[str],
-    user_message: str,
-    context_block: str,
-    draft_answer: str,
-    session_summary: str,
-    customer_pronoun: str,
-    customer_region: str,
-    show_sku: bool,
-) -> str:
-    # Giữ nguyên dấu tiếng Việt (chỉ gom khoảng trắng & hạ chữ thường) để tránh đụng độ đồng âm như 'có'/'cô'
-    norm_user = " ".join((user_message or "").strip().lower().split())
-    region_style_txt = build_region_style_rule(customer_region, customer_pronoun) or ""
-    payload = [
-        prefix_hash,
-        settings.llm_model,
-        settings.llm_base_url,
-        ",".join(order),
-        norm_user,
-        context_block or "",
-        draft_answer or "",
-        session_summary or "",
-        customer_pronoun or "",
-        customer_region or "",
-        region_style_txt,
-        "1" if show_sku else "0",
-    ]
-    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def _is_openai_official_endpoint(base_url: str) -> bool:
-    host = (urlparse((base_url or "").strip()).hostname or "").lower()
-    return host == "api.openai.com"
 
 
 def _get_http_client() -> httpx.AsyncClient:
@@ -1155,259 +828,3 @@ async def call_openai_with_tools(
         "status_code": 200,
         "error": None,
     }
-
-
-async def _call_openai_chat(
-    messages: list[dict[str, str]],
-    *,
-    base_url: str = "",
-    api_key: str = "",
-    model: str = "",
-) -> str | None:
-    eff_url = (base_url or settings.llm_base_url or "").strip().rstrip("/")
-    eff_key = (api_key or settings.llm_api_key or "").strip()
-    eff_model = (model or settings.llm_model or "").strip()
-    if not (eff_url and eff_key and eff_model):
-        return None
-    endpoint = f"{eff_url}/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {eff_key}",
-        "Content-Type": "application/json",
-    }
-    payload = build_llm_payload(
-        model=eff_model,
-        messages=messages,
-        max_tokens=220,
-        temperature=0.1,
-        base_url=eff_url,
-    )
-    prefix_hash = _CURRENT_PREFIX_HASH.get()
-    if prefix_hash and _is_openai_official_endpoint(eff_url):
-        payload["prompt_cache_key"] = f"dtfood:{prefix_hash}"
-    try:
-        client = _get_http_client()
-        resp = await client.post(endpoint, headers=headers, json=payload)
-        resp.raise_for_status()
-        unwrapped = _unwrap_openai_payload(resp.json())
-        _record_provider_usage(unwrapped)
-        text = (
-            unwrapped.get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            .strip()
-        )
-        return text or None
-    except Exception:
-        return None
-
-
-async def _call_upbase_chat(question: str) -> str | None:
-    endpoint = f"{settings.upbase_base_url}/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {settings.upbase_api_key}",
-        "Content-Type": "application/json",
-    }
-    try:
-        client = _get_http_client()
-        resp = await client.post(endpoint, headers=headers, json={"question": question})
-        resp.raise_for_status()
-        text = extract_upbase_reply(resp.json())
-        return text or None
-    except Exception:
-        return None
-
-
-async def generate_llm_reply(
-    user_message: str,
-    context_block: str,
-    history: list[dict[str, str]],
-    draft_answer: str,
-    session_summary: str = "",
-    customer_pronoun: str = "",
-    customer_region: str = "",
-    show_sku: bool = False,
-) -> tuple[str, str]:
-    """
-    Trả về (reply_text, mode_used).
-    - 'live_llm'          : OpenAI/Groq (Primary) trả lời và vượt qua Output Verifier.
-    - 'live_llm_upbase'   : Upbase AI (Primary) trả lời và vượt qua Output Verifier.
-    - 'live_llm_fallback' : Primary lỗi hoặc bị chặn -> Secondary cứu thành công.
-    - 'verified_fallback' : Có phản hồi từ AI nhưng tất cả đều bị Verifier chặn -> dùng draft_answer.
-    - 'offline_hybrid'    : Tắt offline hoặc tất cả provider lỗi/timeout.
-    """
-    if settings.llm_mode == "offline" or not settings.has_live_llm_config:
-        return draft_answer, "offline_hybrid"
-    order = settings.active_provider_order()
-    if not order:
-        return draft_answer, "offline_hybrid"
-
-    identity = load_bot_identity()
-    system_prompt = load_system_prompt()
-    static_prefix, prefix_hash = build_static_system_prefix(identity, system_prompt)
-    _CACHE_METRICS["last_prefix_hash"] = prefix_hash
-    _CACHE_METRICS["last_prefix_chars"] = len(static_prefix)
-
-    cacheable = _is_l2_cacheable(history, context_block, session_summary, order)
-    l2_key = ""
-    gen_before = _L2_CACHE_GEN
-    if cacheable:
-        l2_key = _make_l2_cache_key(
-            prefix_hash=prefix_hash,
-            order=order,
-            user_message=user_message,
-            context_block=context_block,
-            draft_answer=draft_answer,
-            session_summary=session_summary,
-            customer_pronoun=customer_pronoun,
-            customer_region=customer_region,
-            show_sku=show_sku,
-        )
-        now_ts = time.monotonic()
-        cached_entry = _L2_CACHE.get(l2_key)
-        if cached_entry is not None:
-            exp_ts, cached_text, cached_mode = cached_entry
-            if exp_ts > now_ts:
-                _L2_CACHE.move_to_end(l2_key)
-                _CACHE_METRICS["l2_hits"] += 1
-                return cached_text, cached_mode
-            _L2_CACHE.pop(l2_key, None)
-        _CACHE_METRICS["l2_misses"] += 1
-
-    openai_messages: list[dict[str, str]] | None = None
-    if "openai" in order or "openai_backup" in order:
-        dynamic_sys_parts: list[str] = []
-        if session_summary:
-            dynamic_sys_parts.append(f"[TÓM TẮT NGỮ CẢNH ĐÃ NÉN]\n{session_summary}")
-        if context_block:
-            dynamic_sys_parts.append(f"[DỮ LIỆU ĐÚNG NHÁNH — CHỈ ĐƯỢC DÙNG]\n{context_block}")
-        dynamic_sys_parts.append(f"[CÂU TRẢ LỜI GỢI Ý ĐÃ KIỂM CHỨNG]\n{draft_answer}")
-
-        openai_messages = [
-            {"role": "system", "content": "\n\n".join([static_prefix, *dynamic_sys_parts])}
-        ]
-        # Giữ đủ lịch sử chưa nén (tránh "lỗ đen ngữ cảnh" trước khi Auto-Compact chạy)
-        # và không bao giờ mở đầu bằng tin assistant mồ côi khi compact_keep_recent là số lẻ.
-        keep_n = max(2, int(settings.compact_keep_recent or 6))
-        threshold_n = int(getattr(settings, "compact_after_messages", 10) or 0)
-        if not session_summary:
-            window_n = max(keep_n, threshold_n) if threshold_n > 0 else max(keep_n, 20)
-        else:
-            window_n = keep_n
-        sliced_hist = list(history[-window_n:])
-        while sliced_hist and sliced_hist[0].get("role") == "assistant":
-            sliced_hist = sliced_hist[1:]
-        for msg in sliced_hist:
-            role = msg.get("role") or "user"
-            content = (
-                _sanitize_untrusted_text(msg.get("content") or "")
-                if role == "user"
-                else (msg.get("content") or "")
-            )
-            openai_messages.append({"role": role, "content": content})
-
-        # Ghim <reminder> gọn ở đáy prompt (chỉ giữ phần động theo lượt; quy tắc bất biến đã nằm ở static prefix)
-        extra_rules: list[str] = []
-        rule_idx = 4
-        if not show_sku:
-            extra_rules.append(
-                f"{rule_idx}. Không tự đưa mã SKU nội bộ trừ khi khách hỏi mã."
-            )
-            rule_idx += 1
-        if customer_pronoun == FORMAL_NEUTRAL_PRONOUN:
-            extra_rules.append(
-                f'{rule_idx}. Xưng hô: gọi khách là "quý khách" (xưng "em"), lịch sự trang trọng, không dùng "anh/chị" hay "bạn".'
-            )
-            rule_idx += 1
-        elif customer_pronoun:
-            extra_rules.append(
-                f'{rule_idx}. Xưng hô: gọi khách là "{customer_pronoun}" (không dùng "anh/chị" chung chung).'
-            )
-            rule_idx += 1
-        else:
-            extra_rules.append(
-                f'{rule_idx}. Xưng hô: chưa rõ giới tính khách nên xưng "em", gọi "anh/chị" (vế sau có thể đổi mềm sang "mình" cho tự nhiên), tuyệt đối không tự đoán "anh", "chị" hay "bạn".'
-            )
-            rule_idx += 1
-        region_rule = build_region_style_rule(customer_region, customer_pronoun)
-        if region_rule:
-            extra_rules.append(f"{rule_idx}. {region_rule}")
-        extra_block = ("\n".join(extra_rules) + "\n") if extra_rules else ""
-        rule1 = (
-            "1. Giữ nguyên 100% mọi con số giá, mã SKU và lưu ý an toàn từ dữ liệu cung cấp.\n"
-            if show_sku
-            else "1. Giữ nguyên 100% mọi con số giá và lưu ý an toàn từ dữ liệu cung cấp.\n"
-        )
-        reminder = (
-            "\n\n<reminder>\n"
-            f"{rule1}"
-            "2. Bám sát ý chính và giọng điệu tự nhiên của [CÂU TRẢ LỜI GỢI Ý ĐÃ KIỂM CHỨNG], tuân thủ [QUY TẮC CỐ ĐỊNH].\n"
-            "3. Viết văn bản thuần (plain text), tuyệt đối không in đậm **...**, trả lời ngắn gọn tối đa 3 câu.\n"
-            f"{extra_block}"
-            "</reminder>"
-        )
-        safe_user_msg = _sanitize_untrusted_text(user_message)
-        openai_messages.append({"role": "user", "content": f"{safe_user_msg}{reminder}"})
-
-    # Không đưa session_summary vào allowed_source để chặn khách đầu độc số giá/SĐT qua bộ nhớ nén
-    allowed = f"{context_block}\n{draft_answer}"
-    saw_verifier_reject = False
-
-    prefix_token = _CURRENT_PREFIX_HASH.set(prefix_hash)
-    try:
-        for idx, provider in enumerate(order):
-            if provider == "openai" and openai_messages is not None:
-                text = await _call_openai_chat(openai_messages)
-            elif provider == "openai_backup" and openai_messages is not None:
-                fb_model = settings.llm_backup_models[0] if settings.llm_backup_models else settings.llm_backup_model
-                text = await _call_openai_chat(
-                    openai_messages,
-                    base_url=settings.llm_backup_base_url,
-                    api_key=settings.llm_backup_api_key,
-                    model=fb_model,
-                )
-            elif provider == "upbase":
-                q = build_upbase_question(
-                    user_message=user_message,
-                    context_block=context_block,
-                    draft_answer=draft_answer,
-                    session_summary=session_summary,
-                    customer_pronoun=customer_pronoun,
-                    customer_region=customer_region,
-                    show_sku=show_sku,
-                )
-                text = await _call_upbase_chat(q)
-            else:
-                text = None
-
-            if not text:
-                continue
-            text = strip_markdown(text)
-            if not show_sku:
-                text = strip_unsolicited_sku(text, user_message=user_message, draft_answer=draft_answer)
-            if not text:
-                continue
-
-            ok, _ = verify_llm_output(
-                text, allowed, extra_sku_source=user_message, budget_source=session_summary
-            )
-            if ok:
-                mode_out = (
-                    "live_llm_fallback"
-                    if idx > 0
-                    else ("live_llm_upbase" if provider == "upbase" else "live_llm")
-                )
-                if cacheable and l2_key and mode_out == "live_llm" and _L2_CACHE_GEN == gen_before:
-                    ttl_sec = int(getattr(settings, "llm_cache_ttl_sec", 300) or 0)
-                    if ttl_sec > 0:
-                        _L2_CACHE[l2_key] = (time.monotonic() + ttl_sec, text, mode_out)
-                        _L2_CACHE.move_to_end(l2_key)
-                        while len(_L2_CACHE) > _L2_CACHE_MAX_SIZE:
-                            _L2_CACHE.popitem(last=False)
-                return text, mode_out
-            saw_verifier_reject = True
-    finally:
-        _CURRENT_PREFIX_HASH.reset(prefix_token)
-
-    if saw_verifier_reject:
-        return draft_answer, "verified_fallback"
-    return draft_answer, "offline_hybrid"

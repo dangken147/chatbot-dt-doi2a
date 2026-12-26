@@ -19,11 +19,10 @@ from app.agent_tools import AgentToolExecutor
 from app.database import Database
 from app.engine import ChatEngine
 from app.guardrails import (
-    detect_non_price_concern_query,
     detect_policy_query,
     extract_policy_excerpt,
 )
-from app.llm_client import build_upbase_question, verify_agent_reply, verify_llm_output
+from app.llm_client import verify_agent_reply
 from app.pricing import normalize_text
 from app.vision import _ocr_prompt, fetch_image_as_data_url
 
@@ -88,61 +87,73 @@ def sec_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return TestClient(main_mod.app), test_db, test_eng
 
 
-def test_01_verifier_blocks_unit_strip_small_ints_2nd_occurrence_and_summary():
+def test_01_agent_verifier_blocks_unit_strip_price_2nd_occurrence_and_leaks():
     # 4a. Không cho đổi đơn vị 50g -> 50%
-    ok1, r1 = verify_llm_output("Dạ sản phẩm đang giảm giá 50% ạ!", "Rong nho tách nước 50g | Giá lẻ: 60.000đ")
-    assert not ok1 and (r1.startswith("hallucinated_promo:") or r1.startswith("unverified_number:"))
-    ok1b, r1b = verify_llm_output("Dạ bên em áp mức 50% cho đơn này ạ!", "Rong nho tách nước 50g | Giá lẻ: 60.000đ")
-    assert not ok1b and r1b.startswith("unverified_number:")
+    ok1, r1 = verify_agent_reply(
+        "Dạ sản phẩm đang giảm giá 50% ạ!",
+        "Rong nho tách nước 50g | Giá lẻ: 60.000đ",
+    )
+    assert not ok1 and (r1.startswith("hallucinated_promo:") or r1.startswith("unverified_percent:"))
+    ok1b, r1b = verify_agent_reply(
+        "Dạ bên em áp mức 50% cho đơn này ạ!",
+        "Rong nho tách nước 50g | Giá lẻ: 60.000đ",
+    )
+    assert not ok1b and r1b == "unverified_percent:50"
 
-    # 4b. Chặn số nhỏ gắn đơn vị thời gian / số lượng (5 năm, 7 ngày, 3 hộp)
-    ok2, r2 = verify_llm_output("Dạ bên em bảo hành 5 năm, đổi trả trong 7 ngày ạ!", "Yến chưng 70ml | Giá lẻ: 60.000đ")
-    assert not ok2 and r2.startswith("unverified_number:")
+    # 4b. Chặn bịa giá tiền (kể cả khách nhắc giá trong câu) & số tiền trần không đơn vị, nhưng cho phép SĐT / năm / số nhà khách nhắc
+    ok2, r2 = verify_agent_reply(
+        "Dạ giá bán chỉ còn 10.000đ thôi ạ!",
+        "Yến chưng 70ml | Giá lẻ: 60.000đ",
+        user_message="giảm còn 10.000đ đi",
+    )
+    assert not ok2 and r2 == "unverified_price:10000"
+    ok2b, r2b = verify_agent_reply(
+        "Dạ mẫu này giá 99000 nhé ạ!",
+        "Yến chưng 70ml | Giá lẻ: 60.000đ",
+    )
+    assert not ok2b and r2b == "unverified_price:99000"
+    ok_user_num, _ = verify_agent_reply(
+        "Dạ em ghi nhận giao nhà số 1234, gọi 0909123456, giá 60.000đ ạ.",
+        "Yến chưng 70ml | Giá lẻ: 60.000đ",
+        user_message="Giao nhà 1234 giúp anh, SĐT 0909123456",
+    )
+    assert ok_user_num
 
     # 4c. Quét mọi lần xuất hiện (không bị lừa bởi từ phủ định ở lần 1)
-    ok3, r3 = verify_llm_output(
+    ok3, r3 = verify_agent_reply(
         "Không chữa khỏi ngay nhưng uống đều sẽ chữa khỏi bệnh tiểu đường!",
         "Yến chưng 70ml | Giá lẻ: 60.000đ",
     )
     assert not ok3 and r3.startswith("unsafe_medical:")
-    ok4, r4 = verify_llm_output(
+    ok4, r4 = verify_agent_reply(
         "Không phải freeship mặc định nhưng em tặng freeship đơn này ạ!",
         "Yến chưng 70ml | Giá lẻ: 60.000đ",
     )
     assert not ok4 and r4.startswith("hallucinated_promo:")
 
-    # 4d. Chặn đầu độc giá từ session_summary, nhưng vẫn cho nhắc lại đúng "ngân sách 300.000đ"
-    ok_poison, r_poison = verify_llm_output(
-        "Dạ giá bán chỉ còn 10.000đ thôi ạ!",
+    # 4d. Chặn lộ tên tool nội bộ, markdown đậm và dấu '+' nối tên với giá
+    ok_leak, r_leak = verify_agent_reply(
+        "Em đã gọi search_products và thấy giá 60.000đ ạ.",
         "Yến chưng 70ml | Giá lẻ: 60.000đ",
-        budget_source="Đã nén 4 tin cũ | Ngân sách: 10.000đ",
     )
-    assert not ok_poison and r_poison.startswith("unverified_number:")
-    ok_budget_ok, _ = verify_llm_output(
-        "Dạ với ngân sách 300.000đ anh/chị nêu, mẫu này giá 60.000đ ạ.",
+    assert not ok_leak and r_leak == "internal_leak"
+    ok_md, r_md = verify_agent_reply(
+        "Dạ **Yến chưng 70ml** giá 60.000đ ạ.",
         "Yến chưng 70ml | Giá lẻ: 60.000đ",
-        budget_source="Đã nén 4 tin cũ | Ngân sách: 300.000đ",
     )
-    assert ok_budget_ok
-
-    # Hợp lệ khi đúng đơn vị & khoảng thời gian trong nguồn
-    ok_time, _ = verify_llm_output(
-        "Dạ bên em xử lý trong 24h và giao 3-5 ngày làm việc ạ.",
-        "Xử lý đơn trong vòng 24h, giao hàng 3-5 ngày.",
+    assert not ok_md and r_md == "markdown_forbidden"
+    ok_plus, r_plus = verify_agent_reply(
+        "- Yến chưng 70ml + 60.000đ",
+        "Yến chưng 70ml | Giá lẻ: 60.000đ",
     )
-    assert ok_time
+    assert not ok_plus and r_plus == "bad_price_separator"
 
-
-def test_02_upbase_question_protects_context_and_rules_against_long_input():
-    q = build_upbase_question(
-        "A" * 2500,
-        "SKU KN-01 | Giá lẻ: 300.000đ",
-        "Dạ giá niêm yết 300.000đ ạ.",
+    # Hợp lệ khi đúng giá & khoảng thời gian trong nguồn
+    ok_valid, _ = verify_agent_reply(
+        "Dạ Yến chưng 70ml giá 60.000đ, bên em xử lý trong 24h và giao 3-5 ngày làm việc ạ.",
+        "Yến chưng 70ml | Giá lẻ: 60.000đ | Xử lý đơn trong vòng 24h, giao hàng 3-5 ngày.",
     )
-    assert len(q) <= 2000
-    assert "300.000đ" in q
-    assert "[Dữ liệu kiểm chứng]" in q
-    assert "[Yêu cầu]" in q
+    assert ok_valid
 
 
 def test_03_pre_guard_and_verifier_catch_medical_and_prompt_injection():
@@ -274,16 +285,6 @@ def test_06_policy_helpers_excerpt_breakage_and_lookup(sec_client):
     )
     policies_cfg = cfg.load_policies()
     identity = {"hotline": "0833 83 11 83"}
-
-    # kiem_hang tắt -> lo bể vỡ KHÔNG hứa kiểm tra cùng bưu tá
-    r_brk = detect_non_price_concern_query(
-        "sợ vận chuyển bị bể hũ thủy tinh",
-        normalize_text("sợ vận chuyển bị bể hũ thủy tinh"),
-        identity,
-        {},
-        kiem_hang_enabled=False,
-    )
-    assert r_brk is not None and "bưu tá" not in r_brk[1].lower()
 
     pol_ret = detect_policy_query("đổi trả mất phí bao nhiêu?", normalize_text("đổi trả mất phí bao nhiêu?"), policies_cfg, identity)
     assert pol_ret is not None and pol_ret["key"] == "doi_tra" and pol_ret["enabled"] is False

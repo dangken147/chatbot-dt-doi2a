@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 
 from app import agent_core, config, llm_client, main, vision
 from app.agent_core import AgentCore
-from app.config import Settings
 from tests.test_agent_core import _run_turn, _setup_db
 
 
@@ -183,8 +182,7 @@ def test_agent_core_runs_with_backup_only_when_primary_missing(tmp_path: Path, m
     assert "chào anh" in res["reply"].lower()
 
 
-def test_generate_llm_reply_three_tier_failover(monkeypatch: pytest.MonkeyPatch) -> None:
-    llm_client.clear_llm_cache()
+def test_active_provider_order_three_tier(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(llm_client.settings, "llm_mode", "live")
     monkeypatch.setattr(llm_client.settings, "llm_primary_provider", "openai")
     monkeypatch.setattr(llm_client.settings, "llm_fallback_enabled", True)
@@ -198,55 +196,6 @@ def test_generate_llm_reply_three_tier_failover(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(llm_client.settings, "upbase_api_key", "up_k")
 
     assert llm_client.settings.active_provider_order() == ["openai", "openai_backup", "upbase"]
-
-    # Case 1: Primary fails -> Backup rescues
-    calls: list[str] = []
-
-    async def fake_openai_chat(messages, *, base_url="", api_key="", model=""):
-        url = base_url or llm_client.settings.llm_base_url
-        calls.append(url)
-        if "token-api.fpt.ai" in url:
-            return None
-        return "Dạ KhaNest Yến chưng đường phèn 70ml có giá 41.000đ ạ."
-
-    async def fake_upbase(q: str):
-        calls.append("upbase")
-        return "Dạ KhaNest 70ml giá 41.000đ ạ."
-
-    monkeypatch.setattr(llm_client, "_call_openai_chat", fake_openai_chat)
-    monkeypatch.setattr(llm_client, "_call_upbase_chat", fake_upbase)
-
-    reply, mode = asyncio.run(
-        llm_client.generate_llm_reply(
-            user_message="giá yến đường phèn",
-            context_block="KhaNest Yến chưng đường phèn 70ml: 41.000đ",
-            history=[],
-            draft_answer="Dạ KhaNest Yến chưng đường phèn 70ml có giá 41.000đ ạ.",
-        )
-    )
-    assert mode == "live_llm_fallback"
-    assert "41.000đ" in reply
-    assert calls == ["https://token-api.fpt.ai/v1", "https://api.groq.com/openai/v1"]
-
-    # Case 2: Both Primary and Backup fail -> Upbase rescues
-    calls.clear()
-
-    async def fake_both_fail(*a, **kw):
-        calls.append(kw.get("base_url") or llm_client.settings.llm_base_url)
-        return None
-
-    monkeypatch.setattr(llm_client, "_call_openai_chat", fake_both_fail)
-    reply2, mode2 = asyncio.run(
-        llm_client.generate_llm_reply(
-            user_message="giá yến đường phèn",
-            context_block="KhaNest Yến chưng đường phèn 70ml: 41.000đ",
-            history=[],
-            draft_answer="Dạ KhaNest Yến chưng đường phèn 70ml có giá 41.000đ ạ.",
-        )
-    )
-    assert mode2 == "live_llm_fallback"
-    assert "41.000đ" in reply2
-    assert calls == ["https://token-api.fpt.ai/v1", "https://api.groq.com/openai/v1", "upbase"]
 
 
 def test_groq_vision_preserved_when_fpt_primary_and_groq_backup(monkeypatch: pytest.MonkeyPatch) -> None:
