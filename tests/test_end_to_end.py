@@ -500,4 +500,4 @@ def test_25_ai_topology_map_and_masking(isolated_env, monkeypatch):
     monkeypatch.setattr(cfg.settings, "llm_mode", "offline")
     off_data = client.get("/api/ai-topology").json()
     assert off_data["ai_core"]["chat_llm"]["status"] == "off"
-    assert client.get("/ai-map").status_code == 200
+    assert client.get("/ai-map").status_code == 404

@@ -510,3 +510,79 @@ def test_no_tool_product_recovery_preserves_product_intent(tmp_path, monkeypatch
     assert res["matched_level"].startswith("verifier_fallback:recovered:")
     assert res["intent"] == "product_price_recommend"
 
+
+def test_save_promotions_preserves_shipping_policy_and_retail_note(tmp_path, monkeypatch):
+    """Mục 4: Lưu khuyến mãi kèm sku_promos nhưng thiếu shipping_policy KHÔNG được xóa trắng ghi chú vận chuyển."""
+    import json
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setattr(cfg, "DATA_DIR", data_dir)
+    (data_dir / "promotions.json").write_text(
+        json.dumps(
+            {
+                "currency": "VNĐ",
+                "allow_stacking": False,
+                "shipping_policy": {"status": "active", "note": "Freeship đơn từ 500k"},
+                "promo_rules_demo": {
+                    "buy_x_get_y": {"enabled": False, "buy_qty": 0, "free_qty": 0},
+                    "order_threshold_discount": {"enabled": False, "min_subtotal": 0, "discount_amount": 0},
+                    "default_live_retail_promo": {"enabled": True, "note": "Ưu đãi bán lẻ trực tiếp"},
+                },
+                "sku_promos": [],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    saved = cfg.save_promotions(
+        {
+            "currency": "VNĐ",
+            "allow_stacking": False,
+            "promo_rules_demo": {
+                "buy_x_get_y": {"enabled": False, "buy_qty": 0, "free_qty": 0},
+                "order_threshold_discount": {"enabled": False, "min_subtotal": 0, "discount_amount": 0},
+            },
+            "sku_promos": [],
+        }
+    )
+    assert saved["shipping_policy"]["note"] == "Freeship đơn từ 500k"
+    assert saved["promo_rules_demo"]["default_live_retail_promo"]["note"] == "Ưu đãi bán lẻ trực tiếp"
+
+
+def test_frontend_ngrok_polling_promotions_and_race_guards():
+    """Mục 3, 4, 5 & A2: Lazy-load graphFrame, chống rò timer polling, vá live.note, chống race hội thoại, xóa ai_map.html."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    index_html = (root / "static" / "index.html").read_text(encoding="utf-8")
+    graph_html = (root / "static" / "graph.html").read_text(encoding="utf-8")
+    sim_html = (root / "static" / "customer_sim.html").read_text(encoding="utf-8")
+
+    # A2: Xóa hẳn static/ai_map.html và cầu nối chết
+    assert not (root / "static" / "ai_map.html").exists()
+    assert "function switchGraphSubtab" not in index_html
+    assert 'ev.data.type === "nav_tab"' not in index_html
+
+    # Mục 3: graphFrame phải tải lười data-src, đồng bộ load + graph_active, không nhúng src="/graph?embed=1" sẵn
+    assert not re.search(r'<iframe[^>]*id="graphFrame"[^>]*\ssrc="/graph\?embed=1"', index_html)
+    assert 'data-src="/graph?embed=1"' in index_html
+    assert 'addEventListener("load", _syncGraphFrameActive)' in index_html
+    assert "pollGen" in index_html
+    assert "document.hidden" in graph_html and "graph_active" in graph_html
+    assert "embedActive: !_isEmbedGraph" in graph_html
+    assert "if (isPollingAllowed()) pollNow(false);" in graph_html
+    assert "clearTimeout(pollTimer)" in sim_html and "visibilitychange" in sim_html
+    assert "function escapeHtml(" not in sim_html
+
+    # Mục 4: không còn ReferenceError live.note và savePromotions không gửi fallback ghi đè shipping_policy trên đĩa
+    assert "|| live.note" not in index_html
+    assert "shipping_policy: state.promotions?.shipping_policy" not in index_html
+
+    # Mục 5: loadConversationDetail có biến chống đè phản hồi cũ và preserveActive
+    assert "convLoadSeq" in index_html
+    assert "preserveActive" in index_html
+
+

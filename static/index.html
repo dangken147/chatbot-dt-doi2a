@@ -3541,7 +3541,7 @@
       </div>
 
       <div class="card" style="padding:0; overflow:hidden; margin-bottom:12px;">
-        <iframe id="graphFrame" class="embed-frame" src="/graph?embed=1" title="Sơ đồ hệ thống bản 2 và theo dõi Live"></iframe>
+        <iframe id="graphFrame" class="embed-frame" data-src="/graph?embed=1" title="Sơ đồ hệ thống bản 2 và theo dõi Live"></iframe>
       </div>
     </section>
   </main>
@@ -4078,7 +4078,17 @@
       if (location.hash !== nextHash) history.replaceState(null, "", nextHash);
     }
 
-    function switchTab(tab, subtab = "") {
+    function _syncGraphFrameActive() {
+      const graphFrame = document.getElementById("graphFrame");
+      const graphActive = Boolean(document.getElementById("tab-graph")?.classList.contains("active"));
+      if (graphFrame && graphFrame.getAttribute("src") && graphFrame.contentWindow) {
+        try {
+          graphFrame.contentWindow.postMessage({ type: "graph_active", active: graphActive && !document.hidden }, location.origin);
+        } catch {}
+      }
+    }
+
+    function switchTab(tab, subtab = "", { skipHistoryLoad = false } = {}) {
       if (!document.getElementById(`tab-${tab}`)) tab = "context";
       let activeNavBtn = null;
       document.querySelectorAll(".nav-btn").forEach(b => {
@@ -4099,14 +4109,18 @@
       if (subtab) {
         const subBtn = sec && sec.querySelector(`.subtab-btn[data-sub="${subtab}"]`);
         if (subBtn) {
-          if (tab === "graph") switchGraphSubtab(subtab, subBtn);
-          else switchSubtab(tab, subtab, subBtn);
+          switchSubtab(tab, subtab, subBtn);
         }
       }
       const activeSub = sec ? sec.querySelector(".subtab-btn.active") : null;
       const resolvedSubtab = activeSub && activeSub.dataset.sub ? activeSub.dataset.sub : (subtab || "");
       _updateTabHash(tab, resolvedSubtab);
-      if (tab === "history") loadHistoryBundle();
+      const graphFrame = document.getElementById("graphFrame");
+      if (graphFrame && tab === "graph" && !graphFrame.getAttribute("src") && graphFrame.dataset.src) {
+        graphFrame.src = graphFrame.dataset.src;
+      }
+      _syncGraphFrameActive();
+      if (tab === "history" && !skipHistoryLoad) loadHistoryBundle();
       if (tab === "region" && !state.regionDirty) loadRegionTab();
       if (tab === "api" && !state.settingsDirty) loadSettings();
       if (tab === "promo" && !state.promoDirty) loadPromotions();
@@ -4123,10 +4137,6 @@
       const testForm = document.getElementById("historyTestForm");
       if (testForm) testForm.hidden = !inHistoryChats;
       syncHistoryPolling();
-    }
-
-    function switchGraphSubtab(name, btn) {
-      return;
     }
 
     function switchSubtab(parent, name, btn) {
@@ -5295,7 +5305,14 @@
         renderSkuPromosList();
 
         const hasAnySkuPromo = state.skuPromos.some(r => r.enabled);
-        const hasAnyPromo = Boolean(p.allow_stacking || bxy.enabled || otd.enabled || hasAnySkuPromo || p.shipping_policy?.note || live.note);
+        const hasAnyPromo = Boolean(
+          p.allow_stacking ||
+          bxy.enabled ||
+          otd.enabled ||
+          hasAnySkuPromo ||
+          p.shipping_policy?.note ||
+          p.promo_rules_demo?.default_live_retail_promo?.note
+        );
         document.getElementById("cntPromo").textContent = hasAnyPromo ? "Bật" : "Trống";
         updatePromoPreview();
         if (showNotice) toast("Đã khôi phục cấu hình đang lưu.");
@@ -6107,8 +6124,8 @@
 
 
     /* ==================== PHÂN HỆ 5: LỊCH SỬ CHAT, ĐƠN, EVAL ==================== */
-    async function loadHistoryBundle() {
-      await Promise.all([loadConversations(), loadOrdersAndSupport(), loadHealth(), loadBugCases()]);
+    async function loadHistoryBundle({ preserveActive = false } = {}) {
+      await Promise.all([loadConversations({ preserveActive }), loadOrdersAndSupport(), loadHealth(), loadBugCases()]);
     }
 
     function channelBadgeClass(ch) {
@@ -6153,20 +6170,20 @@
       renderConversationList();
     }
 
-    async function loadConversations() {
+    async function loadConversations({ preserveActive = false } = {}) {
       try {
         const ch = document.getElementById("channelFilter").value;
         const res = await api(`/api/conversations?channel=${encodeURIComponent(ch)}`);
         state.conversations = res.items || [];
-        state.renderedUserId = "";
-        await renderConversationList();
+        if (!preserveActive) state.renderedUserId = "";
+        await renderConversationList({ preserveActive });
       } catch (e) {
-        renderLoadError("convItems", e.message, () => loadConversations());
+        renderLoadError("convItems", e.message, () => loadConversations({ preserveActive }));
         toast("Không tải được danh sách hội thoại: " + e.message);
       }
     }
 
-    async function renderConversationList() {
+    async function renderConversationList({ preserveActive = false } = {}) {
       const searchEl = document.getElementById("convSearchInput");
       const q = (searchEl?.value || "").trim().toLowerCase();
       const ch = document.getElementById("channelFilter")?.value || "all";
@@ -6203,7 +6220,7 @@
 
       let switched = false;
       const isCustomNewThread = Boolean(state.activeUserId) && !state.conversations.some(c => c.user_id === state.activeUserId) && state.renderedUserId === state.activeUserId;
-      if (!isCustomNewThread && !items.some(c => c.user_id === state.activeUserId)) {
+      if (!(preserveActive && state.activeUserId) && !isCustomNewThread && !items.some(c => c.user_id === state.activeUserId)) {
         state.activeUserId = items[0].user_id;
         state.activeChannel = items[0].channel || "messenger";
         switched = true;
@@ -6211,7 +6228,7 @@
 
       list.innerHTML = buildConversationListHtml(items);
 
-      if (switched || (state.activeUserId && state.renderedUserId !== state.activeUserId)) {
+      if (!preserveActive && (switched || (state.activeUserId && state.renderedUserId !== state.activeUserId))) {
         await selectConversation(state.activeUserId, state.activeChannel);
       }
     }
@@ -6253,8 +6270,10 @@
     }
 
     async function loadConversationDetail(userId) {
+      const seq = (state.convLoadSeq = Number(state.convLoadSeq || 0) + 1);
       try {
         const res = await api(`/api/conversations/${encodeURIComponent(userId)}`);
+        if (seq !== state.convLoadSeq || state.activeUserId !== userId) return;
         state.renderedUserId = userId;
         state.activeMessages = res.messages || [];
         state.activeReportedMessages = res.reported_messages || {};
@@ -6288,6 +6307,7 @@
         log.innerHTML = res.messages.map(renderChatMessageHtml).join("");
         log.scrollTop = log.scrollHeight;
       } catch (e) {
+        if (seq !== state.convLoadSeq || state.activeUserId !== userId) return;
         renderLoadError("chatLog", e.message, () => loadConversationDetail(userId));
       }
     }
@@ -6375,11 +6395,29 @@
       } catch (e) { toast("Không đổi được chế độ hội thoại: " + e.message); }
     }
 
-    async function openSupportConversation(userId) {
+    async function openConversationFromOtherTab(userId, channel = "") {
+      if (!userId) return;
       const conv = state.conversations.find(c => c.user_id === userId);
-      switchTab("history");
-      switchSubtab("history", "chats", document.querySelector('#tab-history .subtab-btn[data-sub="chats"]'));
-      await selectConversation(userId, conv?.channel || "web");
+      const explicitChannel = conv?.channel || channel || "";
+      const resolvedChannel = explicitChannel || "web";
+      const chEl = document.getElementById("channelFilter");
+      if (chEl && chEl.value !== "all" && (!explicitChannel || chEl.value !== resolvedChannel)) {
+        chEl.value = "all";
+        if (typeof syncCustomSelect === "function") syncCustomSelect(chEl);
+      }
+      const searchEl = document.getElementById("convSearchInput");
+      if (searchEl && searchEl.value) searchEl.value = "";
+      state.activeUserId = userId;
+      state.activeChannel = resolvedChannel;
+      switchTab("history", "chats", { skipHistoryLoad: true });
+      await Promise.all([
+        selectConversation(userId, resolvedChannel),
+        loadHistoryBundle({ preserveActive: true }),
+      ]);
+    }
+
+    async function openSupportConversation(userId) {
+      await openConversationFromOtherTab(userId, "");
     }
 
     function openCustomerSimulator() {
@@ -6606,6 +6644,7 @@
     }
 
     function stopHistoryPolling() {
+      state.pollGen = Number(state.pollGen || 0) + 1;
       if (state.chatPollTimer) {
         clearTimeout(state.chatPollTimer);
         state.chatPollTimer = null;
@@ -6624,12 +6663,14 @@
     }
 
     async function historyPollTick() {
+      const gen = Number(state.pollGen || 0);
       state.chatPollTimer = null;
       if (!_historyPollingWanted()) return;
       state.pollTick = Number(state.pollTick || 0) + 1;
       try {
         if (document.getElementById("sub-history-chats")?.classList.contains("active")) {
           await pollActiveConversation();
+          if (gen !== Number(state.pollGen || 0)) return;
           if (state.pollTick % 3 === 0) await refreshConversationListSilently();
         } else if (state.pollTick % 3 === 0) {
           await refreshOrdersSilently();
@@ -6637,6 +6678,7 @@
         state.pollBackoffMs = 3000;
         state.pollFailures = 0;
       } catch (e) {
+        if (gen !== Number(state.pollGen || 0)) return;
         state.pollFailures = Number(state.pollFailures || 0) + 1;
         state.pollBackoffMs = Math.min(Number(state.pollBackoffMs || 3000) * 2, 30000);
         console.warn("History polling lỗi:", e.message);
@@ -6644,7 +6686,8 @@
           toast("Đang mất kết nối cập nhật hội thoại, hệ thống sẽ thử lại chậm hơn.");
         }
       } finally {
-        if (_historyPollingWanted()) {
+        if (gen === Number(state.pollGen || 0) && _historyPollingWanted()) {
+          if (state.chatPollTimer) clearTimeout(state.chatPollTimer);
           state.chatPollTimer = setTimeout(historyPollTick, state.pollBackoffMs || 3000);
         }
       }
@@ -6665,7 +6708,10 @@
       if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) hideNewMsgButton();
     });
 
+    document.getElementById("graphFrame")?.addEventListener("load", _syncGraphFrameActive);
+
     document.addEventListener("visibilitychange", () => {
+      _syncGraphFrameActive();
       if (document.hidden) {
         stopHistoryPolling();
       } else if (_historyPollingWanted()) {
@@ -8281,13 +8327,6 @@
     });
     enhanceAllSelects(document);
 
-    window.addEventListener("message", ev => {
-      if (ev.origin !== location.origin) return;
-      if (ev.data && ev.data.type === "nav_tab" && ev.data.tab) {
-        switchTab(ev.data.tab, ev.data.subtab || "");
-      }
-    });
-
     /* ==================== DELEGATED SAFE LISTENERS (ANTI-XSS) ==================== */
     [
       [["idBrandName", "idShortName", "idHotline", "idToneStyle", "idPersonaRules", "idGreeting"], "identityDirty"],
@@ -8342,8 +8381,7 @@
     document.getElementById("regSessionsTbody")?.addEventListener("click", ev => {
       const btn = ev.target.closest("[data-open-chat-user]");
       if (!btn) return;
-      switchTab("history", "chats");
-      selectConversation(btn.dataset.openChatUser, btn.dataset.openChatChannel || "messenger");
+      openConversationFromOtherTab(btn.dataset.openChatUser, btn.dataset.openChatChannel || "messenger");
     });
     document.getElementById("regionStatsBar")?.addEventListener("click", ev => {
       const card = ev.target.closest("[data-region-filter]");

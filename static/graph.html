@@ -766,8 +766,10 @@
       {id:"order-staff",d:"M580 638H800V600H950",label:["Đơn đã xác nhận,","chuyển báo nhân viên"],x:690,y:607},
       {id:"staff-recipient",d:"M1200 500H1224"}
     ];
+    const _isEmbedGraph = new URLSearchParams((window.location && window.location.search) || "").get("embed") === "1";
     const state = {
       polling: true,
+      embedActive: !_isEmbedGraph,
       timer: null,
       conversations: [],
       selectedUserId: "",
@@ -1276,11 +1278,30 @@
       }
     }
 
+    function isPollingAllowed() {
+      return Boolean(state.polling && state.embedActive && !document.hidden);
+    }
+
     function startLoop() {
       if (state.timer) clearInterval(state.timer);
       state.timer = setInterval(() => {
-        if (state.polling) pollNow(false);
+        if (isPollingAllowed()) pollNow(false);
       }, POLL_MS);
+    }
+
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", () => {
+        if (isPollingAllowed()) pollNow(false);
+      });
+    }
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("message", ev => {
+        if (window.location && window.location.origin && ev.origin !== window.location.origin) return;
+        if (ev.data && ev.data.type === "graph_active") {
+          state.embedActive = Boolean(ev.data.active);
+          if (isPollingAllowed()) pollNow(false);
+        }
+      });
     }
 
     let flowZoom = 1;
@@ -1297,7 +1318,7 @@
     document.getElementById("flowFit").onclick = () => setFlowZoom(1);
     renderBaseSvg();
     setFlowZoom(1);
-    pollNow(false);
+    if (isPollingAllowed()) pollNow(false);
     startLoop();
   </script>
 </body>

@@ -52,10 +52,15 @@
     const sendBtn = document.getElementById("send");
     let lastId = 0;
     let polling = false;
+    let pollTimer = null;
     document.getElementById("customerId").textContent = `Mã hội thoại: ${userId}`;
 
-    function escapeHtml(value) {
-      return String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    function schedulePoll() {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+      if (!document.hidden) {
+        pollTimer = setTimeout(poll, 1200);
+      }
     }
     async function api(url, options = {}) {
       const response = await fetch(url, options);
@@ -120,7 +125,9 @@
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
     async function poll() {
-      if (polling) return;
+      clearTimeout(pollTimer);
+      pollTimer = null;
+      if (polling || document.hidden) return;
       polling = true;
       try {
         const data = await api(`/api/conversations/${encodeURIComponent(userId)}/updates?after_id=${lastId}`);
@@ -135,9 +142,17 @@
         modeEl.textContent = `Lỗi kết nối: ${error.message}`;
       } finally {
         polling = false;
-        setTimeout(poll, 1200);
+        schedulePoll();
       }
     }
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      } else {
+        poll();
+      }
+    });
     document.getElementById("form").addEventListener("submit", async event => {
       event.preventDefault();
       const message = inputEl.value.trim();

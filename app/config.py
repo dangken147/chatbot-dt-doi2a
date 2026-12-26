@@ -1000,13 +1000,14 @@ def load_promotions() -> dict[str, Any]:
 def save_promotions(data: dict[str, Any]) -> dict[str, Any]:
     """Chuẩn hóa, kiểm tra hợp lệ và lưu nóng cấu hình khuyến mãi và phí ship."""
     path = DATA_DIR / "promotions.json"
-    existing_sku_promos: list[dict[str, Any]] = []
-    if "sku_promos" not in (data or {}) and path.exists():
+    base: dict[str, Any] | None = None
+    if path.exists():
         try:
-            existing_sku_promos = (json.loads(path.read_text(encoding="utf-8")) or {}).get("sku_promos") or []
+            existing = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(existing, dict):
+                base = existing
         except Exception:
-            existing_sku_promos = []
-    base = {"sku_promos": existing_sku_promos} if existing_sku_promos else None
+            base = None
     normalized = normalize_promotions_payload(data, base=base)
     _atomic_write_text(path, json.dumps(normalized, ensure_ascii=False, indent=2) + "\n")
     _notify_agent_data_changed()

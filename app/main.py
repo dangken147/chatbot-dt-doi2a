@@ -458,14 +458,6 @@ async def serve_graph():
     return FileResponse(str(graph_path), headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 
-@app.get("/ai-map", include_in_schema=False)
-async def serve_ai_map():
-    ai_map_path = STATIC_DIR / "ai_map.html"
-    if not ai_map_path.exists():
-        return PlainTextResponse("Không tìm thấy static/ai_map.html", status_code=404)
-    return FileResponse(str(ai_map_path))
-
-
 @app.get("/api/ai-topology")
 async def api_ai_topology() -> dict[str, Any]:
     """Trả cấu trúc trực quan hóa AI + dữ liệu tri thức đang cấu hình (đã che 100% khóa bí mật)."""
