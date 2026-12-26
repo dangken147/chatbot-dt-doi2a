@@ -14,7 +14,9 @@ from app.guardrails import (
     answer_promo_claim,
     detect_policy_query,
     format_shipping_reply,
+    is_b2b_partnership_inquiry,
     is_cert_question,
+    is_wholesale_context,
     lookup_company_profile_answer,
 )
 from app.pricing import (
@@ -1183,61 +1185,64 @@ class AgentToolExecutor:
                 self.last_intent = "promo_policy"
 
         # 3. Chính sách cửa hàng (thanh toán, đổi trả, bảo hành, giao hàng...)
+        policy_disabled = False
         pol = detect_policy_query(query, norm, self.policies_cfg, self.identity)
         if pol:
             content = str(pol.get("content") or pol.get("draft") or pol.get("reply") or "").strip()
             if content:
-                parts.append(f"[{pol.get('title') or pol.get('key')}] {content}")
+                parts.append(content)
                 sources.append(f"policy:{pol.get('key')}")
                 self.last_intent = f"policy_{pol.get('key')}"
+            if not pol.get("enabled"):
+                policy_disabled = True
 
-        # 4. Hồ sơ công ty & chứng nhận
-        if any(k in norm for k in ("dia chi", "o dau", "tru so", "nha may")):
-            dia_chi = str(self.company_profile.get("dia_chi") or self.company_profile.get("headquarters") or "").strip()
-            if dia_chi:
-                parts.append(f"Địa chỉ công ty: {dia_chi}")
-                sources.append("company_address")
-        if is_cert_question(norm):
-            cert_txt = answer_cert_question(norm, self.company_profile)
-            if cert_txt:
-                parts.append(cert_txt)
-                sources.append("company_cert")
-        prof_txt = lookup_company_profile_answer(query, self.company_profile)
-        if prof_txt:
-            parts.append(prof_txt)
-            sources.append("company_profile")
+        # 4-5. Hồ sơ công ty, chứng nhận & Q&A RAG (ngắt hoàn toàn khi thẻ chính sách đang tắt để không kéo nhầm QA đại lý như DT58)
+        if not policy_disabled:
+            if any(k in norm for k in ("dia chi", "o dau", "tru so", "nha may")):
+                dia_chi = str(self.company_profile.get("dia_chi") or self.company_profile.get("headquarters") or "").strip()
+                if dia_chi:
+                    parts.append(f"Địa chỉ công ty: {dia_chi}")
+                    sources.append("company_address")
+            if is_cert_question(norm):
+                cert_txt = answer_cert_question(norm, self.company_profile)
+                if cert_txt:
+                    parts.append(cert_txt)
+                    sources.append("company_cert")
+            prof_txt = lookup_company_profile_answer(query, self.company_profile)
+            if prof_txt:
+                parts.append(prof_txt)
+                sources.append("company_profile")
 
-        # 5. Exact keyword Q&A + Hybrid RAG Q&A
-        seen_qids: set[str] = set()
-        if norm:
-            for qa in self.qa_list:
+            seen_qids: set[str] = set()
+            if norm:
+                for qa in self.qa_list:
+                    if qa.get("is_trap") or qa.get("category") == "cau_bay":
+                        continue
+                    exact_kws = [
+                        normalize_text(k)
+                        for k in str(qa.get("exact_keywords") or "").split("|")
+                        if normalize_text(k)
+                    ]
+                    if any(kw and kw in norm for kw in exact_kws):
+                        qid = str(qa.get("id") or "")
+                        if qid not in seen_qids:
+                            seen_qids.add(qid)
+                            parts.append(str(qa.get("answer") or "").strip())
+                            sources.append(f"qa_exact:{qid}")
+                            if len(seen_qids) >= 2:
+                                break
+
+            rag_hits = search_qa_hybrid(query, self.qa_list, db_path=self.db.db_path, top_k=3)
+            for qa, _sc in rag_hits:
                 if qa.get("is_trap") or qa.get("category") == "cau_bay":
                     continue
-                exact_kws = [
-                    normalize_text(k)
-                    for k in str(qa.get("exact_keywords") or "").split("|")
-                    if normalize_text(k)
-                ]
-                if any(kw and kw in norm for kw in exact_kws):
-                    qid = str(qa.get("id") or "")
-                    if qid not in seen_qids:
-                        seen_qids.add(qid)
-                        parts.append(str(qa.get("answer") or "").strip())
-                        sources.append(f"qa_exact:{qid}")
-                        if len(seen_qids) >= 2:
-                            break
-
-        rag_hits = search_qa_hybrid(query, self.qa_list, db_path=self.db.db_path, top_k=3)
-        for qa, _sc in rag_hits:
-            if qa.get("is_trap") or qa.get("category") == "cau_bay":
-                continue
-            qid = str(qa.get("id") or "")
-            if qid not in seen_qids:
-                seen_qids.add(qid)
-                ans = str(qa.get("answer") or "").strip()
-                if ans:
-                    parts.append(ans)
-                    sources.append(f"qa_rag:{qid}")
+                qid = str(qa.get("id") or "")
+                if qid not in seen_qids:
+                    seen_qids.add(qid)
+                    ans = str(qa.get("answer") or "").strip()
+                    if ans:
+                        parts.append(ans)
+                        sources.append(f"qa_rag:{qid}")
 
         # Khử trùng lặp nội dung
         dedup_parts: list[str] = []
@@ -1269,7 +1274,11 @@ class AgentToolExecutor:
             self.fallback_render = f"{self.fallback_render}\n\n{facts_text}"
         else:
             self.fallback_render = facts_text
-        return {"ok": True, "found": True, "facts": facts_text, "sources": sources[:4]}
+        out: dict[str, Any] = {"ok": True, "found": True, "facts": facts_text, "sources": sources[:4]}
+        if policy_disabled:
+            out["policy_disabled"] = True
+            out["note"] = "Chính sách này đang tắt; chỉ trả gọn phần chuyển nhân viên/Hotline, tuyệt đối không tự thêm cam kết."
+        return out
 
     def _tool_prepare_order_summary(self, args: dict[str, Any]) -> dict[str, Any]:
         self.last_intent = "order_flow"
@@ -1615,9 +1624,13 @@ class AgentToolExecutor:
             ok_p, cleaned_p = validate_vn_phone(self.known_customer_phone)
         phone_val = cleaned_p if ok_p else ""
 
-        hotline = str(self.identity.get("hotline") or self.company_profile.get("hotline") or "").strip()
-        email = str(self.identity.get("email") or self.company_profile.get("email") or "").strip()
+        lien_he = self.company_profile.get("lien_he") if isinstance(self.company_profile.get("lien_he"), dict) else {}
+        hotline = str(self.identity.get("hotline") or lien_he.get("hotline") or self.company_profile.get("hotline") or "").strip()
+        email = str(self.identity.get("email") or lien_he.get("email") or self.company_profile.get("email") or "").strip()
+        pkd_si = str(lien_he.get("pkd_si") or self.company_profile.get("pkd_si") or "").strip()
         brand = str(self.identity.get("brand_name") or "DT Food — DT Group").strip()
+        ctx_norm = normalize_text(f"{reason} {self.raw_user_message}")
+        is_wholesale = bool(is_wholesale_context(ctx_norm) or is_b2b_partnership_inquiry(ctx_norm))
 
         order_state = self.session.setdefault("order_state", {})
         last_ht = int(order_state.get("last_handoff_turn_id") or 0)
@@ -1643,21 +1656,30 @@ class AgentToolExecutor:
                 self.support_saved = self.db.create_support_ticket(ticket_payload)
             order_state["last_handoff_turn_id"] = self.turn_id
 
-        contact_bits: list[str] = []
-        if hotline:
-            contact_bits.append(f"Hotline {hotline}")
-        if email:
-            contact_bits.append(f"email {email}")
-        contact_str = " hoặc ".join(contact_bits) or "bộ phận CSKH"
-        msg = (
-            f"Dạ em đã chuyển yêu cầu này cho nhân viên hỗ trợ {brand} rồi ạ. "
-            f"Anh/chị có thể để lại SĐT hoặc liên hệ {contact_str} để nhân viên hỗ trợ nhanh nhất nhé!"
-        )
+        if is_wholesale and pkd_si:
+            hot_bit = f" (hoặc Hotline chung {hotline})" if hotline else ""
+            msg = (
+                "Dạ giá sỉ và chiết khấu đại lý sẽ do Phòng Kinh Doanh hỗ trợ trực tiếp theo số lượng ạ. "
+                f"Anh/chị vui lòng để lại SĐT kèm khu vực hoặc liên hệ trực tiếp Phòng Kinh Doanh {pkd_si}{hot_bit} để được báo mức tốt nhất nhé!"
+            )
+        else:
+            contact_bits: list[str] = []
+            if hotline:
+                contact_bits.append(f"Hotline {hotline}")
+            if email:
+                contact_bits.append(f"email {email}")
+            contact_str = " hoặc ".join(contact_bits) or "bộ phận CSKH"
+            msg = (
+                f"Dạ em đã chuyển yêu cầu này cho nhân viên hỗ trợ {brand} rồi ạ. "
+                f"Anh/chị có thể để lại SĐT hoặc liên hệ {contact_str} để nhân viên hỗ trợ nhanh nhất nhé!"
+            )
         self.verified_facts.append(msg)
         self.fallback_render = msg
         return {
             "ok": True,
             "reused_ticket": reused,
+            "is_wholesale": is_wholesale,
+            "pkd_si": pkd_si if is_wholesale else "",
             "hotline": hotline,
             "email": email,
             "phone_recorded": phone_val,

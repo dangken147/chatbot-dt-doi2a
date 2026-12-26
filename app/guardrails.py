@@ -1274,7 +1274,8 @@ def is_wholesale_context(norm: str) -> bool:
         k in norm
         for k in (
             "dai ly", "chiet khau", "mua si", "gia si",
-            "nhap si", "nha phan phoi", "cong tac vien",
+            "nhap si", "lay si", "ban si", "buon si", "khach si", "don si",
+            "nha phan phoi", "cong tac vien",
         )
     )
 

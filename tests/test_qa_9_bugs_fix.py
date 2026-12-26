@@ -601,4 +601,71 @@ def test_case10_search_products_rong_nho_excludes_che_yen_and_includes_thach_gro
     assert "TM4V" in skus, f"Missing Thạch mềm rong nho 4 vị: {skus}"
 
 
+def test_case11_escalate_wholesale_routes_to_pkd_and_asks_phone_region(tmp_path: Path) -> None:
+    # Case 11 exact phrasing (with "chiết khấu")
+    ex1 = _make_real_executor(
+        tmp_path, raw_user_message="Anh lấy sỉ 20 lốc yến thì chiết khấu khoảng bao nhiêu?"
+    )
+    res1 = ex1.execute(
+        "escalate_to_human",
+        {"reason": "Khách hỏi mua sỉ 20 lốc yến, cần tư vấn chiết khấu và chính sách đại lý/sỉ."},
+    )
+    assert res1["ok"] is True
+    assert res1.get("is_wholesale") is True
+    assert res1.get("pkd_si") == "0833.41.6868"
+    assert "0833.41.6868" in res1["message"]
+    assert "phòng kinh doanh" in res1["message"].lower()
+    assert "khu vực" in res1["message"].lower()
+    assert "0833.41.6868" in ex1.fallback_render
+
+    # Review Focus #3: wholesale phrasing WITHOUT "chiết khấu" ("lấy sỉ") still routes to PKD
+    ex2 = _make_real_executor(tmp_path, raw_user_message="Anh lấy sỉ 20 lốc yến báo giá giúp anh")
+    res2 = ex2.execute("escalate_to_human", {"reason": "Khách hỏi lấy sỉ 20 lốc yến"})
+    assert res2.get("is_wholesale") is True
+    assert res2.get("pkd_si") == "0833.41.6868"
+    assert "0833.41.6868" in res2["message"]
+
+    # Normal complaint MUST stay on general Hotline (NOT PKD)
+    ex3 = _make_real_executor(tmp_path, raw_user_message="hũ yến nhận về bị vỡ rồi em ơi")
+    res3 = ex3.execute("escalate_to_human", {"reason": "Khiếu nại hàng bị vỡ"})
+    assert res3.get("is_wholesale") is False
+    assert "0833 83 11 83" in res3["message"]
+    assert "0833.41.6868" not in res3["message"]
+
+
+def test_case13_disabled_policy_short_circuits_rag_and_blocks_dt58_and_brackets(
+    tmp_path: Path,
+) -> None:
+    # Case 13: doi_tra disabled -> clean handoff ONLY, zero DT58 ("cam kết chất lượng 100%"), zero [Đổi trả...] bracket
+    ex = _make_real_executor(
+        tmp_path, raw_user_message="Nếu nhận hàng mà bị lỗi thì bên mình có đổi trả không ạ?"
+    )
+    res = ex.execute(
+        "lookup_knowledge", {"query": "Nếu nhận hàng mà bị lỗi thì bên mình có đổi trả không ạ?", "topic": "policy"}
+    )
+    assert res["ok"] is True and res["found"] is True
+    assert res.get("policy_disabled") is True
+    assert "cam kết chất lượng 100%" not in res["facts"].lower()
+    assert "hệ thống phân phối" not in res["facts"].lower()
+    assert "[Đổi trả" not in ex.fallback_render
+    assert "0833 83 11 83" in ex.fallback_render
+
+    # Review Focus #4a: other disabled policies (bao_hanh, kiem_hang) also short-circuit cleanly
+    for q in ("sản phẩm lỗi nhà sản xuất có bảo hành không", "giao tới có được đồng kiểm hàng không"):
+        ex_p = _make_real_executor(tmp_path, raw_user_message=q)
+        rp = ex_p.execute("lookup_knowledge", {"query": q, "topic": "policy"})
+        assert rp.get("policy_disabled") is True
+        assert "cam kết chất lượng 100%" not in rp["facts"].lower()
+        assert "[" not in ex_p.fallback_render
+
+    # Review Focus #4b: compound "phí ship và đổi trả" keeps shipping_policy + clean doi_tra handoff, zero DT58
+    ex_cmp = _make_real_executor(tmp_path, raw_user_message="Phí ship bao nhiêu và nhận lỗi có đổi trả không?")
+    rc = ex_cmp.execute("lookup_knowledge", {"query": "Phí ship bao nhiêu và nhận lỗi có đổi trả không?"})
+    assert rc.get("policy_disabled") is True
+    assert "3-5 ngày" in rc["facts"]
+    assert "đổi trả" in rc["facts"].lower()
+    assert "cam kết chất lượng 100%" not in rc["facts"].lower()
+
+
+
 
