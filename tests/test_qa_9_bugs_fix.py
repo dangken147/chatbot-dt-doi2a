@@ -11,6 +11,8 @@ import pytest
 
 from app import agent_core, llm_client
 from app.agent_core import AgentCore, _build_static_system_prompt
+from app.agent_tools import AgentToolExecutor
+from app.database import Database
 from tests.test_agent_core import _run_turn, _setup_db
 
 
@@ -199,4 +201,356 @@ def test_static_system_prompt_contains_medical_doctor_and_pkd_and_single_sku_rul
     assert "phòng kinh doanh" in low
     assert "khu vực" in low
     assert "chỉ gợi ý mẫu khác khi khách yêu cầu" in low
+
+
+def _real_dt_catalog() -> list[dict[str, Any]]:
+    """Mirror real dt_chatbot.db SKUs including renamed KN-YDP70 and 'Rong nho 250mg' in yến notes."""
+    yen_note = (
+        "Thành phần: Mỗi lọ 70ml chứa: Nước, Đường phèn 5,4g, Sợi yến tươi 3,6g, Rong nho 250mg. "
+        "Hướng dẫn sử dụng: Lắc nhẹ trước khi dùng."
+    )
+    return [
+        {
+            "sku": "KN-YDP70",
+            "name": "Yến chưng đường phèn 18% KHANEST - (Hũ lẻ)",
+            "brand": "KhaNest",
+            "category": "Yến sào",
+            "retail_price": 41000,
+            "target_users": ["gia đình"],
+            "synonyms": ["Yến chưng đường phèn 70ml"],
+            "notes": yen_note,
+            "sales_channel": "online",
+        },
+        {
+            "sku": "KN-YDP70L6",
+            "name": "KhaNest - Lốc yến chưng đường phèn (6 hũ)",
+            "brand": "KhaNest",
+            "category": "Yến sào",
+            "retail_price": 238000,
+            "target_users": ["gia đình"],
+            "synonyms": ["Lốc yến chưng đường phèn (6 hũ)", "lốc 6 hũ"],
+            "notes": yen_note,
+            "sales_channel": "online",
+        },
+        {
+            "sku": "KN-YDP70HQ",
+            "name": "KhaNest - Hộp quà yến chưng đường phèn (6 hũ)",
+            "brand": "KhaNest",
+            "category": "Yến sào",
+            "retail_price": 264000,
+            "target_users": ["quà tặng", "gia đình"],
+            "synonyms": ["Hộp quà yến chưng đường phèn (6 hũ)", "hộp quà"],
+            "notes": yen_note,
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-YDP70",
+            "name": "DTNest - Yến chưng đường phèn 70ml",
+            "brand": "DTNest",
+            "category": "Yến sào",
+            "retail_price": 50000,
+            "target_users": ["gia đình"],
+            "synonyms": ["Yến chưng đường phèn 70ml"],
+            "notes": yen_note,
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-YDP70L6",
+            "name": "DTNest - Lốc yến chưng đường phèn (6 hũ)",
+            "brand": "DTNest",
+            "category": "Yến sào",
+            "retail_price": 290000,
+            "target_users": ["gia đình"],
+            "synonyms": ["Lốc yến chưng đường phèn (6 hũ)", "lốc 6 hũ"],
+            "notes": yen_note,
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-YKD70",
+            "name": "DTNest - Yến chưng không đường 70ml",
+            "brand": "DTNest",
+            "category": "Yến sào",
+            "retail_price": 50000,
+            "target_users": ["người ăn kiêng", "người lớn tuổi", "gia đình"],
+            "synonyms": ["Yến chưng không đường 70ml", "yến không đường"],
+            "notes": yen_note,
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-YKD70HQ",
+            "name": "DTNest - Hộp quà yến chưng không đường (6 hũ)",
+            "brand": "DTNest",
+            "category": "Yến sào",
+            "retail_price": 319000,
+            "target_users": ["người ăn kiêng", "người lớn tuổi", "quà tặng", "gia đình"],
+            "synonyms": ["Hộp quà yến chưng không đường (6 hũ)", "hộp quà", "yến không đường"],
+            "notes": yen_note,
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-RT100",
+            "name": "Okinawa - Rong nho tách nước (Gói zip 100g)",
+            "brand": "Okinawa",
+            "category": "Rong nho",
+            "retail_price": 77000,
+            "target_users": ["Người lớn", "người ăn kiêng"],
+            "synonyms": ["Rong nho tách nước", "gói zip"],
+            "notes": "Thành phần: Rong nho 90%, nước muối bão hòa 10%",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-RH100",
+            "name": "Okinawa - Rong nho tách nước 100gr (Hộp 5 gói)",
+            "brand": "Okinawa",
+            "category": "Rong nho",
+            "retail_price": 94000,
+            "target_users": ["gia đình"],
+            "synonyms": ["Rong nho tách nước 100gr (Hộp 5 gói)", "rong nho tách nước"],
+            "notes": "Thành phần: Rong nho 90%, nước muối bão hòa 10%",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-RH240",
+            "name": "Okinawa - Rong nho tách nước 240gr (Hộp 12 gói)",
+            "brand": "Okinawa",
+            "category": "Rong nho",
+            "retail_price": 209000,
+            "target_users": ["gia đình"],
+            "synonyms": ["Rong nho tách nước 240gr (Hộp 12 gói)", "rong nho tách nước"],
+            "notes": "Thành phần: Rong nho 90%, nước muối bão hòa 10%",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "TTRN",
+            "name": "Thạch thanh rong nho 3 vị (15 cây/Hộp)",
+            "brand": "DT Food",
+            "category": "Thạch rong nho",
+            "retail_price": 77000,
+            "target_users": ["gia đình"],
+            "synonyms": ["thạch rong nho"],
+            "notes": "Thành phần: Có 3 vị, Rong nho 3g",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "TTRN500",
+            "name": "Thạch thanh rong nho 500gr",
+            "brand": "DT Food",
+            "category": "Thạch rong nho",
+            "retail_price": 66000,
+            "target_users": ["gia đình"],
+            "synonyms": ["thạch rong nho"],
+            "notes": "Thành phần: Có 3 vị, Rong nho 3g",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "TM4V",
+            "name": "Thạch mềm rong nho 4 vị",
+            "brand": "DT Food",
+            "category": "Thạch rong nho",
+            "retail_price": 238000,
+            "target_users": ["gia đình"],
+            "synonyms": ["thạch rong nho"],
+            "notes": "Thành phần: chiết xuất rong nho 5%",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "CYRN",
+            "name": "Chè Yến Rong nho (chén)",
+            "brand": "DT Food",
+            "category": "Chè yến",
+            "retail_price": 175000,
+            "target_users": ["bồi bổ", "người lớn tuổi", "gia đình"],
+            "synonyms": ["chè yến"],
+            "notes": "Thành phần: tổ yến 10%, tinh chất rong nho 5%",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "CYH2",
+            "name": "Hộp 2 chè yến cao cấp (1 rong nho, 1 ngũ vị)",
+            "brand": "DT Food",
+            "category": "Chè yến",
+            "retail_price": 330000,
+            "target_users": ["quà tặng", "bồi bổ", "người lớn tuổi", "gia đình"],
+            "synonyms": ["chè yến"],
+            "notes": "Thành phần: CHÈ YẾN RONG NHO",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "HCYTT",
+            "name": "Hộp chè yến cao cấp Premium (2 rong nho, 2 ngũ vị)",
+            "brand": "DT Food",
+            "category": "Chè yến",
+            "retail_price": 660000,
+            "target_users": ["quà tặng", "bồi bổ", "người lớn tuổi", "gia đình"],
+            "synonyms": ["chè yến"],
+            "notes": "Thành phần: CHÈ YẾN RONG NHO",
+            "sales_channel": "online",
+        },
+    ]
+
+
+def _real_dt_promotions() -> dict[str, Any]:
+    return {
+        "shipping_policy": {
+            "status": "active",
+            "note": "Xử lý đơn trong 24h, giao hàng 3-5 ngày; phí giao hàng tính theo khu vực và đơn vị vận chuyển thực tế (chưa áp dụng freeship toàn quốc mặc định).",
+        },
+        "sku_promos": [
+            {
+                "id": "ctkm_mua7_tang1",
+                "title": "Yến hũ lẻ 70ml, Khay màng co, Lốc 6 hũ & Chè yến chén — Mua 7 tặng 1 cùng mã",
+                "enabled": True,
+                "skus": ["KN-YDP70", "KN-YDP70L6", "DT-YDP70", "DT-YDP70L6", "DT-YKD70", "CYRN"],
+                "buy_qty": 7,
+                "free_qty": 1,
+                "gift_type": "same_sku",
+                "gift_unit": "",
+            },
+            {
+                "id": "ctkm_mua6_tang1_rong_nho",
+                "title": "Rong nho tách nước Okinawa — Mua 6 tặng 1 cùng mã",
+                "enabled": True,
+                "skus": ["DT-RT100", "DT-RH100", "DT-RH240"],
+                "buy_qty": 6,
+                "free_qty": 1,
+                "gift_type": "same_sku",
+                "gift_unit": "",
+            },
+            {
+                "id": "ctkm_mua5_tang1_hop_qua",
+                "title": "Hộp quà yến 6 hũ & Hộp chè yến cao cấp — Mua 5 tặng 1 cùng mã",
+                "enabled": True,
+                "skus": ["KN-YDP70HQ", "DT-YKD70HQ", "CYH2", "HCYTT"],
+                "buy_qty": 5,
+                "free_qty": 1,
+                "gift_type": "same_sku",
+                "gift_unit": "",
+            },
+            {
+                "id": "ctkm_mua4_tang1_thach_thanh",
+                "title": "Thạch thanh rong nho — Mua 4 tặng 1 cùng mã",
+                "enabled": True,
+                "skus": ["TTRN", "TTRN500"],
+                "buy_qty": 4,
+                "free_qty": 1,
+                "gift_type": "same_sku",
+                "gift_unit": "",
+            },
+            {
+                "id": "ctkm_mua1_tang2_goi",
+                "title": "Thạch mềm rong nho 4 vị & Baby Joy (5 vị) — Mua 1 hộp tặng 2 gói cùng loại",
+                "enabled": True,
+                "skus": ["TM4V"],
+                "buy_qty": 1,
+                "free_qty": 2,
+                "gift_type": "bonus_item",
+                "gift_unit": "gói cùng loại",
+            },
+        ],
+    }
+
+
+def _make_real_executor(tmp_path: Path, raw_user_message: str = "") -> AgentToolExecutor:
+    db = Database(tmp_path / "real_dt_test.db")
+    db.upsert_products(_real_dt_catalog())
+    db.upsert_qa(
+        {
+            "id": "DT58",
+            "category": "mua_si_ngoai_43_sku",
+            "question": "DT Group có chính sách hỗ trợ vận chuyển và đổi trả cho đại lý không?",
+            "answer": "Có, hệ thống phân phối được thiết kế đồng bộ, đảm bảo giao hàng nhanh chóng, an toàn và cam kết chất lượng 100% trên từng lô hàng.",
+            "exact_keywords": "hỗ trợ vận chuyển đại lý|đổi trả cho đại lý|chính sách đại lý",
+            "expanded_keywords": "đại lý có được đổi trả hàng không|chính sách đại lý",
+            "related_tags": "chinh_sach_van_chuyen|doi_tra_dai_ly|ho_tro_dai_ly",
+            "is_trap": 0,
+        }
+    )
+    session = db.get_session("u_real_dt")
+    return AgentToolExecutor(
+        db=db,
+        user_id="u_real_dt",
+        channel="messenger",
+        session=session,
+        turn_id=1,
+        identity={"brand_name": "DT Food — DT Group", "hotline": "0833 83 11 83", "email": "info@dtvietnam.com"},
+        company_profile={
+            "dia_chi": "KCN Đắc Lộc, P. Bắc Nha Trang, Khánh Hòa",
+            "lien_he": {"hotline": "0833 83 11 83", "pkd_si": "0833.41.6868", "email": "info@dtvietnam.com"},
+        },
+        promotions=_real_dt_promotions(),
+        policies_cfg={
+            "policies": {
+                "doi_tra": {"title": "Đổi trả & Hoàn tiền", "enabled": False, "content": ""},
+                "bao_hanh": {"title": "Chính sách bảo hành", "enabled": False, "content": ""},
+                "kiem_hang": {"title": "Kiểm hàng & Thử hàng", "enabled": False, "content": ""},
+                "van_chuyen": {
+                    "title": "Vận chuyển & Giao nhận",
+                    "enabled": True,
+                    "content": "Xử lý đơn trong vòng 24h. Giao hàng dự kiến 3-5 ngày; phí ship theo đơn vị vận chuyển.",
+                },
+            }
+        },
+        products=db.get_all_products(),
+        qa_list=db.get_all_qa(),
+        raw_user_message=raw_user_message,
+        dry_run=True,
+    )
+
+
+def test_case02_quote_cart_resolves_khanest_loc_6_hu_not_dtnest_single(tmp_path: Path) -> None:
+    msg = "Anh muốn mua lốc KhaNest yến đường phèn 6 hũ, giá bao nhiêu ạ?"
+    for raw_sku in (
+        "lốc KhaNest yến đường phèn 6 hũ",
+        "KhaNest yến đường phèn 6 hũ",
+        "KhaNest yến chưng đường phèn 70ml",
+    ):
+        ex = _make_real_executor(tmp_path, raw_user_message=msg)
+        res = ex.execute("quote_cart", {"items": [{"sku": raw_sku, "qty": 1}]})
+        assert res["ok"] is True, f"Failed for {raw_sku}: {res}"
+        assert res["items"][0]["sku"] == "KN-YDP70L6", f"For {raw_sku}, got {res['items'][0]}"
+        assert res["total_price"] == 238000
+
+
+def test_case08_quote_cart_resolves_khanest_hop_qua_6_hu_with_buy5_get1(tmp_path: Path) -> None:
+    msg = "Mua 5 hộp quà KhaNest yến chưng đường phèn 6 hũ thì được tặng thêm không em?"
+    for raw_sku in (
+        "hộp quà KhaNest yến chưng đường phèn 6 hũ",
+        "KhaNest yến chưng đường phèn 6 hũ",
+        "hộp KhaNest yến chưng đường phèn 6 hũ",
+    ):
+        ex = _make_real_executor(tmp_path, raw_user_message=msg)
+        res = ex.execute("quote_cart", {"items": [{"sku": raw_sku, "qty": 5}]})
+        assert res["ok"] is True, f"Failed for {raw_sku}: {res}"
+        assert res["items"][0]["sku"] == "KN-YDP70HQ", f"For {raw_sku}, got {res['items'][0]}"
+        assert res["total_price"] == 1320000
+        assert any("tặng 1 hộp cùng loại" in g.lower() for g in res["gifts"])
+
+
+def test_resolve_sku_multi_item_no_cross_bleed_and_conflicting_pack_hint_ignored(tmp_path: Path) -> None:
+    # Review Focus #1: multi-item cart must NOT bleed brand/pack from raw_user_message across items
+    ex_multi = _make_real_executor(
+        tmp_path, raw_user_message="cho anh đặt 1 lốc KhaNest đường phèn 6 hũ và 2 hũ DTNest đường phèn 70ml"
+    )
+    res_m = ex_multi.execute(
+        "quote_cart",
+        {
+            "items": [
+                {"sku": "lốc KhaNest yến đường phèn 6 hũ", "qty": 1},
+                {"sku": "DTNest yến chưng đường phèn 70ml", "qty": 2},
+            ]
+        },
+    )
+    assert res_m["ok"] is True
+    assert [it["sku"] for it in res_m["items"]] == ["KN-YDP70L6", "DT-YDP70"]
+    assert res_m["total_price"] == 238000 + 100000
+
+    # Review Focus #2: conflicting pack cues in user_hint ("lốc" AND "hũ lẻ") must NOT override raw_sku
+    ex_swap = _make_real_executor(
+        tmp_path, raw_user_message="đổi từ lốc sang hũ lẻ KhaNest yến chưng đường phèn nhé"
+    )
+    res_s = ex_swap.execute("quote_cart", {"items": [{"sku": "KhaNest yến chưng đường phèn hũ lẻ", "qty": 2}]})
+    assert res_s["ok"] is True
+    assert res_s["items"][0]["sku"] == "KN-YDP70"
+    assert res_s["total_price"] == 82000
+
 

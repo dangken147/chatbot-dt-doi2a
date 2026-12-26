@@ -113,7 +113,7 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "items": {
                             "type": "object",
                             "properties": {
-                                "sku": {"type": "string", "description": "Mã SKU, tên sản phẩm (vd 'KhaNest yến chưng đường phèn 70ml', 'Baby Joy vị dâu'), hoặc số thứ tự 1..N."},
+                                "sku": {"type": "string", "description": "Mã SKU, tên đầy đủ sản phẩm giữ nguyên thương hiệu + đóng gói (vd 'KhaNest lốc yến chưng đường phèn 6 hũ', 'KhaNest hộp quà yến chưng đường phèn 6 hũ', 'KhaNest yến đường phèn hũ lẻ', 'Baby Joy vị dâu'), hoặc số thứ tự 1..N."},
                                 "qty": {"type": "integer", "description": "Số lượng >=1."},
                             },
                             "required": ["sku", "qty"],
@@ -152,7 +152,7 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "items": {
                             "type": "object",
                             "properties": {
-                                "sku": {"type": "string", "description": "Mã SKU, tên sản phẩm khách đặt hoặc số thứ tự 1..N."},
+                                "sku": {"type": "string", "description": "Mã SKU, tên đầy đủ sản phẩm giữ nguyên thương hiệu + đóng gói (vd 'KhaNest lốc 6 hũ', 'KhaNest hộp quà 6 hũ', 'hũ lẻ'), hoặc số thứ tự 1..N."},
                                 "qty": {"type": "integer"},
                             },
                             "required": ["sku", "qty"],
@@ -295,6 +295,40 @@ def _sanitize_copy(text: str) -> str:
     return re.sub(r"\bquy\s+c[aá]ch\b", "đóng gói", text or "", flags=re.IGNORECASE)
 
 
+_BRAND_CUES: tuple[str, ...] = ("khanest", "dtnest", "okinawa", "baby joy")
+_PACK_FORM_CUES: tuple[str, ...] = (
+    "loc",
+    "hop qua",
+    "khay",
+    "hu le",
+    "hop 5 goi",
+    "hop 12 goi",
+    "goi zip",
+)
+_MULTI_JAR_PACK_CUES: tuple[str, ...] = ("loc", "hop qua", "khay", "6 hu", "4 hu")
+
+
+def _normalize_search_units(norm_text: str) -> str:
+    """Chuẩn hóa đơn vị đo (100gr->100g, 70 ml->70ml) để khớp đồng nhất giữa câu khách và tên SKU."""
+    s = re.sub(r"\b(\d+)\s*gr\b", r"\1g", norm_text or "")
+    s = re.sub(r"\b(\d+)\s*(g|ml)\b", r"\1\2", s)
+    return s
+
+
+def _has_cue(norm_text: str, cue: str) -> bool:
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(cue)}(?![a-z0-9])", norm_text or ""))
+
+
+def _detect_brands(norm_text: str) -> set[str]:
+    return {b for b in _BRAND_CUES if _has_cue(norm_text, b)}
+
+
+def _is_single_jar_product(p_name_norm: str, p_syn_norm: str) -> bool:
+    if any(_has_cue(p_name_norm, c) for c in _MULTI_JAR_PACK_CUES):
+        return False
+    return _has_cue(p_name_norm, "70ml") or _has_cue(p_name_norm, "hu le") or _has_cue(p_syn_norm, "70ml")
+
+
 class AgentToolExecutor:
     """Thực thi 6 Commerce Tools tất định, gom sự thật đã xác minh cho Verifier và giữ rào chắn chốt đơn 2 bước."""
 
@@ -351,7 +385,7 @@ class AgentToolExecutor:
         self.last_intent: str = "general"
         self.fallback_render: str = ""
 
-    def _resolve_sku(self, raw_sku: Any) -> dict[str, Any] | None:
+    def _resolve_sku(self, raw_sku: Any, *, user_hint: str = "") -> dict[str, Any] | None:
         s = str(raw_sku or "").strip()
         if not s:
             return None
@@ -365,30 +399,80 @@ class AgentToolExecutor:
             last = self.session.get("last_products") or []
             if 0 <= idx < len(last):
                 return self.by_sku.get(str(last[idx]).upper())
-        # Khớp theo tên sản phẩm tự nhiên (ưu tiên đúng dạng đóng gói: lốc / hộp quà / 70ml / 500gr / 100g / không đường / vị)
-        norm_s = normalize_text(re.sub(r"[_\-]+", " ", s))
+        # Khớp theo tên sản phẩm tự nhiên (ưu tiên đúng thương hiệu & đóng gói: lốc / hộp quà / khay / hũ lẻ / 6 hũ / gói zip / hộp 5 gói)
+        norm_s = _normalize_search_units(normalize_text(re.sub(r"[_\-]+", " ", s)))
+        if user_hint and len(norm_s) >= 4:
+            norm_hint = _normalize_search_units(normalize_text(user_hint))
+            hint_brands = _detect_brands(norm_hint)
+            if not _detect_brands(norm_s) and len(hint_brands) == 1:
+                norm_s = f"{norm_s} {next(iter(hint_brands))}"
+            cur_forms = [c for c in _PACK_FORM_CUES if _has_cue(norm_s, c)]
+            hint_forms = [c for c in _PACK_FORM_CUES if _has_cue(norm_hint, c)]
+            if not cur_forms and len(hint_forms) == 1:
+                hf = hint_forms[0]
+                if hf in ("loc", "hop qua", "khay"):
+                    norm_s = re.sub(r"(?<![a-z0-9])70ml(?![a-z0-9])", " ", norm_s)
+                norm_s = f"{norm_s} {hf}"
+            if (
+                _has_cue(norm_hint, "6 hu")
+                and not _has_cue(norm_s, "6 hu")
+                and not _has_cue(norm_s, "hu le")
+                and not _has_cue(norm_hint, "hu le")
+            ):
+                norm_s = re.sub(r"(?<![a-z0-9])70ml(?![a-z0-9])", " ", norm_s)
+                norm_s = f"{norm_s} 6 hu"
+            norm_s = re.sub(r"\s+", " ", norm_s).strip()
         if len(norm_s) >= 4:
             s_toks = [t for t in norm_s.split() if len(t) >= 2 and t not in _SEARCH_FILLER_TOKENS]
-            pack_cues = ("loc", "hop qua", "khay", "tho", "thanh", "mem", "4 vi", "70ml", "500g", "1000g", "100g", "240g", "15 cay", "khong duong", "taurine", "canxi", "dau", "xoai", "vai", "dua luoi", "viet quat")
-            strict_cues = {"loc", "hop qua", "khay", "tho", "thanh", "mem", "4 vi", "khong duong", "taurine", "canxi", "dau", "xoai", "vai", "dua luoi", "viet quat"}
+            q_brands = _detect_brands(norm_s)
+            has_6_hu_only = (
+                _has_cue(norm_s, "6 hu")
+                and not any(_has_cue(norm_s, c) for c in ("loc", "hop qua", "khay", "hu le"))
+            )
+            pack_cues = (
+                "loc", "hop qua", "khay", "tho", "hu le", "6 hu", "4 hu",
+                "hop 5 goi", "hop 12 goi", "goi zip", "thanh", "mem", "4 vi",
+                "70ml", "500g", "1000g", "100g", "240g", "15 cay",
+                "khong duong", "taurine", "canxi", "dau", "xoai", "vai", "dua luoi", "viet quat",
+            )
+            strict_cues = {
+                "loc", "hop qua", "khay", "tho", "hu le",
+                "hop 5 goi", "hop 12 goi", "goi zip", "thanh", "mem", "4 vi",
+                "khong duong", "taurine", "canxi", "dau", "xoai", "vai", "dua luoi", "viet quat",
+            }
             best_p: dict[str, Any] | None = None
             best_sc = 0.0
             for p in self.products:
-                p_name = normalize_text(p.get("name") or "")
-                p_hay = normalize_text(
-                    " ".join([p_name, str(p.get("brand") or ""), " ".join(str(x) for x in (p.get("synonyms") or []))])
-                )
+                p_name = _normalize_search_units(normalize_text(p.get("name") or ""))
+                p_brand = normalize_text(str(p.get("brand") or ""))
+                p_syn = _normalize_search_units(normalize_text(" ".join(str(x) for x in (p.get("synonyms") or []))))
+                p_hay = _normalize_search_units(normalize_text(" ".join([p_name, p_brand, p_syn])))
+                is_single_jar = _is_single_jar_product(p_name, p_syn)
                 sc = 0.45 * fuzz.token_sort_ratio(norm_s, p_name) + 0.55 * fuzz.token_set_ratio(norm_s, p_hay)
                 if s_toks:
                     ov = sum(1 for t in s_toks if t in p_hay) / len(s_toks)
                     sc += ov * 25.0
+                if len(q_brands) == 1:
+                    p_brands = _detect_brands(f"{p_brand} {p_name}")
+                    if q_brands & p_brands:
+                        sc += 22.0
+                    else:
+                        sc -= 35.0
                 for cue in pack_cues:
-                    cue_rx = rf"(?<![a-z0-9]){re.escape(cue)}(?![a-z0-9])"
-                    in_q = bool(re.search(cue_rx, norm_s))
-                    in_p = bool(re.search(cue_rx, p_name))
+                    in_q = _has_cue(norm_s, cue)
+                    if cue == "70ml":
+                        in_p = _has_cue(p_name, "70ml") or (is_single_jar and _has_cue(p_syn, "70ml"))
+                    elif cue == "hu le":
+                        in_p = is_single_jar
+                    else:
+                        in_p = _has_cue(p_name, cue)
                     if in_q and in_p:
-                        sc += 18.0
+                        sc += 20.0 if cue in ("6 hu", "4 hu") else 18.0
+                    elif in_q and not in_p and cue in ("6 hu", "4 hu"):
+                        sc -= 18.0
                     elif in_q != in_p and cue in strict_cues:
+                        if has_6_hu_only and cue in ("loc", "hop qua", "khay"):
+                            continue
                         sc -= 14.0
                 if is_online_product(p) and int(p.get("retail_price") or 0) > 0:
                     sc += 5.0
@@ -860,11 +944,12 @@ class AgentToolExecutor:
         merged: dict[str, dict[str, Any]] = {}
         order_keys: list[str] = []
         errors: list[str] = []
+        single_item_hint = self.raw_user_message if len(raw_items) == 1 else ""
         for entry in raw_items[:10]:
             if not isinstance(entry, dict):
                 errors.append("Mục sản phẩm không hợp lệ.")
                 continue
-            p = self._resolve_sku(entry.get("sku"))
+            p = self._resolve_sku(entry.get("sku"), user_hint=single_item_hint)
             if not p:
                 errors.append(f"Không tìm thấy sản phẩm '{entry.get('sku')}' trong danh mục.")
                 continue
