@@ -30,6 +30,8 @@ from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 
 MAX_TOOL_ROUNDS = 4
 HISTORY_WINDOW_MESSAGES = 12
+_UNAVAILABLE_COOLDOWN_SEC = 180.0
+_AUTH_NOTFOUND_COOLDOWN_SEC = 300.0
 _MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 
 _PROMPT_INJECTION_RE = re.compile(
@@ -474,6 +476,7 @@ class AgentCore:
         *,
         deadline: float,
         temperature: float = 0.2,
+        failed_in_turn: set[tuple[str, str]] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Thử Primary trước; lỗi 429/400/5xx/timeout thì nhảy sang Backup chéo provider rồi mới tới model cùng provider."""
         primary = settings.llm_agent_model
@@ -526,20 +529,32 @@ class AgentCore:
 
         for attempt in range(2):
             now = time.monotonic()
-            ready = [c for c in candidates if _MODEL_COOLDOWN_UNTIL.get((c[0], c[2]), 0.0) <= now]
+            failed_set = failed_in_turn or set()
+            ready = [
+                c
+                for c in candidates
+                if _MODEL_COOLDOWN_UNTIL.get((c[0], c[2]), 0.0) <= now
+                and (c[0], c[2]) not in failed_set
+            ]
             ordered = ready + [c for c in candidates if c not in ready] if ready else candidates
 
             all_rate_limited = True
-            for base_url, api_key, model_name, max_t, is_fb in ordered:
+            for idx_c, (base_url, api_key, model_name, max_t, is_fb) in enumerate(ordered):
                 rem = deadline - time.perf_counter()
                 if rem < 0.8:
                     all_rate_limited = False
                     break
+                has_more = idx_c < len(ordered) - 1
+                call_timeout = (
+                    min(max_t, max(1.5, rem - 2.0))
+                    if has_more and rem > 2.2
+                    else min(max_t, rem)
+                )
                 res = await call_openai_with_tools(
                     messages=messages,
                     tools=tools,
                     model=model_name,
-                    timeout_sec=min(max_t, rem),
+                    timeout_sec=call_timeout,
                     max_tokens=512,
                     temperature=temperature,
                     base_url=base_url,
@@ -550,12 +565,27 @@ class AgentCore:
                     _MODEL_COOLDOWN_UNTIL.pop(cd_key, None)
                     return res, is_fb
                 last_res = res
-                if res.get("error") == "rate_limited":
+                if failed_in_turn is not None:
+                    failed_in_turn.add(cd_key)
+                err = str(res.get("error") or "")
+                status = res.get("status_code")
+                if err == "rate_limited":
                     ra = res.get("retry_after")
                     cd = min(max(float(ra or 5.0), 2.0), 15.0)
                     _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + cd
                 else:
                     all_rate_limited = False
+                    if (
+                        err in ("timeout", "network_error", "empty_response")
+                        or (isinstance(status, int) and status >= 500)
+                        or err.startswith("http_5")
+                    ):
+                        _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + _UNAVAILABLE_COOLDOWN_SEC
+                    elif (
+                        (isinstance(status, int) and status in (401, 403, 404))
+                        or err in ("http_401", "http_403", "http_404")
+                    ):
+                        _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + _AUTH_NOTFOUND_COOLDOWN_SEC
 
             if attempt == 0 and all_rate_limited and candidates and (deadline - time.perf_counter()) > 2.2:
                 await asyncio.sleep(1.5)
@@ -678,18 +708,22 @@ class AgentCore:
             messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": raw_text})
 
-        total_budget = max(
-            4.0,
-            settings.llm_agent_primary_timeout_sec + settings.llm_agent_fallback_timeout_sec,
+        total_budget = min(
+            24.0,
+            max(
+                6.0,
+                settings.llm_agent_primary_timeout_sec + settings.llm_agent_fallback_timeout_sec * 2.5,
+            ),
         )
         deadline = time.perf_counter() + total_budget
+        failed_in_turn: set[tuple[str, str]] = set()
         used_fallback_model = False
         tool_calls_log: list[str] = []
         final_reply = ""
 
         for _round in range(MAX_TOOL_ROUNDS):
             llm_res, is_fb = await self._call_with_failover(
-                messages, AGENT_TOOL_SCHEMAS, deadline=deadline
+                messages, AGENT_TOOL_SCHEMAS, deadline=deadline, failed_in_turn=failed_in_turn
             )
             used_fallback_model = used_fallback_model or is_fb
             if not llm_res.get("ok"):
@@ -746,7 +780,7 @@ class AgentCore:
             # Chạm trần MAX_TOOL_ROUNDS mà vẫn chưa có text chốt -> tổng hợp cuối không cho gọi tool
             if (deadline - time.perf_counter()) > 1.0:
                 synth_res, is_fb = await self._call_with_failover(
-                    messages, None, deadline=deadline, temperature=0.1
+                    messages, None, deadline=deadline, temperature=0.1, failed_in_turn=failed_in_turn
                 )
                 used_fallback_model = used_fallback_model or is_fb
                 if synth_res.get("ok") and synth_res.get("content"):
@@ -796,7 +830,7 @@ class AgentCore:
             messages.append({"role": "assistant", "content": final_reply})
             messages.append({"role": "user", "content": nudge})
             retry_res, is_fb = await self._call_with_failover(
-                messages, AGENT_TOOL_SCHEMAS, deadline=deadline, temperature=0.1
+                messages, AGENT_TOOL_SCHEMAS, deadline=deadline, temperature=0.1, failed_in_turn=failed_in_turn
             )
             used_fallback_model = used_fallback_model or is_fb
             if retry_res.get("ok"):
@@ -828,7 +862,7 @@ class AgentCore:
                         )
                     if (deadline - time.perf_counter()) > 1.0:
                         fin2, is_fb2 = await self._call_with_failover(
-                            messages, None, deadline=deadline, temperature=0.1
+                            messages, None, deadline=deadline, temperature=0.1, failed_in_turn=failed_in_turn
                         )
                         used_fallback_model = used_fallback_model or is_fb2
                         if fin2.get("ok") and fin2.get("content"):
@@ -910,6 +944,7 @@ class AgentCore:
                     AGENT_TOOL_SCHEMAS if allow_repair_tools else None,
                     deadline=deadline,
                     temperature=0.1,
+                    failed_in_turn=failed_in_turn,
                 )
                 used_fallback_model = used_fallback_model or is_fb
                 if rep_res.get("ok"):
@@ -949,7 +984,7 @@ class AgentCore:
                         )
                         if (deadline - time.perf_counter()) > 1.0:
                             rep_fin, is_fb_fin = await self._call_with_failover(
-                                repair_messages, None, deadline=deadline, temperature=0.1
+                                repair_messages, None, deadline=deadline, temperature=0.1, failed_in_turn=failed_in_turn
                             )
                             used_fallback_model = used_fallback_model or is_fb_fin
                             if rep_fin.get("ok") and rep_fin.get("content"):
