@@ -1251,8 +1251,8 @@ async def generate_llm_reply(
         ]
         # Giữ đủ lịch sử chưa nén (tránh "lỗ đen ngữ cảnh" trước khi Auto-Compact chạy)
         # và không bao giờ mở đầu bằng tin assistant mồ côi khi compact_keep_recent là số lẻ.
-        keep_n = max(2, int(settings.compact_keep_recent or 4))
-        threshold_n = int(getattr(settings, "compact_after_messages", 6) or 0)
+        keep_n = max(2, int(settings.compact_keep_recent or 6))
+        threshold_n = int(getattr(settings, "compact_after_messages", 10) or 0)
         if not session_summary:
             window_n = max(keep_n, threshold_n) if threshold_n > 0 else max(keep_n, 20)
         else:

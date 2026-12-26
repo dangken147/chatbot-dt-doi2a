@@ -31,9 +31,15 @@ from app.qa_rag import search_qa_hybrid
 VN_PHONE_RE = re.compile(r"^0[35789]\d{8}$")
 _ORDINAL_SKU_RE = re.compile(r"^(?:(?:san\s+pham|sp|mau)\s+)?(?:so\s+|#)?(\d{1,2})$", re.IGNORECASE)
 _QUESTION_ADDR_RE = re.compile(
-    r"(?:\?|\b(?:bao nhieu|gia sao|may ngay|co freeship|co giam|co khuyen mai|ship bao nhieu|thanh toan|la gi|nhu the nao)\b)",
+    r"(?:\?|\b(?:bao nhieu|gia sao|may ngay|bao lau|duoc khong|co lau|co can|tan nha|co giao|co ship|co freeship|co giam|co khuyen mai|ship bao nhieu|thanh toan|la gi|nhu the nao)\b)",
     re.IGNORECASE,
 )
+
+
+def _sanitize_user_field(raw: str, max_len: int = 160) -> str:
+    """Loại bỏ ký tự xuống dòng/khung ngoặc chống prompt spoofing khi lưu tên hoặc địa chỉ khách."""
+    cleaned = re.sub(r"[\r\n|\[\]<>]+", " ", str(raw or ""))
+    return re.sub(r"\s+", " ", cleaned).strip()[:max_len]
 
 _AUDIENCE_SYNONYMS: dict[str, tuple[str, ...]] = {
     "tre em": ("tre em", "tre nho", "tre", "be", "em be", "chau", "con nho", "con nit", "nhi", "kid", "baby"),
@@ -127,6 +133,11 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
                             },
                             "required": ["sku", "qty"],
                         },
+                    },
+                    "items_mode": {
+                        "type": "string",
+                        "enum": ["replace", "add", "remove"],
+                        "description": "Cách cập nhật giỏ trong đơn nháp: 'replace' (mặc định, thay toàn bộ), 'add' (thêm/cộng dồn món mới và giữ nguyên món cũ), 'remove' (bớt/xóa món).",
                     },
                     "customer_name": {"type": "string", "description": "Họ tên đầy đủ người nhận hàng (nếu đặt hộ thì ghi tên người nhận, không ghi đại từ anh/chị)."},
                     "phone": {"type": "string"},
@@ -301,6 +312,12 @@ class AgentToolExecutor:
         }
         self.verified_facts: list[str] = []
         self.cards: list[dict[str, Any]] = []
+        self._turn_search_skus: list[str] = []
+        self._turn_search_skus_upper: list[str] = []
+        self._turn_search_cards: list[dict[str, Any]] = []
+        self._turn_search_lines: list[str] = []
+        self._turn_search_line_skus: set[str] = set()
+        self._non_search_fallback: str = ""
         self.order_saved: dict[str, Any] | None = None
         self.support_saved: dict[str, Any] | None = None
         self.last_intent: str = "general"
@@ -407,6 +424,7 @@ class AgentToolExecutor:
 
         # Nếu khách hỏi đích danh số thứ tự ("1", "mẫu 1", "sản phẩm số 1") trên danh sách vừa gợi ý
         m_ord_q = _ORDINAL_SKU_RE.match(norm_q_raw)
+        ord_matched_pos: int | None = None
         if m_ord_q and not audience_raw and max_price is None and min_price is None:
             ord_idx = int(m_ord_q.group(1)) - 1
             last_list = self.session.get("last_products") or []
@@ -414,6 +432,7 @@ class AgentToolExecutor:
                 p_ord = self.by_sku.get(str(last_list[ord_idx]).upper())
                 if p_ord and str(p_ord["sku"]).upper() not in excluded:
                     preserve_last_products = True
+                    ord_matched_pos = ord_idx + 1
                     hits = [p_ord]
                     scored: list[tuple[float, dict[str, Any]]] = [(200.0, p_ord)]
                 else:
@@ -556,51 +575,103 @@ class AgentToolExecutor:
         items_out: list[dict[str, Any]] = []
         fact_lines: list[str] = []
         render_lines: list[str] = []
-        self.cards = []
-        for idx, p in enumerate(hits, 1):
-            price = int(p.get("retail_price") or 0)
-            orderable = price > 0 and is_online_product(p)
-            price_display = format_vnd(price) if price > 0 else "liên hệ báo giá"
-            promo_rule = get_sku_promo(p["sku"], self.promotions)
-            promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
-            notes = _sanitize_copy(str(p.get("notes") or "").strip())
-            items_out.append(
-                {
-                    "index": idx,
-                    "sku": p["sku"],
-                    "name": _sanitize_copy(p["name"]),
-                    "brand": p.get("brand") or "",
-                    "retail_price": price if price > 0 else None,
-                    "price_display": price_display,
-                    "orderable": orderable,
-                    "sales_channel": p.get("sales_channel") or "online",
-                    "target_users": p.get("target_users") or [],
-                    "promo": promo_label,
-                    "notes": notes,
-                }
-            )
-            self.cards.append(self._build_card(p))
-            line = f"{idx}. {_sanitize_copy(p['name'])}: {price_display}"
-            if promo_label:
-                full_line = f"{line} (Ưu đãi: {promo_label})"
+        if preserve_last_products:
+            if not self._turn_search_cards:
+                self.cards = []
+            for idx, p in enumerate(hits, 1):
+                pos_idx = ord_matched_pos if ord_matched_pos is not None else idx
+                price = int(p.get("retail_price") or 0)
+                orderable = price > 0 and is_online_product(p)
+                price_display = format_vnd(price) if price > 0 else "liên hệ báo giá"
+                promo_rule = get_sku_promo(p["sku"], self.promotions)
+                promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
+                notes = _sanitize_copy(str(p.get("notes") or "").strip())
+                items_out.append(
+                    {
+                        "index": pos_idx,
+                        "sku": p["sku"],
+                        "name": _sanitize_copy(p["name"]),
+                        "brand": p.get("brand") or "",
+                        "retail_price": price if price > 0 else None,
+                        "price_display": price_display,
+                        "orderable": orderable,
+                        "sales_channel": p.get("sales_channel") or "online",
+                        "target_users": p.get("target_users") or [],
+                        "promo": promo_label,
+                        "notes": notes,
+                    }
+                )
+                if not self._turn_search_cards:
+                    self.cards.append(self._build_card(p))
+                line = f"{pos_idx}. {_sanitize_copy(p['name'])}: {price_display}"
+                full_line = f"{line} (Ưu đãi: {promo_label})" if promo_label else line
                 fact_lines.append(full_line)
                 render_lines.append(full_line)
+            self.verified_facts.extend(fact_lines)
+            prod_render = (
+                "Dạ em gửi các mẫu phù hợp để anh/chị tham khảo ạ:\n"
+                + "\n".join(render_lines)
+                + "\n\nAnh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ/đặt hàng nhé!"
+            )
+            if self._non_search_fallback:
+                self.fallback_render = f"{prod_render}\n\n{self._non_search_fallback}"
             else:
-                fact_lines.append(line)
-                render_lines.append(line)
-
-        if not preserve_last_products:
-            self.session["last_products"] = [p["sku"] for p in hits]
-        self.verified_facts.extend(fact_lines)
-        prod_render = (
-            "Dạ em gửi các mẫu phù hợp để anh/chị tham khảo ạ:\n"
-            + "\n".join(render_lines)
-            + "\n\nAnh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ/đặt hàng nhé!"
-        )
-        if self.fallback_render and prod_render not in self.fallback_render:
-            self.fallback_render = f"{prod_render}\n\n{self.fallback_render}"
+                self.fallback_render = prod_render
         else:
-            self.fallback_render = prod_render
+            # Cộng dồn danh sách, cards & fallback_render theo đúng thứ tự xuôi 1..10 khi gọi nhiều search_products trong 1 lượt
+            for p in hits:
+                sku_raw = str(p["sku"]).strip()
+                sku_u = sku_raw.upper()
+                pos_idx: int | None
+                if sku_u in self._turn_search_skus_upper:
+                    pos_idx = self._turn_search_skus_upper.index(sku_u) + 1
+                elif len(self._turn_search_skus) < 10:
+                    self._turn_search_skus.append(sku_raw)
+                    self._turn_search_skus_upper.append(sku_u)
+                    self._turn_search_cards.append(self._build_card(p))
+                    pos_idx = len(self._turn_search_skus)
+                else:
+                    pos_idx = None
+                price = int(p.get("retail_price") or 0)
+                orderable = price > 0 and is_online_product(p)
+                price_display = format_vnd(price) if price > 0 else "liên hệ báo giá"
+                promo_rule = get_sku_promo(p["sku"], self.promotions)
+                promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
+                notes = _sanitize_copy(str(p.get("notes") or "").strip())
+                items_out.append(
+                    {
+                        "index": pos_idx,
+                        "sku": p["sku"],
+                        "name": _sanitize_copy(p["name"]),
+                        "brand": p.get("brand") or "",
+                        "retail_price": price if price > 0 else None,
+                        "price_display": price_display,
+                        "orderable": orderable,
+                        "sales_channel": p.get("sales_channel") or "online",
+                        "target_users": p.get("target_users") or [],
+                        "promo": promo_label,
+                        "notes": notes,
+                    }
+                )
+                prefix = f"{pos_idx}." if pos_idx is not None else "-"
+                line = f"{prefix} {_sanitize_copy(p['name'])}: {price_display}"
+                full_line = f"{line} (Ưu đãi: {promo_label})" if promo_label else line
+                fact_lines.append(full_line)
+                if sku_u not in self._turn_search_line_skus:
+                    self._turn_search_line_skus.add(sku_u)
+                    self._turn_search_lines.append(full_line)
+            self.cards = list(self._turn_search_cards)
+            self.session["last_products"] = list(self._turn_search_skus)
+            self.verified_facts.extend(fact_lines)
+            prod_render = (
+                "Dạ em gửi các mẫu phù hợp để anh/chị tham khảo ạ:\n"
+                + "\n".join(self._turn_search_lines)
+                + "\n\nAnh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ/đặt hàng nhé!"
+            )
+            if self._non_search_fallback:
+                self.fallback_render = f"{prod_render}\n\n{self._non_search_fallback}"
+            else:
+                self.fallback_render = prod_render
         return {"ok": True, "count": len(items_out), "products": items_out}
 
     def _parse_item_list(self, raw_items: Any) -> tuple[list[dict[str, Any]], list[str]]:
@@ -812,6 +883,11 @@ class AgentToolExecutor:
 
         facts_text = "\n".join(dedup_parts[:5])
         self.verified_facts.append(facts_text)
+        self._non_search_fallback = (
+            f"{self._non_search_fallback}\n\n{facts_text}"
+            if self._non_search_fallback and facts_text not in self._non_search_fallback
+            else facts_text
+        )
         if self.fallback_render and facts_text not in self.fallback_render:
             self.fallback_render = f"{self.fallback_render}\n\n{facts_text}"
         else:
@@ -824,50 +900,105 @@ class AgentToolExecutor:
         draft: dict[str, Any] = dict(order_state.get("draft_order") or {})
         invalid_fields: list[str] = []
 
-        # 1. Cập nhật sản phẩm
+        # 1. Cập nhật sản phẩm (hỗ trợ items_mode: replace | add | remove; kế thừa draft_cart khi chưa có draft.items)
+        items_mode = str(args.get("items_mode") or "replace").strip().lower()
+        if items_mode not in {"replace", "add", "remove"}:
+            items_mode = "replace"
         if "items" in args and args.get("items") is not None:
             parsed_items, errs = self._parse_item_list(args.get("items"))
             if errs:
                 invalid_fields.extend(errs)
             elif parsed_items:
-                draft["items"] = [{"sku": it["product"]["sku"], "qty": it["qty"]} for it in parsed_items]
+                seed_source = draft.get("items") or (
+                    order_state.get("draft_cart") if items_mode in {"add", "remove"} else []
+                )
+                existing_items = [
+                    {"sku": str(it["sku"]), "qty": int(it["qty"])}
+                    for it in (seed_source or [])
+                    if isinstance(it, dict) and it.get("sku") and int(it.get("qty") or 0) > 0
+                ]
+                if items_mode == "add":
+                    merged_map = {it["sku"].upper(): dict(it) for it in existing_items}
+                    order_keys = [it["sku"].upper() for it in existing_items]
+                    for it in parsed_items:
+                        sku_k = str(it["product"]["sku"]).upper()
+                        if sku_k in merged_map:
+                            merged_map[sku_k]["qty"] = min(999, int(merged_map[sku_k]["qty"]) + int(it["qty"]))
+                        else:
+                            merged_map[sku_k] = {"sku": it["product"]["sku"], "qty": int(it["qty"])}
+                            order_keys.append(sku_k)
+                    draft["items"] = [merged_map[k] for k in order_keys]
+                elif items_mode == "remove":
+                    if not existing_items:
+                        invalid_fields.append("Giỏ hàng hiện chưa có sản phẩm nào để bớt/xóa.")
+                    else:
+                        rem_map = {str(it["product"]["sku"]).upper(): int(it["qty"]) for it in parsed_items}
+                        matched_any = False
+                        updated_items: list[dict[str, Any]] = []
+                        for it in existing_items:
+                            sku_k = it["sku"].upper()
+                            if sku_k in rem_map:
+                                matched_any = True
+                                new_q = int(it["qty"]) - rem_map[sku_k]
+                                if new_q > 0:
+                                    updated_items.append({"sku": it["sku"], "qty": new_q})
+                            else:
+                                updated_items.append(it)
+                        if not matched_any:
+                            invalid_fields.append("Sản phẩm muốn bớt không có trong đơn nháp hiện tại.")
+                        else:
+                            draft["items"] = updated_items
+                            if not updated_items:
+                                order_state.pop("draft_cart", None)
+                else:
+                    draft["items"] = [{"sku": it["product"]["sku"], "qty": it["qty"]} for it in parsed_items]
         elif not draft.get("items") and order_state.get("draft_cart"):
             draft["items"] = list(order_state["draft_cart"])
 
-        # 2. Cập nhật tên người nhận
-        if args.get("customer_name") is not None:
-            cname = str(args.get("customer_name") or "").strip()
-            if cname:
-                if len(cname) < 2 or _is_placeholder_value(cname):
-                    draft.pop("customer_name", None)
-                    invalid_fields.append("Tên người nhận chưa hợp lệ (cần ghi rõ họ tên người nhận, không dùng đại từ chung).")
-                else:
-                    draft["customer_name"] = cname
+        compact_state = self.session.get("compact_state") or {}
+        hotline_digits = re.sub(r"\D+", "", str(self.identity.get("hotline") or ""))
+        if hotline_digits.startswith("84") and len(hotline_digits) == 11:
+            hotline_digits = "0" + hotline_digits[2:]
 
-        # 3. Cập nhật SĐT
-        if args.get("phone") is not None:
-            raw_phone = str(args.get("phone") or "").strip()
-            if raw_phone:
-                ok_phone, cleaned_phone = validate_vn_phone(raw_phone)
-                if ok_phone:
-                    draft["phone"] = cleaned_phone
-                else:
-                    draft.pop("phone", None)
-                    invalid_fields.append(f"Số điện thoại '{raw_phone}' chưa đúng 10 số di động Việt Nam.")
+        # 2. Cập nhật tên người nhận (chuỗi rỗng "" từ tool args vẫn cho phép tự điền từ compact_state)
+        raw_cname = _sanitize_user_field(str(args.get("customer_name") or ""), max_len=60)
+        if raw_cname:
+            if len(raw_cname) < 2 or _is_placeholder_value(raw_cname):
+                draft.pop("customer_name", None)
+                invalid_fields.append("Tên người nhận chưa hợp lệ (cần ghi rõ họ tên người nhận, không dùng đại từ chung).")
+            else:
+                draft["customer_name"] = raw_cname
+        elif not draft.get("customer_name") and compact_state.get("customer_name"):
+            early_name = _sanitize_user_field(str(compact_state.get("customer_name") or ""), max_len=60)
+            if len(early_name) >= 2 and not _is_placeholder_value(early_name):
+                draft["customer_name"] = early_name
+
+        # 3. Cập nhật SĐT (chặn nhập nhầm số Hotline công ty)
+        raw_phone = str(args.get("phone") or "").strip()
+        if raw_phone:
+            ok_phone, cleaned_phone = validate_vn_phone(raw_phone)
+            if ok_phone and (not hotline_digits or cleaned_phone != hotline_digits):
+                draft["phone"] = cleaned_phone
+            else:
+                draft.pop("phone", None)
+                invalid_fields.append(f"Số điện thoại '{raw_phone}' chưa đúng 10 số di động khách hàng hợp lệ.")
         elif not draft.get("phone") and self.known_customer_phone:
             ok_p, cleaned_p = validate_vn_phone(self.known_customer_phone)
-            if ok_p:
+            if ok_p and (not hotline_digits or cleaned_p != hotline_digits):
                 draft["phone"] = cleaned_p
 
-        # 4. Cập nhật địa chỉ
-        if args.get("address") is not None:
-            raw_addr = str(args.get("address") or "").strip()
-            if raw_addr:
-                if _is_question_like_address(raw_addr):
-                    draft.pop("address", None)
-                    invalid_fields.append("Địa chỉ giao hàng chưa rõ ràng (cần số nhà/đường, phường/xã, quận/huyện, tỉnh/TP).")
-                else:
-                    draft["address"] = raw_addr
+        # 4. Cập nhật địa chỉ (chuỗi rỗng "" vẫn cho phép tự điền từ compact_state)
+        raw_addr = _sanitize_user_field(str(args.get("address") or ""), max_len=160)
+        if raw_addr:
+            if _is_question_like_address(raw_addr):
+                draft.pop("address", None)
+                invalid_fields.append("Địa chỉ giao hàng chưa rõ ràng (cần số nhà/đường, phường/xã, quận/huyện, tỉnh/TP).")
+            else:
+                draft["address"] = raw_addr
+        elif not draft.get("address") and compact_state.get("address"):
+            early_addr = _sanitize_user_field(str(compact_state.get("address") or ""), max_len=160)
+            if early_addr and not _is_question_like_address(early_addr):
+                draft["address"] = early_addr
 
         # Kiểm tra đủ 4 trường bắt buộc
         missing: list[str] = []
@@ -941,7 +1072,15 @@ class AgentToolExecutor:
         order_state["active"] = True
         order_state["step"] = "xác nhận"
         order_state["customer_name"] = draft["customer_name"]
-        self.verified_facts.append(summary_text)
+        # Chỉ đưa dữ liệu tin cậy từ DB (sản phẩm, ưu đãi, tổng tiền, SĐT) vào verified_facts;
+        # KHÔNG đưa customer_name / address do khách gõ để chặn đầu độc Verifier!
+        trusted_summary_facts = (
+            "Sản phẩm đặt mua:\n"
+            + "\n".join(product_lines)
+            + f"\n- Tổng tiền hàng: {format_vnd(total_price)} (chưa gồm phí ship)"
+            + f"\n- SĐT: {draft['phone']}"
+        )
+        self.verified_facts.append(trusted_summary_facts)
         self.fallback_render = summary_text
 
         return {
@@ -963,13 +1102,22 @@ class AgentToolExecutor:
                 "error": "MUST_PRESENT_SUMMARY_FIRST",
                 "message": "Chưa có bảng tóm tắt đơn hợp lệ. Hãy gọi prepare_order_summary và gửi khách xác nhận trước.",
             }
-        # Chốt chặn cứng chống đơn ảo trong cùng 1 lượt tool-loop
+        # Chốt chặn cứng chống đơn ảo trong cùng 1 lượt tool-loop và khi bảng tóm tắt đã quá cũ (>=2 lượt xen giữa)
         summary_turn = int(draft.get("summary_turn_id") or 0)
         if summary_turn >= self.turn_id:
             return {
                 "ok": False,
                 "error": "MUST_PRESENT_SUMMARY_FIRST",
                 "message": "Không được gọi confirm_order trong cùng lượt với prepare_order_summary. Hãy gửi bảng tóm tắt để khách xác nhận ở lượt tiếp theo.",
+            }
+        if summary_turn > 0 and self.turn_id - summary_turn >= 3:
+            draft["awaiting_confirmation"] = False
+            draft.pop("summary_turn_id", None)
+            order_state["step"] = "đang điền"
+            return {
+                "ok": False,
+                "error": "SUMMARY_STALE_RECONFIRM",
+                "message": "Bảng tóm tắt đơn đã qua nhiều lượt trao đổi khác. Hãy gọi prepare_order_summary gửi lại bảng tóm tắt để khách xác nhận mới trước khi chốt.",
             }
 
         valid_cart_items, errs = self._parse_item_list(draft.get("items"))
@@ -1031,6 +1179,21 @@ class AgentToolExecutor:
             saved = self.db.create_order(order_payload)
 
         self.order_saved = saved
+        gifts = calc.get("promo_gifts") or []
+        if not self.dry_run:
+            order_state["last_order"] = {
+                "id": saved["id"],
+                "items": [
+                    {"sku": it["sku"], "name": _sanitize_copy(it["name"]), "qty": int(it["qty"])}
+                    for it in calc_items
+                ],
+                "promo_gifts": list(gifts),
+                "total_price": total_price,
+                "customer_name": cname,
+                "phone": cleaned_phone,
+                "address": addr,
+                "turn_id": self.turn_id,
+            }
         order_state.pop("draft_order", None)
         order_state.pop("draft_cart", None)
         order_state["active"] = False
@@ -1038,7 +1201,6 @@ class AgentToolExecutor:
         order_state["customer_name"] = cname
 
         brand = str(self.identity.get("brand_name") or "shop").strip()
-        gifts = calc.get("promo_gifts") or []
         gift_bit = f" (Ưu đãi kèm đơn: {'; '.join(gifts)})" if gifts else ""
         confirm_msg = (
             f"Dạ em đã tiếp nhận đơn hàng #{saved['id']} thành công "

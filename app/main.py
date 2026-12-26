@@ -47,6 +47,7 @@ from app.config import (
 from app.database import BUG_CATEGORIES, BUG_STATUSES, Database
 from app.debouncer import MessageDebouncer
 from app.engine import ChatEngine, format_compact_summary
+from app.guardrails import COMPACT_CHARS_PER_MSG
 from app.llm_client import (
     MAX_AGENT_REPLY_CHARS,
     MAX_LLM_REPLY_CHARS,
@@ -1537,7 +1538,7 @@ def _build_context_meter(session: dict[str, Any]) -> dict[str, Any]:
     threshold = settings.compact_after_messages
     active_messages = len(history)
     active_chars = sum(len(m.get("content") or "") for m in history)
-    char_limit = threshold * 200 if threshold > 0 else 0
+    char_limit = threshold * COMPACT_CHARS_PER_MSG if threshold > 0 else 0
     usage_pct = (
         min(100, round(max(active_messages / threshold, active_chars / char_limit) * 100))
         if threshold > 0

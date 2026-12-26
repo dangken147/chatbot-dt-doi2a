@@ -207,8 +207,8 @@ class Settings:
         self.vision_api_key: str = os.getenv("VISION_API_KEY", "").strip()
         self.llm_timeout_sec: float = _safe_float_env("LLM_TIMEOUT_SEC", 8.0, 1.0, 60.0)
         self.llm_cache_ttl_sec: int = _safe_int_env("LLM_CACHE_TTL_SEC", 300, 0, 3600)
-        self.compact_after_messages: int = _safe_int_env("COMPACT_AFTER_MESSAGES", 6, 0, 100)
-        self.compact_keep_recent: int = _safe_int_env("COMPACT_KEEP_RECENT", 4, 2, 50)
+        self.compact_after_messages: int = _safe_int_env("COMPACT_AFTER_MESSAGES", 10, 0, 100)
+        self.compact_keep_recent: int = _safe_int_env("COMPACT_KEEP_RECENT", 6, 2, 50)
 
         self.meta_verify_token: str = os.getenv("META_VERIFY_TOKEN", "").strip()
         self.meta_page_access_token: str = os.getenv(

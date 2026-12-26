@@ -5382,7 +5382,7 @@
           tone: sheetReady ? "ok" : (sheetPartial ? "warn" : "muted"),
           badge: sheetReady ? "Sheets sẵn sàng" : (sheetPartial ? "Thiếu credentials.json" : "Chưa nối Sheets"),
           lines: [
-            `Auto-Compact: sau ${s.COMPACT_AFTER_MESSAGES ?? 6} tin (giữ ${s.COMPACT_KEEP_RECENT ?? 4})`,
+            `Auto-Compact: sau ${s.COMPACT_AFTER_MESSAGES ?? 10} tin (giữ ${s.COMPACT_KEEP_RECENT ?? 6})`,
             `Sheet ID: ${s.GSHEET_ID ? s.GSHEET_ID : "Chưa đặt"}`,
             `Khóa JSON: ${s.GSHEET_CREDS_EXISTS ? (s.GSHEET_SERVICE_EMAIL || s.GSHEET_CREDS_PATH || "credentials.json") : "Thiếu " + (s.GSHEET_CREDS_PATH || "credentials.json")}`,
           ],
@@ -5507,8 +5507,8 @@
           : `<div class="hint">Chưa thấy tệp <strong>${esc(credsPath)}</strong>. Hãy đặt JSON Service Account của Google Cloud tại thư mục gốc dự án với đúng tên tệp, sau đó Share Google Sheet cho <code>client_email</code> của tệp với quyền Editor (Người chỉnh sửa).</div>`;
         fieldsHtml =
           `<div class="grid-2">` +
-            _textInputHtml("COMPACT_AFTER_MESSAGES", "setCompactAfter", "Tự nén sau (tin · 0 = tắt)", "6", "number", "4B: 6 · 7–14B: 10–12 · Lớn: 20+") +
-            _textInputHtml("COMPACT_KEEP_RECENT", "setCompactKeep", "Giữ gần nhất (tin)", "4", "number", "Mặc định 4 tin (2 lượt)") +
+            _textInputHtml("COMPACT_AFTER_MESSAGES", "setCompactAfter", "Tự nén sau (tin · 0 = tắt)", "10", "number", "Mặc định 10 tin (5 lượt) · 4B: 6 · Lớn: 16+") +
+            _textInputHtml("COMPACT_KEEP_RECENT", "setCompactKeep", "Giữ gần nhất (tin)", "6", "number", "Mặc định 6 tin (3 lượt)") +
           `</div>` +
           `<div class="section-divider"><h3>Google Sheets (Tùy chọn)</h3>` +
             _textInputHtml("GSHEET_ID", "setGsheetId", "Spreadsheet ID", "ID giữa /d/ và /edit (có thể dán nguyên link)") +
@@ -5591,8 +5591,8 @@
       const backupKey = String(s.LLM_BACKUP_API_KEY || "").trim();
       const upbaseUrl = String(s.UPBASE_BASE_URL || "").trim();
       const upbaseKey = String(s.UPBASE_API_KEY || "").trim();
-      const compactAfter = Number(s.COMPACT_AFTER_MESSAGES ?? 6);
-      const compactKeep = Number(s.COMPACT_KEEP_RECENT ?? 4);
+      const compactAfter = Number(s.COMPACT_AFTER_MESSAGES ?? 10);
+      const compactKeep = Number(s.COMPACT_KEEP_RECENT ?? 6);
 
       const openaiReady = Boolean(llmUrl && (llmKey || s.LLM_API_KEY_SET));
       const backupReady = Boolean(backupUrl && (backupKey || s.LLM_BACKUP_API_KEY_SET));

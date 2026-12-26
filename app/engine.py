@@ -156,7 +156,13 @@ class ChatEngine:
                 background_tasks=background_tasks,
             )
 
-    def _extract_known_phone(self, raw_text: str, history: list[dict[str, Any]], hotline: str = "") -> str:
+    def _extract_known_phone(
+        self,
+        raw_text: str,
+        history: list[dict[str, Any]],
+        hotline: str = "",
+        compact_state: dict[str, Any] | None = None,
+    ) -> str:
         hotline_digits = re.sub(r"\D+", "", hotline or "")
         for cand_msg in [raw_text] + [
             str(m.get("content") or "") for m in reversed(history) if m.get("role") == "user"
@@ -171,6 +177,13 @@ class ChatEngine:
                 digits = re.sub(r"\D+", "", raw_m)
                 if len(digits) == 10 and (not hotline_digits or digits != hotline_digits):
                     return digits
+        if isinstance(compact_state, dict) and compact_state.get("phone"):
+            c_digits = re.sub(r"\D+", "", str(compact_state.get("phone") or ""))
+            if (
+                re.fullmatch(r"0[35789]\d{8}", c_digits)
+                and (not hotline_digits or c_digits != hotline_digits)
+            ):
+                return c_digits
         return ""
 
     async def _handle_vision_turn(
@@ -324,7 +337,10 @@ class ChatEngine:
         session["compact_state"] = compact_state
 
         known_customer_phone = self._extract_known_phone(
-            raw_text, history, hotline=str(identity.get("hotline") or "")
+            raw_text,
+            history,
+            hotline=str(identity.get("hotline") or ""),
+            compact_state=compact_state,
         )
         proxy_signal = detect_proxy_order_signal(raw_text)
         pronoun_locked = bool(compact_state.get("_admin_pronoun_locked"))
@@ -361,12 +377,14 @@ class ChatEngine:
         cards: list[dict[str, Any]] = []
 
         if is_sticker and not raw_text and not clean_images:
+            order_state["turn_id"] = int(order_state.get("turn_id") or 0) + 1
             brand_part = f" {brand_name}" if brand_name else ""
             reply = f"Dạ em chào anh/chị ạ! Anh/chị cần em tư vấn sản phẩm{brand_part} hay đặt hàng cứ nhắn em hỗ trợ ngay nhé!"
             intent = "sticker_greeting"
             matched_level = "exact"
             mode_used = "deterministic_guardrail"
         elif clean_images:
+            order_state["turn_id"] = int(order_state.get("turn_id") or 0) + 1
             v_out = await self._handle_vision_turn(
                 img_src=clean_images[0],
                 text=raw_text,
@@ -436,6 +454,7 @@ class ChatEngine:
                 threshold=settings.compact_after_messages,
                 keep_recent=settings.compact_keep_recent,
                 known_skus=last_products,
+                hotline=str(identity.get("hotline") or ""),
             )
             self.db.save_session(
                 user_id,

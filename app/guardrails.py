@@ -89,26 +89,31 @@ def flatten_company_profile(profile: dict[str, Any]) -> list[tuple[str, str]]:
     return entries
 
 
+COMPACT_CHARS_PER_MSG = 450
+
+
 def compact_session_history(
     history: list[dict[str, str]],
     compact_state: dict[str, Any] | None,
     products: list[dict[str, Any]] | None = None,
-    threshold: int = 6,
-    keep_recent: int = 4,
+    threshold: int = 10,
+    keep_recent: int = 6,
     known_skus: list[str] | None = None,
+    hotline: str = "",
 ) -> tuple[list[dict[str, str]], dict[str, Any], bool]:
     """Deterministic Auto-Compact (0ms, 0 token LLM): nén tin cũ thành thẻ trạng thái cố định."""
     state = dict(compact_state or {})
     if threshold <= 0 or not history:
         return history, state, False
 
+    char_budget = threshold * COMPACT_CHARS_PER_MSG
     total_chars = sum(len(m.get("content") or "") for m in history)
-    if len(history) <= threshold and total_chars <= threshold * 200:
+    if len(history) <= threshold and total_chars <= char_budget:
         return history, state, False
 
     keep_n = max(2, min(keep_recent, threshold))
     if len(history) <= keep_n:
-        if total_chars > threshold * 200 and len(history) > 2:
+        if total_chars > char_budget and len(history) > 2:
             # Char-limit vẫn phải nén được kể cả khi keep_recent >= len(history).
             keep_n = max(2, len(history) - 2)
         else:
@@ -185,19 +190,79 @@ def compact_session_history(
                     audiences.append(label)
 
             # Loại bỏ cụm MST / mã số thuế (trên chuỗi đã bỏ dấu giữ dấu câu) trước khi quét SĐT di động Việt Nam
+            hotline_digits = re.sub(r"\D+", "", hotline or "")
+            if hotline_digits.startswith("84") and len(hotline_digits) == 11:
+                hotline_digits = "0" + hotline_digits[2:]
             phone_src = re.sub(
                 r"(?:mst|ma\s+so\s+thue|ma\s+thue|vat)\s*[:#\-]?\s*\d(?:[\s.\-]?\d){8,12}",
                 " ",
                 budget_norm,
                 flags=re.IGNORECASE,
             )
-            m_phone = re.search(r"(?<!\d)((?:\+?84|0)(?:[\s.\-]?\d){9})(?!\d)", phone_src)
-            if m_phone:
+            for m_phone in re.finditer(r"(?<!\d)((?:\+?84|0)(?:[\s.\-]?\d){9})(?!\d)", phone_src):
                 digits = re.sub(r"[\s.\-+]", "", m_phone.group(1))
                 if digits.startswith("84") and len(digits) == 11:
                     digits = "0" + digits[2:]
-                if len(digits) == 10 and digits[1] in {"3", "5", "7", "8", "9"}:
+                if (
+                    len(digits) == 10
+                    and digits[1] in {"3", "5", "7", "8", "9"}
+                    and (not hotline_digits or digits != hotline_digits)
+                ):
                     state["phone"] = digits
+
+            # Trích tên người nhận nếu khách chủ động giới thiệu rõ ràng trước khi vào luồng đặt đơn
+            m_name = re.search(
+                r"(?<!\w)(?:tên\s+(?:anh|chị|mình|tôi)\s+là|người\s+nhận\s+là|người\s+nhận\s*[:\-]|(?:anh|chị|mình|tôi)\s+tên(?:\s+là)?)\s*[:\-]?\s*([A-Za-zÀ-ỹ][A-Za-zÀ-ỹ\s]{1,42})",
+                raw,
+                flags=re.IGNORECASE,
+            )
+            if m_name and "?" not in raw[m_name.start() : m_name.end() + 2]:
+                cand_name = re.split(
+                    r"[,.;!?\n|\[\]<>]|\b(?:sđt|sdt|điện\s*thoại|địa\s*chỉ|ở|nhà|giao|muốn|cần|hỏi|đặt|mua|cho|có|nhé|nha|ạ)\b",
+                    m_name.group(1),
+                    maxsplit=1,
+                    flags=re.IGNORECASE,
+                )[0].strip()
+                cand_name = re.sub(r"\s+", " ", cand_name)
+                cand_norm = normalize_text(cand_name)
+                cand_words = cand_norm.split()
+                if (
+                    2 <= len(cand_name) <= 40
+                    and 1 <= len(cand_words) <= 5
+                    and not re.search(r"\d", cand_name)
+                    and cand_norm not in {"anh", "chi", "em", "minh", "toi", "khach", "ban", "la", "quy khach"}
+                    and not re.search(
+                        r"\b(?:gi|nao|sao|khong|ko|kh|duoc|kiem|hang|san\s+pham|shop|gia|the)\b",
+                        cand_norm,
+                    )
+                ):
+                    state["customer_name"] = cand_name
+
+            # Trích địa chỉ giao hàng nếu khách nêu rõ (dừng ở dấu chấm câu để không hỏng khi kèm câu hỏi phía sau)
+            m_addr = re.search(
+                r"(?<!\w)(?:địa\s*chỉ(?:\s+giao(?:\s+hàng)?)?|giao\s+(?:về|tới|đến)|nhà\s+(?:anh|chị|em|mình|tôi)\s+ở)\s*[:\-]?\s*([^\n.!?]{8,160})",
+                raw,
+                flags=re.IGNORECASE,
+            )
+            if m_addr:
+                tail_char = raw[m_addr.end() : m_addr.end() + 1]
+                cand_addr = re.split(
+                    r"[!?\n|\[\]<>]|\b(?:sđt|sdt|điện\s*thoại|nhé|ạ)\b|\bnha\s*$",
+                    m_addr.group(1),
+                    maxsplit=1,
+                    flags=re.IGNORECASE,
+                )[0].strip(" ,.;:-")
+                cand_addr = re.sub(r"\s+", " ", cand_addr)[:160]
+                addr_norm = normalize_text(cand_addr)
+                if (
+                    tail_char != "?"
+                    and len(cand_addr) >= 8
+                    and not re.search(
+                        r"\b(?:shop|ben\s+em|cong\s+ty|o\s+dau|bao\s+nhieu|gia\s+sao|phi\s+ship|khong|ko|kh|may\s+ngay|bao\s+lau|duoc\s+khong|co\s+lau|co\s+can|tan\s+nha|co\s+giao|co\s+ship)\b",
+                        addr_norm,
+                    )
+                ):
+                    state["address"] = cand_addr
 
     if audiences:
         state["audience"] = ", ".join(audiences)

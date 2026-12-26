@@ -28,7 +28,7 @@ from app.pricing import (
 from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 
 MAX_TOOL_ROUNDS = 4
-HISTORY_WINDOW_MESSAGES = 10
+HISTORY_WINDOW_MESSAGES = 12
 _MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 
 _PROMPT_INJECTION_RE = re.compile(
@@ -87,11 +87,17 @@ def _build_static_system_prompt(
         "QUY TẮC BẮT BUỘC:\n"
         "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách hỏi sản phẩm nổi bật/gợi ý SP để gửi tên SP cụ thể kèm giá (TUYỆT ĐỐI không tự liệt kê danh mục chay 1..5); gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận/KM chung.\n"
         "2. An toàn y tế & giá 0đ: TUYỆT ĐỐI không khẳng định sản phẩm chữa bệnh/trị bệnh/thay thuốc (nếu khách hỏi chữa tiểu đường, ung thư... hãy nói rõ đây là thực phẩm dinh dưỡng bổ trợ, không phải thuốc chữa bệnh). Nếu SP ghi 'liên hệ báo giá', tuyệt đối không nói 0đ.\n"
-        "3. Đặt đơn 2 bước: Mỗi khi khách muốn đặt hàng hoặc cung cấp/sửa bất kỳ thông tin đơn nào (dù chỉ mới nêu SP hay vừa sửa SĐT), LUÔN gọi prepare_order_summary ngay để lưu nháp và lấy bảng tóm tắt gửi khách kiểm tra (gồm SP, tên người nhận thực tế, SĐT 10 số, địa chỉ). CHỈ gọi confirm_order ở lượt SAU khi khách đã xem tóm tắt và nhắn xác nhận. Không gọi confirm_order cùng lượt với prepare_order_summary.\n"
+        "3. Đặt đơn 2 bước: Mỗi khi khách muốn đặt hàng hoặc cung cấp/sửa bất kỳ thông tin đơn nào (dù chỉ mới nêu SP hay vừa sửa SĐT), LUÔN gọi prepare_order_summary ngay để lưu nháp và lấy bảng tóm tắt gửi khách kiểm tra (gồm SP, tên người nhận thực tế, SĐT 10 số, địa chỉ; khi khách thêm/bớt món vào đơn nhiều món hãy truyền items_mode='add'/'remove' để không mất món cũ). CHỈ gọi confirm_order ở lượt SAU khi khách đã xem tóm tắt và nhắn xác nhận. Không gọi confirm_order cùng lượt với prepare_order_summary.\n"
         "4. Giao tiếp tự nhiên: Xưng 'em', ngắn gọn thân thiện như nhân viên bán hàng thật. Khi khách hỏi về mẫu đã gợi ý (vd 'mẫu nào phù hợp cho bé', 'mẫu số 1 hợp bé không'), hãy đọc trực tiếp thông tin 'đối tượng' & 'ưu đãi' trong [TRẠNG THÁI PHIÊN HIỆN TẠI] hoặc gọi search_products để trả lời thẳng, KHÔNG đẩy Hotline vô duyên. Câu hỏi vị ngon/trải nghiệm, nhu cầu chưa có dòng chuyên biệt (vd làm đẹp da) hay tâm sự ngoài lề nhẹ thì trả lời đồng cảm thẳng thắn theo dữ liệu. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
         "5. Chuyển nhân viên (escalate_to_human): Khi khách đòi gặp nhân viên, khiếu nại/vỡ hàng, hỏi mua sỉ/đại lý/tuyển dụng, bệnh lý đặc thù, hoặc lookup_knowledge trả found=false.\n"
         "6. Định dạng: Văn bản thuần (KHÔNG **, *, #, ```), KHÔNG dùng từ 'quy cách', KHÔNG nhắc tên tool/JSON, giữ đúng chính tả tên sản phẩm từ tool, luôn xưng 'em' và gọi khách theo đúng xưng hô phiên (tuyệt đối không gọi khách là 'bạn' hay xưng 'mình'), chỉ ghi mã SKU khi khách hỏi mã. Liệt kê >=2 SP theo dạng '1. Tên SP: Giá', '2. ...'."
     )
+
+
+def _sanitize_prompt_field(raw: Any, max_len: int = 160) -> str:
+    """Khử xuống dòng, khung ngoặc và ký tự phân tách trước khi nhúng dữ liệu khách vào system prompt."""
+    s = re.sub(r"[\r\n|\[\]<>]+", " ", str(raw or ""))
+    return re.sub(r"\s+", " ", s).strip()[:max_len]
 
 
 def _build_session_product_facts(
@@ -103,7 +109,7 @@ def _build_session_product_facts(
     last_prods = session.get("last_products") or []
     prompt_lines: list[str] = []
     fact_lines: list[str] = []
-    for idx, sku in enumerate(last_prods[:8], 1):
+    for idx, sku in enumerate(last_prods[:10], 1):
         p = products_by_sku.get(str(sku).upper())
         if not p:
             continue
@@ -120,11 +126,73 @@ def _build_session_product_facts(
     return prompt_lines, "\n".join(fact_lines)
 
 
+def _expire_stale_confirmation(order_state: dict[str, Any], current_turn_id: int) -> bool:
+    """Tự động hạ cờ awaiting_confirmation nếu khách đã rẽ nhánh >=2 lượt xen giữa kể từ bảng tóm tắt."""
+    draft = order_state.get("draft_order")
+    if not isinstance(draft, dict) or not draft.get("awaiting_confirmation"):
+        return False
+    summary_turn = int(draft.get("summary_turn_id") or 0)
+    if summary_turn > 0 and current_turn_id - summary_turn >= 3:
+        draft["awaiting_confirmation"] = False
+        draft.pop("summary_turn_id", None)
+        if order_state.get("step") == "xác nhận":
+            order_state["step"] = "đang điền"
+        return True
+    return False
+
+
+def _format_last_order_prompt(session: dict[str, Any]) -> str:
+    """Dựng dòng tóm tắt đơn vừa chốt (đã khử ký tự điều khiển) cho system prompt."""
+    last_order = (session.get("order_state") or {}).get("last_order")
+    if not isinstance(last_order, dict) or not last_order.get("id"):
+        return ""
+    items_desc = ", ".join(
+        f"{it.get('qty')} {it.get('name') or it.get('sku')}"
+        for it in (last_order.get("items") or [])
+        if isinstance(it, dict)
+    )
+    gifts = [str(g).strip() for g in (last_order.get("promo_gifts") or []) if str(g).strip()]
+    gift_bit = f" | Ưu đãi: {'; '.join(gifts)}" if gifts else ""
+    total_disp = format_vnd(int(last_order.get("total_price") or 0))
+    cname = _sanitize_prompt_field(last_order.get("customer_name"), 60)
+    addr = _sanitize_prompt_field(last_order.get("address"), 160)
+    phone = _sanitize_prompt_field(last_order.get("phone"), 20)
+    return (
+        f"Đơn hàng #{last_order['id']} | SP: {items_desc}{gift_bit} | "
+        f"Tổng tiền hàng: {total_disp} (chưa gồm phí ship) | "
+        f"Người nhận: {cname} | SĐT: {phone} | Địa chỉ: {addr}"
+    )
+
+
+def _build_last_order_verifier_facts(session: dict[str, Any], current_turn_id: int = 0) -> str:
+    """Chỉ trích trường DB tin cậy (id, SP, ưu đãi, tổng tiền, SĐT) trong cửa sổ 10 lượt cho Verifier — KHÔNG đưa tên/địa chỉ khách."""
+    last_order = (session.get("order_state") or {}).get("last_order")
+    if not isinstance(last_order, dict) or not last_order.get("id"):
+        return ""
+    lo_turn = int(last_order.get("turn_id") or 0)
+    if current_turn_id > 0 and lo_turn > 0 and (current_turn_id - lo_turn) > 10:
+        return ""
+    items_desc = ", ".join(
+        f"{it.get('qty')} {it.get('name') or it.get('sku')}"
+        for it in (last_order.get("items") or [])
+        if isinstance(it, dict)
+    )
+    gifts = [str(g).strip() for g in (last_order.get("promo_gifts") or []) if str(g).strip()]
+    gift_bit = f" | Ưu đãi: {'; '.join(gifts)}" if gifts else ""
+    total_disp = format_vnd(int(last_order.get("total_price") or 0))
+    phone = _sanitize_prompt_field(last_order.get("phone"), 20)
+    return (
+        f"Đơn hàng #{last_order['id']} | SP: {items_desc}{gift_bit} | "
+        f"Tổng tiền hàng: {total_disp} (chưa gồm phí ship) | SĐT: {phone}"
+    )
+
+
 def _build_dynamic_state_prompt(
     session: dict[str, Any],
     products_by_sku: dict[str, dict[str, Any]],
     known_customer_phone: str,
     promotions: dict[str, Any] | None = None,
+    current_turn_id: int = 0,
 ) -> str:
     compact = session.get("compact_state") or {}
     pronoun = str(compact.get("customer_pronoun") or FORMAL_NEUTRAL_PRONOUN).strip() or FORMAL_NEUTRAL_PRONOUN
@@ -136,41 +204,82 @@ def _build_dynamic_state_prompt(
         f"- Xưng hô với khách: gọi khách là '{pronoun}', xưng 'em'. {region_rule}",
     ]
     if known_customer_phone:
-        lines.append(f"- SĐT khách từng cung cấp trong phiên: {known_customer_phone}")
+        lines.append(f"- SĐT khách từng cung cấp trong phiên: {_sanitize_prompt_field(known_customer_phone, 20)}")
+
+    # Nạp ký ức ngữ cảnh đã nén (CHỈ cho prompt hiểu nhu cầu, KHÔNG đưa budget vào allowed_facts của Verifier)
+    mem_bits: list[str] = []
+    if compact.get("audience"):
+        mem_bits.append(f"Đối tượng từng nêu: {_sanitize_prompt_field(compact['audience'], 80)}")
+    if compact.get("budget"):
+        mem_bits.append(
+            f"Ngân sách từng nêu: {_sanitize_prompt_field(compact['budget'], 30)} "
+            "(chỉ dùng lọc tầm giá SP, không lặp lại con số ngân sách này trong câu trả lời)"
+        )
+    order_state = session.get("order_state") or {}
+    draft_order = order_state.get("draft_order")
+    draft_dict = draft_order if isinstance(draft_order, dict) else {}
+    if compact.get("customer_name") and not draft_dict.get("customer_name"):
+        mem_bits.append(f"Tên khách từng nêu: {_sanitize_prompt_field(compact['customer_name'], 60)}")
+    if compact.get("address") and not draft_dict.get("address"):
+        mem_bits.append(f"Địa chỉ khách từng nêu: {_sanitize_prompt_field(compact['address'], 160)}")
+    last_sku_set = {str(s).upper() for s in (session.get("last_products") or [])}
+    extra_skus = [str(s).upper() for s in (compact.get("skus") or []) if str(s).upper() not in last_sku_set]
+    if extra_skus:
+        mem_bits.append(f"SKU từng quan tâm trước đó: {', '.join(extra_skus[:3])}")
+    if mem_bits:
+        lines.append("- Ký ức hội thoại trước đó: " + " | ".join(mem_bits))
 
     numbered, _ = _build_session_product_facts(session, products_by_sku, promotions)
     if numbered:
         lines.append("- Danh sách sản phẩm vừa gợi ý (khách nhắn số 1, 2... là chọn theo thứ tự này):")
         lines.extend(numbered)
 
-    order_state = session.get("order_state") or {}
     draft_cart = order_state.get("draft_cart") or []
     if draft_cart:
         cart_txt = ", ".join(f"{it.get('sku')} x {it.get('qty')}" for it in draft_cart if isinstance(it, dict))
         if cart_txt:
             lines.append(f"- Giỏ hàng tạm: {cart_txt}")
 
-    draft_order = order_state.get("draft_order")
     if isinstance(draft_order, dict) and draft_order:
         items_txt = ", ".join(
             f"{it.get('sku')} x {it.get('qty')}"
             for it in (draft_order.get("items") or [])
             if isinstance(it, dict)
         )
+        d_name = _sanitize_prompt_field(draft_order.get("customer_name"), 60) or "chưa có"
+        d_phone = _sanitize_prompt_field(draft_order.get("phone"), 20) or "chưa có"
+        d_addr = _sanitize_prompt_field(draft_order.get("address"), 160) or "chưa có"
         lines.append(
             "- Đơn hàng nháp đang mở: "
             f"SP=[{items_txt or 'chưa có'}], "
-            f"Tên=[{draft_order.get('customer_name') or 'chưa có'}], "
-            f"SĐT=[{draft_order.get('phone') or 'chưa có'}], "
-            f"Địa chỉ=[{draft_order.get('address') or 'chưa có'}], "
+            f"Tên=[{d_name}], "
+            f"SĐT=[{d_phone}], "
+            f"Địa chỉ=[{d_addr}], "
             f"Đang chờ khách xác nhận={bool(draft_order.get('awaiting_confirmation'))}"
         )
         if draft_order.get("awaiting_confirmation"):
-            lines.append(
-                "- CHỈ THỊ QUAN TRỌNG: Khách ĐÃ XEM bảng tóm tắt ở lượt trước. "
-                "Nếu tin nhắn này khách đồng ý/xác nhận/chốt ('xác nhận', 'ok chốt', 'chốt đơn', 'đồng ý'...), "
-                "hãy gọi NGAY confirm_order (KHÔNG gọi lại prepare_order_summary). Chỉ gọi prepare_order_summary nếu khách muốn sửa thông tin."
-            )
+            summary_turn = int(draft_order.get("summary_turn_id") or 0)
+            if current_turn_id > 0 and summary_turn > 0 and current_turn_id - summary_turn >= 2:
+                lines.append(
+                    "- CHỈ THỊ QUAN TRỌNG: Khách đã xem bảng tóm tắt nhưng vừa trao đổi xen giữa. "
+                    "CHỈ gọi confirm_order nếu khách nói RÕ ý xác nhận chốt đơn ('xác nhận', 'chốt đơn', 'đặt luôn'); "
+                    "KHÔNG gọi confirm_order nếu khách chỉ nhắn 'ok' / 'dạ' cho câu trả lời phụ."
+                )
+            else:
+                lines.append(
+                    "- CHỈ THỊ QUAN TRỌNG: Khách ĐÃ XEM bảng tóm tắt ở lượt trước. "
+                    "Nếu tin nhắn này khách đồng ý/xác nhận/chốt ('xác nhận', 'ok chốt', 'chốt đơn', 'đồng ý'...), "
+                    "hãy gọi NGAY confirm_order (KHÔNG gọi lại prepare_order_summary). Chỉ gọi prepare_order_summary nếu khách muốn sửa thông tin."
+                )
+
+    last_order_txt = _format_last_order_prompt(session)
+    if last_order_txt:
+        lo_id = (order_state.get("last_order") or {}).get("id")
+        lines.append(f"- Đơn hàng vừa chốt gần nhất (chỉ đọc): {last_order_txt}")
+        lines.append(
+            f"- Lưu ý hậu đơn: Chỉ dùng thông tin đơn #{lo_id} để trả lời khi khách hỏi lại mã/tổng tiền; "
+            f"nếu khách yêu cầu sửa địa chỉ/SĐT hoặc hủy đơn #{lo_id}, hãy gọi NGAY escalate_to_human kèm rõ mã đơn #{lo_id}."
+        )
     return "\n".join(lines)
 
 
@@ -421,6 +530,7 @@ class AgentCore:
     ) -> dict[str, Any]:
         order_state = session.setdefault("order_state", {})
         turn_id = int(order_state.get("turn_id") or 1)
+        _expire_stale_confirmation(order_state, turn_id)
 
         # Pre-Guard 0ms: Chặn Prompt Injection / ép đổi giá ác ý trước khi tốn token
         if _is_prompt_injection(raw_text):
@@ -489,7 +599,11 @@ class AgentCore:
 
         static_sys = _build_static_system_prompt(identity, products)
         dynamic_sys = _build_dynamic_state_prompt(
-            session, executor.by_sku, known_customer_phone, promotions=promotions
+            session,
+            executor.by_sku,
+            known_customer_phone,
+            promotions=promotions,
+            current_turn_id=turn_id,
         )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": static_sys},
@@ -601,9 +715,22 @@ class AgentCore:
                 )
 
         # Chống ảo giác hành động (1): Tự báo "đã chốt đơn / mã đơn giả" mà CHƯA gọi confirm_order
+        # (Miễn trừ khi khách đang tra cứu lại last_order đã chốt thật trong DB và không có draft_order đang mở)
         norm_final = normalize_text(final_reply)
-        draft_now = (session.get("order_state") or {}).get("draft_order")
-        fake_confirm = bool("confirm_order" not in tool_calls_log and _FAKE_ORDER_CONFIRM_RE.search(norm_final))
+        cur_order_state = session.get("order_state") or {}
+        draft_now = cur_order_state.get("draft_order")
+        last_order_now = cur_order_state.get("last_order")
+        is_valid_post_order_recall = bool(
+            not draft_now
+            and isinstance(last_order_now, dict)
+            and int(last_order_now.get("id") or 0) > 0
+            and f"#{last_order_now['id']}" in final_reply
+        )
+        fake_confirm = bool(
+            "confirm_order" not in tool_calls_log
+            and not is_valid_post_order_recall
+            and _FAKE_ORDER_CONFIRM_RE.search(norm_final)
+        )
         hollow_deferral = bool(not tool_calls_log and len(final_reply) <= 180 and _HOLLOW_DEFERRAL_RE.search(norm_final))
         if (fake_confirm or hollow_deferral) and (deadline - time.perf_counter()) > 1.2:
             nudge = (
@@ -660,7 +787,17 @@ class AgentCore:
                 elif retry_res.get("content"):
                     final_reply = str(retry_res["content"]).strip()
         # Bảo vệ cuối cùng: nếu vẫn tự nói "đã chốt đơn" mà chưa lưu đơn thật -> thay bằng fallback an toàn
-        if "confirm_order" not in tool_calls_log and _FAKE_ORDER_CONFIRM_RE.search(normalize_text(final_reply)):
+        is_valid_recall_after = bool(
+            not draft_now
+            and isinstance(last_order_now, dict)
+            and int(last_order_now.get("id") or 0) > 0
+            and f"#{last_order_now['id']}" in final_reply
+        )
+        if (
+            "confirm_order" not in tool_calls_log
+            and not is_valid_recall_after
+            and _FAKE_ORDER_CONFIRM_RE.search(normalize_text(final_reply))
+        ):
             if isinstance(draft_now, dict) and draft_now.get("summary_text"):
                 final_reply = str(draft_now["summary_text"])
             else:
@@ -680,9 +817,12 @@ class AgentCore:
             and not any(mk in normalize_text(str(m.get("content") or "")) for mk in _POISONED_FALLBACK_MARKERS)
         )
         _, session_product_facts = _build_session_product_facts(session, executor.by_sku, promotions)
+        last_order_facts = _build_last_order_verifier_facts(session, current_turn_id=turn_id)
         allowed_parts = list(executor.verified_facts)
         if session_product_facts:
             allowed_parts.append(session_product_facts)
+        if last_order_facts:
+            allowed_parts.append(last_order_facts)
         if prior_assistant_facts:
             allowed_parts.append(prior_assistant_facts)
         allowed_facts = "\n".join(allowed_parts)
@@ -747,9 +887,11 @@ class AgentCore:
                                 }
                             )
                         _, refreshed_session_facts = _build_session_product_facts(session, executor.by_sku, promotions)
+                        refreshed_last_order_facts = _build_last_order_verifier_facts(session, current_turn_id=turn_id)
                         allowed_facts = "\n".join(
                             list(executor.verified_facts)
                             + ([refreshed_session_facts] if refreshed_session_facts else [])
+                            + ([refreshed_last_order_facts] if refreshed_last_order_facts else [])
                             + ([prior_assistant_facts] if prior_assistant_facts else [])
                         )
                         if (deadline - time.perf_counter()) > 1.0:
