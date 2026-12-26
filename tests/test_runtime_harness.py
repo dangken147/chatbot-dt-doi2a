@@ -664,3 +664,204 @@ def test_agent_l2_cache_auto_invalidates_on_price_promo_policy_image_and_skips_s
     assert r_esc2["mode_used"] != "agent_l2_cache"
     assert llm_calls["n"] > calls_after_esc1
 
+
+def test_review_important1_429_rate_limit_does_not_trigger_half_open_4s_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _configure_fpt_primary_groq_backup(monkeypatch)
+    fpt_key = ("https://token-api.fpt.ai/v1", "Qwen4-35B-A3B")
+    fpt_timeouts: list[float] = []
+    fpt_state = {"fail_429": True}
+
+    async def fake_llm(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        if "token-api.fpt.ai" in base_url:
+            fpt_timeouts.append(float(timeout_sec))
+            if fpt_state["fail_429"]:
+                return {"ok": False, "content": "", "tool_calls": [], "model": model, "status_code": 429, "error": "rate_limited", "retry_after": 3.0}
+            return {"ok": True, "content": "Dạ ok!", "tool_calls": [], "model": model, "status_code": 200, "error": None}
+        return {"ok": True, "content": "Dạ Groq backup!", "tool_calls": [], "model": model, "status_code": 200, "error": None}
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", fake_llm)
+    core = AgentCore()
+
+    # Transient 429 on FPT -> falls back to Groq for 3s
+    res1, fb1 = asyncio.run(core._call_with_failover([{"role": "user", "content": "hi"}], None, deadline=time.perf_counter() + 18.0))
+    assert res1["ok"] is True and fb1 is True
+
+    # Expire 429 cooldown -> must return straight to "closed" (NOT "half_open") with full timeout > 4.5s!
+    agent_core._MODEL_COOLDOWN_UNTIL[fpt_key] = time.monotonic() - 1.0
+    st = {s["model"]: s for s in agent_core.get_agent_circuit_status()}["Qwen4-35B-A3B"]
+    assert st["state"] == "closed", f"429 expiry must not enter half_open, got {st}"
+    assert st["consecutive_failures"] == 0
+
+    fpt_state["fail_429"] = False
+    res2, fb2 = asyncio.run(core._call_with_failover([{"role": "user", "content": "hi"}], None, deadline=time.perf_counter() + 18.0))
+    assert res2["ok"] is True and fb2 is False
+    assert fpt_timeouts[-1] > 4.5, f"Post-429 call must keep normal timeout (>4.5s), got {fpt_timeouts[-1]}"
+
+
+def test_review_important2_half_open_single_flight_routes_concurrent_turns_to_backup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _configure_fpt_primary_groq_backup(monkeypatch)
+    fpt_key = ("https://token-api.fpt.ai/v1", "Qwen4-35B-A3B")
+    fpt_calls = {"n": 0}
+
+    async def fake_llm(messages, tools, *, model, timeout_sec, base_url="", api_key="", **kw):
+        if "token-api.fpt.ai" in base_url:
+            fpt_calls["n"] += 1
+            await asyncio.sleep(0.05)
+            return {"ok": False, "content": "", "tool_calls": [], "model": model, "status_code": None, "error": "timeout"}
+        return {"ok": True, "content": "Dạ Groq backup!", "tool_calls": [], "model": model, "status_code": 200, "error": None}
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", fake_llm)
+    core = AgentCore()
+
+    # Initial outage -> consecutive_failures=1, open 60s
+    asyncio.run(core._call_with_failover([{"role": "user", "content": "hi"}], None, deadline=time.perf_counter() + 18.0))
+    assert fpt_calls["n"] == 1
+    agent_core._MODEL_COOLDOWN_UNTIL[fpt_key] = time.monotonic() - 1.0
+
+    # Two concurrent turns during half_open -> ONLY 1 probes FPT, the other goes straight to backup!
+    async def run_two():
+        return await asyncio.gather(
+            core._call_with_failover([{"role": "user", "content": "a"}], None, deadline=time.perf_counter() + 18.0),
+            core._call_with_failover([{"role": "user", "content": "b"}], None, deadline=time.perf_counter() + 18.0),
+        )
+
+    out = asyncio.run(run_two())
+    assert all(r["ok"] for r, _ in out)
+    assert fpt_calls["n"] == 2, f"Expected single half_open probe (total 2 FPT calls), got {fpt_calls['n']}"
+    st = {s["model"]: s for s in agent_core.get_agent_circuit_status()}["Qwen4-35B-A3B"]
+    assert st["consecutive_failures"] == 2, f"Must escalate to rung 2 (180s), not jump to 3 (600s): {st}"
+
+
+def test_review_important3_offline_wholesale_and_policy_take_priority_over_exact_sku(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_core.settings, "llm_mode", "offline")
+    db = _setup_db(tmp_path)
+    identity = {"brand_name": "DT Food — DT Group", "hotline": "0833 83 11 83"}
+    profile = {"lien_he": {"hotline": "0833 83 11 83", "pkd_si": "0833.41.6868"}}
+    policies_cfg = {
+        "policies": {
+            "doi_tra": {"enabled": False, "title": "Đổi trả & Hoàn tiền", "content": "7 ngày"},
+        }
+    }
+    core = AgentCore()
+
+    # Exact SKU + wholesale -> PKD 0833.41.6868, NOT retail 41.000đ
+    s1 = db.get_session("u_sku_si")
+    s1.setdefault("order_state", {})["turn_id"] = 1
+    r1 = asyncio.run(
+        core.run_turn(
+            raw_text="cho anh xem giá sỉ KN-YDP70",
+            user_id="u_sku_si",
+            channel="messenger",
+            session=s1,
+            db=db,
+            identity=identity,
+            company_profile=profile,
+            promotions={"sku_promos": []},
+            policies_cfg=policies_cfg,
+            products=db.get_all_products(),
+            qa_list=db.get_all_qa(),
+        )
+    )
+    assert r1["matched_level"] == "offline_wholesale_pkd"
+    assert "0833.41.6868" in r1["reply"]
+
+    # Exact SKU + disabled doi_tra -> policy_doi_tra handoff, NOT retail 50.000đ
+    s2 = db.get_session("u_sku_pol")
+    s2.setdefault("order_state", {})["turn_id"] = 1
+    r2 = asyncio.run(
+        core.run_turn(
+            raw_text="Hũ DT-YKD70 bị lỗi có đổi trả không?",
+            user_id="u_sku_pol",
+            channel="messenger",
+            session=s2,
+            db=db,
+            identity=identity,
+            company_profile=profile,
+            promotions={"sku_promos": []},
+            policies_cfg=policies_cfg,
+            products=db.get_all_products(),
+            qa_list=db.get_all_qa(),
+        )
+    )
+    assert r2["intent"] == "policy_doi_tra"
+    assert r2["matched_level"] == "offline_policy"
+    assert "50.000đ" not in r2["reply"]
+
+
+def test_review_important4_offline_disabled_van_chuyen_uses_shipping_note_not_dt58_qa(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_core.settings, "llm_mode", "offline")
+    db = _setup_db(tmp_path)
+    db.upsert_qa(
+        {
+            "id": "DT58",
+            "category": "chinh_sach_dai_ly",
+            "question": "Chính sách vận chuyển giao hàng đại lý",
+            "exact_keywords": "phi ship|giao hang|van chuyen",
+            "answer": "Hệ thống phân phối cam kết chất lượng 100% và miễn phí giao đại lý.",
+            "is_trap": 0,
+        }
+    )
+    identity = {"brand_name": "DT Food — DT Group", "hotline": "0833 83 11 83"}
+    policies_cfg = {
+        "policies": {
+            "van_chuyen": {"enabled": False, "title": "Vận chuyển & Giao hàng", "content": ""},
+        }
+    }
+    core = AgentCore()
+    s1 = db.get_session("u_ship_off")
+    s1.setdefault("order_state", {})["turn_id"] = 1
+    r1 = asyncio.run(
+        core.run_turn(
+            raw_text="Phí ship giao hàng bao lâu vậy em?",
+            user_id="u_ship_off",
+            channel="messenger",
+            session=s1,
+            db=db,
+            identity=identity,
+            company_profile={},
+            promotions={"sku_promos": [], "shipping_policy": {"enabled": True, "note": "Phí ship tính theo khu vực và ĐVVC."}},
+            policies_cfg=policies_cfg,
+            products=db.get_all_products(),
+            qa_list=db.get_all_qa(),
+        )
+    )
+    assert r1["intent"] == "policy_van_chuyen"
+    assert r1["matched_level"] == "offline_policy"
+    assert "cam kết chất lượng 100%" not in r1["reply"].lower()
+    assert "khu vực" in r1["reply"].lower()
+
+
+def test_review_important5_phone_masking_and_l2_guard_handle_plus84_11digit_and_split_tail() -> None:
+    samples = {
+        "p1": "+84905123456",
+        "p2": "84905123456",
+        "p3": "(+84) 905 123 456",
+        "p4": "0905 1234 56",
+        "p5": "02838123456",
+        "phone": "+84 905 123 456",
+        "hotline": "Gọi 0833 83 11 83 hoặc PKD 0833.41.6868",
+    }
+    masked = database._mask_trace_phones(samples)
+    for key in ("p1", "p2", "p3", "p4", "phone"):
+        assert "905123456" not in masked[key].replace(" ", "")
+        assert "090****456" in masked[key], f"Expected masked {key}, got {masked[key]}"
+    assert "02838123456" not in masked["p5"]
+    assert "028****456" in masked["p5"]
+    # Public company hotlines remain intact
+    assert "0833 83 11 83" in masked["hotline"]
+    assert "0833.41.6868" in masked["hotline"]
+
+    # L2 cache guard rejects messages containing +84 / 11-digit / split-tail phones
+    empty_sess: dict[str, Any] = {"history": [], "last_products": [], "order_state": {}, "compact_state": {}}
+    assert agent_core._is_agent_turn_cacheable("Gửi giúp anh số +84905123456 nhé", empty_sess, "", False) is False
+    assert agent_core._is_agent_turn_cacheable("Số bàn công ty anh 02838123456", empty_sess, "", False) is False
+    assert agent_core._is_agent_turn_cacheable("SĐT anh là 0905 1234 56", empty_sess, "", False) is False
+

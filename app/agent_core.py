@@ -12,9 +12,11 @@ from urllib.parse import urlparse
 
 from app.agent_tools import AGENT_TOOL_SCHEMAS, AgentToolExecutor, _sanitize_copy
 from app.config import settings
-from app.database import Database, _mask_trace_phones
+from app.database import Database, _contains_customer_phone, _mask_trace_phones
 from app.guardrails import (
+    _POLICY_RULES,
     detect_policy_query,
+    format_shipping_reply,
     is_b2b_partnership_inquiry,
     is_wholesale_context,
 )
@@ -46,6 +48,13 @@ _EMPTY_RESPONSE_COOLDOWN_SEC = 15.0
 _AUTH_NOTFOUND_COOLDOWN_SEC = 300.0
 _MODEL_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 _MODEL_CIRCUIT_META: dict[tuple[str, str], dict[str, Any]] = {}
+_HALF_OPEN_IN_FLIGHT: set[tuple[str, str]] = set()
+_OFFLINE_SHIPPING_CUES: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        list(next((cues for key, cues in _POLICY_RULES if key == "van_chuyen"), ()))
+        + ["freeship", "free ship", "ship cod", "ship toan quoc", "giao hang"]
+    )
+)
 _AGENT_L2_CACHE: OrderedDict[tuple[Any, ...], tuple[float, dict[str, Any]]] = OrderedDict()
 _AGENT_L2_MAX_SIZE = 256
 _AGENT_DATA_GEN = 0
@@ -101,7 +110,7 @@ def _is_agent_turn_cacheable(
         return False
     if _L2_UNSAFE_TURN_RE.search(norm):
         return False
-    if re.search(r"0\d{9}", re.sub(r"[\s.-]+", "", raw_text)):
+    if _contains_customer_phone(raw_text):
         return False
     return True
 
@@ -218,6 +227,7 @@ def clear_agent_cooldowns() -> None:
     """Xóa trạng thái Circuit-Breaker và cooldown trong RAM khi reload cấu hình hoặc Admin bấm Reset."""
     _MODEL_COOLDOWN_UNTIL.clear()
     _MODEL_CIRCUIT_META.clear()
+    _HALF_OPEN_IN_FLIGHT.clear()
 
 
 def _build_configured_candidates() -> list[tuple[str, str, str, float, bool]]:
@@ -278,9 +288,9 @@ def _compute_circuit_state(cd_key: tuple[str, str], now: float) -> tuple[str, fl
     meta = _MODEL_CIRCUIT_META.get(cd_key) or {}
     failures = int(meta.get("consecutive_failures") or 0)
     if until > now:
-        return "open", round(until - now, 1), max(1, failures)
-    if failures > 0 or cd_key in _MODEL_COOLDOWN_UNTIL:
-        return "half_open", 0.0, max(1, failures)
+        return "open", round(until - now, 1), failures
+    if failures > 0:
+        return "half_open", 0.0, failures
     return "closed", 0.0, 0
 
 
@@ -696,28 +706,7 @@ def _minimal_offline_fallback(
             "tool_calls_log": ["get_product_images"],
         })
 
-    # 2. Tra trực tiếp theo đúng mã SKU có trong câu hỏi
-    raw_upper = raw_text.upper()
-    for p in products:
-        sku = str(p.get("sku") or "").strip().upper()
-        if sku and re.search(rf"(?<![A-Z0-9]){re.escape(sku)}(?![A-Z0-9])", raw_upper):
-            price = int(p.get("retail_price") or 0)
-            ptxt = format_vnd(price) if price > 0 else "liên hệ báo giá"
-            promo = get_sku_promo(sku, executor.promotions)
-            promo_bit = f" Hiện có ưu đãi: {format_sku_promo_label(promo, p['name'])}." if promo else ""
-            reply = f"Dạ {_sanitize_copy(p['name'])} có giá niêm yết {ptxt}.{promo_bit} Anh/chị cần đặt mua hay xem thêm thông tin cứ nhắn em hoặc gọi Hotline {hotline} nhé!"
-            return _with_trace({
-                "reply": reply,
-                "intent": "product_price_recommend",
-                "matched_level": "offline_exact_sku",
-                "mode_used": "offline_minimal",
-                "cards": [executor._build_card(p, include_image=True)],
-                "order_saved": None,
-                "support_saved": None,
-                "tool_calls_log": [],
-            })
-
-    # 2b. Khách hỏi giá sỉ / chiết khấu đại lý -> định tuyến thẳng Phòng Kinh Doanh (PKD) + tạo support ticket
+    # 2. Khách hỏi giá sỉ / chiết khấu đại lý (ưu tiên trước exact SKU) -> PKD + tạo support ticket
     if norm and (is_wholesale_context(norm) or is_b2b_partnership_inquiry(norm)):
         esc_res = executor.execute(
             "escalate_to_human",
@@ -734,7 +723,7 @@ def _minimal_offline_fallback(
             "tool_calls_log": ["escalate_to_human"],
         })
 
-    # 2c. Chính sách cửa hàng (bật -> trích nội dung; tắt -> handoff gọn, KHÔNG rơi xuống Q&A tránh rò DT58)
+    # 2b. Chính sách cửa hàng (ưu tiên trước exact SKU & Q&A để tránh báo giá lẻ nhầm hoặc rò DT58)
     if norm:
         pol = detect_policy_query(raw_text, norm, executor.policies_cfg, identity)
         if pol:
@@ -758,6 +747,40 @@ def _minimal_offline_fallback(
                     "support_saved": None,
                     "tool_calls_log": [],
                 })
+        # Thẻ van_chuyen tắt khiến detect_policy_query trả None -> dùng shipping_policy.note / handoff sạch, không rơi sang Q&A
+        if any(re.search(rf"\b{re.escape(cue)}\b", norm) for cue in _OFFLINE_SHIPPING_CUES):
+            ship_reply = _sanitize_copy(format_shipping_reply(executor.promotions, hotline))
+            return _with_trace({
+                "reply": ship_reply,
+                "intent": "policy_van_chuyen",
+                "matched_level": "offline_policy",
+                "mode_used": "offline_minimal",
+                "cards": [],
+                "order_saved": None,
+                "support_saved": None,
+                "tool_calls_log": [],
+            })
+
+    # 2c. Tra trực tiếp theo đúng mã SKU có trong câu hỏi (giá bán lẻ)
+    raw_upper = raw_text.upper()
+    for p in products:
+        sku = str(p.get("sku") or "").strip().upper()
+        if sku and re.search(rf"(?<![A-Z0-9]){re.escape(sku)}(?![A-Z0-9])", raw_upper):
+            price = int(p.get("retail_price") or 0)
+            ptxt = format_vnd(price) if price > 0 else "liên hệ báo giá"
+            promo = get_sku_promo(sku, executor.promotions)
+            promo_bit = f" Hiện có ưu đãi: {format_sku_promo_label(promo, p['name'])}." if promo else ""
+            reply = f"Dạ {_sanitize_copy(p['name'])} có giá niêm yết {ptxt}.{promo_bit} Anh/chị cần đặt mua hay xem thêm thông tin cứ nhắn em hoặc gọi Hotline {hotline} nhé!"
+            return _with_trace({
+                "reply": reply,
+                "intent": "product_price_recommend",
+                "matched_level": "offline_exact_sku",
+                "mode_used": "offline_minimal",
+                "cards": [executor._build_card(p, include_image=True)],
+                "order_saved": None,
+                "support_saved": None,
+                "tool_calls_log": [],
+            })
 
     # 3. Tra khớp trực tiếp exact_keywords trong kho Q&A (bỏ câu bẫy)
     if norm:
@@ -826,6 +849,7 @@ class AgentCore:
                 for c in candidates
                 if _MODEL_COOLDOWN_UNTIL.get((c[0], c[2]), 0.0) <= now
                 and (c[0], c[2]) not in failed_set
+                and (c[0], c[2]) not in _HALF_OPEN_IN_FLIGHT
             ]
             ordered = (
                 ready + [c for c in candidates if c not in ready]
@@ -833,6 +857,7 @@ class AgentCore:
                 else sorted(
                     candidates,
                     key=lambda c: (
+                        (c[0], c[2]) in _HALF_OPEN_IN_FLIGHT,
                         _MODEL_COOLDOWN_UNTIL.get((c[0], c[2]), 0.0),
                         (c[0], c[2]) in failed_set,
                     ),
@@ -846,9 +871,11 @@ class AgentCore:
                     all_rate_limited = False
                     break
                 cd_key = (base_url, model_name)
+                has_more = idx_c < len(ordered) - 1
+                if cd_key in _HALF_OPEN_IN_FLIGHT and has_more:
+                    continue
                 cb_state, _, _ = _compute_circuit_state(cd_key, time.monotonic())
                 is_probe = cb_state == "half_open"
-                has_more = idx_c < len(ordered) - 1
                 call_timeout = (
                     min(max_t, max(1.5, rem - 2.0))
                     if has_more and rem > 2.2
@@ -856,75 +883,79 @@ class AgentCore:
                 )
                 if is_probe:
                     call_timeout = min(call_timeout, _HALF_OPEN_PROBE_TIMEOUT_SEC)
+                    _HALF_OPEN_IN_FLIGHT.add(cd_key)
 
                 t_call = time.perf_counter()
-                res = await call_openai_with_tools(
-                    messages=messages,
-                    tools=tools,
-                    model=model_name,
-                    timeout_sec=call_timeout,
-                    max_tokens=512,
-                    temperature=temperature,
-                    base_url=base_url,
-                    api_key=api_key,
-                )
-                call_ms = int((time.perf_counter() - t_call) * 1000)
-                meta = _MODEL_CIRCUIT_META.setdefault(
-                    cd_key,
-                    {"consecutive_failures": 0, "total_calls": 0, "total_failovers": 0, "last_error": "", "last_latency_ms": 0},
-                )
-                meta["total_calls"] = int(meta.get("total_calls") or 0) + 1
-                meta["last_latency_ms"] = call_ms
-                if trace_attempts is not None and len(trace_attempts) < 8:
-                    trace_attempts.append(
-                        {
-                            "model": model_name,
-                            "host": (urlparse(base_url).hostname or ""),
-                            "round": int(round_num),
-                            "ok": bool(res.get("ok")),
-                            "error": str(res.get("error") or ""),
-                            "ms": call_ms,
-                            "fallback": bool(is_fb),
-                            "probe": is_probe,
-                        }
+                try:
+                    res = await call_openai_with_tools(
+                        messages=messages,
+                        tools=tools,
+                        model=model_name,
+                        timeout_sec=call_timeout,
+                        max_tokens=512,
+                        temperature=temperature,
+                        base_url=base_url,
+                        api_key=api_key,
                     )
-                if res.get("ok"):
-                    _MODEL_COOLDOWN_UNTIL.pop(cd_key, None)
-                    meta["consecutive_failures"] = 0
-                    meta["last_error"] = ""
-                    return res, is_fb
-                last_res = res
-                if failed_in_turn is not None:
-                    failed_in_turn.add(cd_key)
-                err = str(res.get("error") or "")
-                status = res.get("status_code")
-                meta["last_error"] = err
-                meta["total_failovers"] = int(meta.get("total_failovers") or 0) + 1
-                if err == "rate_limited":
-                    ra = res.get("retry_after")
-                    cd = min(max(float(ra or 5.0), 2.0), 15.0)
-                    meta["consecutive_failures"] = max(1, int(meta.get("consecutive_failures") or 0))
-                    _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + cd
-                else:
-                    all_rate_limited = False
-                    if err == "empty_response":
-                        meta["consecutive_failures"] = int(meta.get("consecutive_failures") or 0) + 1
-                        _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + _EMPTY_RESPONSE_COOLDOWN_SEC
-                    elif (
-                        err in ("timeout", "network_error")
-                        or (isinstance(status, int) and status >= 500)
-                        or err.startswith("http_5")
-                    ):
-                        failures = int(meta.get("consecutive_failures") or 0) + 1
-                        meta["consecutive_failures"] = failures
-                        ladder_cd = _OUTAGE_BACKOFF_LADDER[min(failures - 1, len(_OUTAGE_BACKOFF_LADDER) - 1)]
-                        _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + ladder_cd
-                    elif (
-                        (isinstance(status, int) and status in (401, 403, 404))
-                        or err in ("http_401", "http_403", "http_404")
-                    ):
-                        meta["consecutive_failures"] = int(meta.get("consecutive_failures") or 0) + 1
-                        _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + _AUTH_NOTFOUND_COOLDOWN_SEC
+                    call_ms = int((time.perf_counter() - t_call) * 1000)
+                    meta = _MODEL_CIRCUIT_META.setdefault(
+                        cd_key,
+                        {"consecutive_failures": 0, "total_calls": 0, "total_failovers": 0, "last_error": "", "last_latency_ms": 0},
+                    )
+                    meta["total_calls"] = int(meta.get("total_calls") or 0) + 1
+                    meta["last_latency_ms"] = call_ms
+                    if trace_attempts is not None and len(trace_attempts) < 8:
+                        trace_attempts.append(
+                            {
+                                "model": model_name,
+                                "host": (urlparse(base_url).hostname or ""),
+                                "round": int(round_num),
+                                "ok": bool(res.get("ok")),
+                                "error": str(res.get("error") or ""),
+                                "ms": call_ms,
+                                "fallback": bool(is_fb),
+                                "probe": is_probe,
+                            }
+                        )
+                    if res.get("ok"):
+                        _MODEL_COOLDOWN_UNTIL.pop(cd_key, None)
+                        meta["consecutive_failures"] = 0
+                        meta["last_error"] = ""
+                        return res, is_fb
+                    last_res = res
+                    if failed_in_turn is not None:
+                        failed_in_turn.add(cd_key)
+                    err = str(res.get("error") or "")
+                    status = res.get("status_code")
+                    meta["last_error"] = err
+                    meta["total_failovers"] = int(meta.get("total_failovers") or 0) + 1
+                    if err == "rate_limited":
+                        ra = res.get("retry_after")
+                        cd = min(max(float(ra or 5.0), 2.0), 15.0)
+                        _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + cd
+                    else:
+                        all_rate_limited = False
+                        if err == "empty_response":
+                            meta["consecutive_failures"] = int(meta.get("consecutive_failures") or 0) + 1
+                            _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + _EMPTY_RESPONSE_COOLDOWN_SEC
+                        elif (
+                            err in ("timeout", "network_error")
+                            or (isinstance(status, int) and status >= 500)
+                            or err.startswith("http_5")
+                        ):
+                            failures = int(meta.get("consecutive_failures") or 0) + 1
+                            meta["consecutive_failures"] = failures
+                            ladder_cd = _OUTAGE_BACKOFF_LADDER[min(failures - 1, len(_OUTAGE_BACKOFF_LADDER) - 1)]
+                            _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + ladder_cd
+                        elif (
+                            (isinstance(status, int) and status in (401, 403, 404))
+                            or err in ("http_401", "http_403", "http_404")
+                        ):
+                            meta["consecutive_failures"] = int(meta.get("consecutive_failures") or 0) + 1
+                            _MODEL_COOLDOWN_UNTIL[cd_key] = time.monotonic() + _AUTH_NOTFOUND_COOLDOWN_SEC
+                finally:
+                    if is_probe:
+                        _HALF_OPEN_IN_FLIGHT.discard(cd_key)
 
             if attempt == 0 and all_rate_limited and candidates and (deadline - time.perf_counter()) > 2.2:
                 await asyncio.sleep(1.5)

@@ -123,22 +123,48 @@ def _slim_image_cards(cards: list[dict[str, Any]] | None) -> list[dict[str, str]
 
 
 _TRACE_MAX_BYTES = 4096
-_TRACE_PHONE_RE = re.compile(r"(?<!\d)(0\d{2})(?:[\s.-]?\d){4}[\s.-]?(\d{3})(?!\d)")
+_TRACE_PHONE_RE = re.compile(
+    r"(?<!\d)(?:\(\s*\+?84\s*\)|\+?84|0)(?:[\s.-]?\d){8,10}(?!\d)"
+)
 _TRACE_PUBLIC_HOTLINES = {"0833831183", "0833416868"}
+
+
+def _normalize_vn_phone_digits(raw: str) -> str:
+    digits = re.sub(r"\D+", "", raw or "")
+    if digits.startswith("840") and len(digits) == 12:
+        return "0" + digits[3:]
+    if digits.startswith("84") and len(digits) in (11, 12):
+        return "0" + digits[2:]
+    return digits
+
+
+def _contains_customer_phone(text: str) -> bool:
+    """Phát hiện SĐT khách Việt Nam (0xxx / +84 / 84 / 10-11 số, trừ hotline công khai)."""
+    for match in _TRACE_PHONE_RE.finditer(text or ""):
+        norm_d = _normalize_vn_phone_digits(match.group(0))
+        if (
+            len(norm_d) in (10, 11)
+            and norm_d.startswith("0")
+            and norm_d not in _TRACE_PUBLIC_HOTLINES
+        ):
+            return True
+    return False
 
 
 def _mask_trace_phone_str(text: str) -> str:
     def _sub(match: re.Match[str]) -> str:
-        digits = re.sub(r"\D+", "", match.group(0))
-        if digits in _TRACE_PUBLIC_HOTLINES:
+        norm_d = _normalize_vn_phone_digits(match.group(0))
+        if norm_d in _TRACE_PUBLIC_HOTLINES:
             return match.group(0)
-        return f"{match.group(1)}****{match.group(2)}"
+        if len(norm_d) in (10, 11) and norm_d.startswith("0"):
+            return f"{norm_d[:3]}****{norm_d[-3:]}"
+        return match.group(0)
 
     return _TRACE_PHONE_RE.sub(_sub, text)
 
 
 def _mask_trace_phones(obj: Any) -> Any:
-    """Che SĐT khách 10 số (090****456) đệ quy trong trace trước khi lưu SQLite/export."""
+    """Che SĐT khách (0xxx / +84 / 10-11 số -> 090****456) đệ quy trong trace trước khi lưu SQLite/export."""
     if isinstance(obj, str):
         return _mask_trace_phone_str(obj)
     if isinstance(obj, list):
@@ -148,9 +174,13 @@ def _mask_trace_phones(obj: Any) -> Any:
         for k, v in obj.items():
             ks = str(k)
             if isinstance(v, str) and any(tok in ks.lower() for tok in ("phone", "sdt", "tel")):
-                digits = re.sub(r"\D+", "", v)
-                if len(digits) == 10 and digits.startswith("0") and digits not in _TRACE_PUBLIC_HOTLINES:
-                    out[ks] = f"{digits[:3]}****{digits[-3:]}"
+                norm_d = _normalize_vn_phone_digits(v)
+                if (
+                    len(norm_d) in (10, 11)
+                    and norm_d.startswith("0")
+                    and norm_d not in _TRACE_PUBLIC_HOTLINES
+                ):
+                    out[ks] = f"{norm_d[:3]}****{norm_d[-3:]}"
                     continue
             out[ks] = _mask_trace_phones(v)
         return out
