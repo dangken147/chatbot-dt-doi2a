@@ -974,6 +974,108 @@
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
+    .msg-product-images {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 9px;
+    }
+    .msg-product-image-card {
+      width: min(170px, 46%);
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface-2);
+      color: inherit;
+      text-decoration: none;
+      display: block;
+    }
+    .msg-product-image-card img {
+      display: block;
+      width: 100%;
+      height: 145px;
+      object-fit: contain;
+      background: #fff;
+    }
+    .msg-product-image-caption {
+      padding: 6px 8px;
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .sku-thumb-cell {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .sku-thumb {
+      width: 44px;
+      height: 44px;
+      object-fit: contain;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: #fff;
+      display: block;
+    }
+    .sku-thumb-empty {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 72px;
+      height: 32px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px dashed var(--warn-border, #e5b869);
+      background: var(--warn-soft, #fff8eb);
+      color: var(--warn, #9a6700);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sku-thumb-empty:hover {
+      filter: brightness(0.97);
+    }
+    .sku-notes-clamp {
+      max-width: 260px;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      white-space: pre-line;
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .sku-img-editor {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface-2);
+    }
+    .sku-img-preview {
+      width: 68px;
+      height: 68px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex-shrink: 0;
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+      padding: 4px;
+    }
+    .sku-img-preview img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
     .msg-user {
       align-self: flex-end;
       background: var(--fb);
@@ -2644,20 +2746,27 @@
               <option value="online">Bán online</option>
               <option value="offline_only">Chỉ bán offline</option>
             </select>
+            <select id="skuImageFilter" aria-label="Lọc theo trạng thái ảnh" onchange="state.skuPage=1;renderSkuTable()">
+              <option value="all">Tất cả ảnh</option>
+              <option value="has">Đã có ảnh</option>
+              <option value="missing">Chưa có ảnh</option>
+            </select>
           </div>
           <span class="badge badge-muted" id="skuResultCount">0 SKU</span>
         </div>
 
+        <input type="file" id="skuQuickImgInput" accept="image/jpeg,image/png,image/webp" hidden />
         <div class="table-wrap table-scroll" tabindex="0" role="region" aria-label="Bảng sản phẩm SKU">
           <table>
             <thead>
               <tr>
+                <th style="width:92px;">Ảnh</th>
                 <th>SKU</th>
                 <th>Sản phẩm</th>
                 <th>Nhóm</th>
                 <th>Giá lẻ</th>
                 <th>Ghi chú</th>
-                <th style="width:76px;"></th>
+                <th style="width:96px;"></th>
               </tr>
             </thead>
             <tbody id="skuTbody"></tbody>
@@ -3545,6 +3654,20 @@
     <div class="field">
       <label for="mSkuTargets">Đối tượng (cách bằng dấu phẩy)</label>
       <input type="text" id="mSkuTargets" />
+    </div>
+    <div class="field">
+      <label>Ảnh sản phẩm (gửi cho khách trong chat)</label>
+      <div class="sku-img-editor">
+        <div class="sku-img-preview" id="mSkuImgPreview">Chưa có ảnh</div>
+        <div style="min-width:0; flex:1;">
+          <div id="mSkuImgStatus" class="hint" style="margin:0 0 8px;">Chưa có ảnh — hỗ trợ JPEG, PNG, WebP (tối đa 4 MB).</div>
+          <input type="file" id="mSkuImgFile" accept="image/jpeg,image/png,image/webp" hidden />
+          <div class="btn-row" style="gap:8px;">
+            <button type="button" class="btn btn-sm" id="btnSkuImgUpload" onclick="triggerModalSkuImageUpload()">Tải / Thay ảnh</button>
+            <button type="button" class="btn btn-sm btn-danger" id="btnSkuImgDelete" onclick="deleteModalSkuImage()" hidden>Xóa ảnh tùy chỉnh</button>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="field">
       <label for="mSkuNotes">Ghi chú / Đặc điểm sản phẩm</label>
@@ -4458,10 +4581,13 @@
       const q = document.getElementById("skuSearch").value.trim().toLowerCase();
       const cat = document.getElementById("skuCatFilter").value;
       const ch = document.getElementById("skuChannelFilter")?.value || "all";
+      const imgF = document.getElementById("skuImageFilter")?.value || "all";
       const rows = state.skus.filter(p => {
         if (cat !== "all" && p.category !== cat) return false;
         const pCh = p.sales_channel || "online";
         if (ch !== "all" && pCh !== ch) return false;
+        if (imgF === "has" && !p.has_image) return false;
+        if (imgF === "missing" && p.has_image) return false;
         if (!q) return true;
         return (
           p.sku.toLowerCase().includes(q) ||
@@ -4472,7 +4598,9 @@
           (p.synonyms || []).join(" ").toLowerCase().includes(q)
         );
       });
-      document.getElementById("skuResultCount").textContent = `${rows.length} / ${state.skus.length} SKU`;
+      const missingCount = state.skus.filter(x => !x.has_image).length;
+      document.getElementById("skuResultCount").textContent =
+        `${rows.length} / ${state.skus.length} SKU` + (missingCount ? ` · Thiếu ảnh: ${missingCount}` : "");
       const pageSize = state.skuPageSize;
       const totalPages = pageSize > 0 ? Math.max(1, Math.ceil(rows.length / pageSize)) : 1;
       state.skuPage = Math.min(Math.max(1, state.skuPage), totalPages);
@@ -4485,23 +4613,114 @@
         const priceHtml = isOffline && Number(p.retail_price || 0) === 0
           ? '<span class="badge badge-warn">Chỉ bán offline</span>'
           : `<strong>${fmtVnd(p.retail_price)}</strong>`;
+        const safeImgUrl = (p.image_url && String(p.image_url).startsWith("/product-images/")) ? p.image_url : "";
+        const imgCell = safeImgUrl
+          ? `<div class="sku-thumb-cell"><a href="${esc(safeImgUrl)}" target="_blank" rel="noopener noreferrer" title="Xem ảnh ${esc(p.sku)}"><img class="sku-thumb" src="${esc(safeImgUrl)}" alt="${esc(p.name)}" loading="lazy" /></a></div>`
+          : `<button type="button" class="sku-thumb-empty" data-sku-action="upload-image" data-sku="${esc(p.sku)}" title="Tải ảnh lên cho ${esc(p.sku)}">Chưa có ảnh</button>`;
         return `
         <tr>
+          <td data-label="Ảnh">${imgCell}</td>
           <td data-label="SKU" style="white-space:nowrap;"><strong>${esc(p.sku)}</strong>${isOffline ? '<div style="margin-top:3px;"><span class="badge badge-warn">Offline</span></div>' : ""}${p.barcode ? `<div class="hint" style="margin:2px 0 0;">${esc(p.barcode)}</div>` : ""}</td>
           <td data-label="Sản phẩm">${esc(p.name)}<div class="hint" style="margin:2px 0 0;">${esc(p.brand || "")}</div></td>
           <td data-label="Nhóm"><span class="badge badge-muted">${esc(p.category || "—")}</span></td>
           <td data-label="Giá lẻ" style="white-space:nowrap;">${priceHtml}</td>
-          <td data-label="Ghi chú" style="max-width:250px;">${esc(p.notes || "—")}</td>
+          <td data-label="Ghi chú"><div class="sku-notes-clamp" title="${esc(p.notes || "")}">${esc(p.notes || "—")}</div></td>
           <td data-label="Thao tác">
             <div class="row-actions">
+              <button type="button" class="btn btn-icon btn-sm btn-ghost" data-sku-action="upload-image" data-sku="${esc(p.sku)}" title="Tải / thay ảnh ${esc(p.sku)}" aria-label="Tải ảnh ${esc(p.sku)}"><svg class="ic"><use href="#i-upload"/></svg></button>
               <button type="button" class="btn btn-icon btn-sm btn-ghost" data-sku-action="edit" data-sku="${esc(p.sku)}" title="Sửa" aria-label="Sửa ${esc(p.sku)}">${IC.edit}</button>
               <button type="button" class="btn btn-icon btn-sm btn-danger" data-sku-action="delete" data-sku="${esc(p.sku)}" title="Xóa" aria-label="Xóa ${esc(p.sku)}">${IC.trash}</button>
             </div>
           </td>
         </tr>
       `;
-      }).join("") || '<tr><td colspan="6" class="empty-cell">Chưa có SKU nào.</td></tr>';
+      }).join("") || '<tr><td colspan="7" class="empty-cell">Chưa có SKU nào.</td></tr>';
     }
+
+    function _renderSkuModalImage(p) {
+      const preview = document.getElementById("mSkuImgPreview");
+      const status = document.getElementById("mSkuImgStatus");
+      const btnUp = document.getElementById("btnSkuImgUpload");
+      const btnDel = document.getElementById("btnSkuImgDelete");
+      if (!preview || !status || !btnUp || !btnDel) return;
+      if (!p) {
+        preview.textContent = "Lưu SKU trước";
+        status.textContent = "Lưu mã SKU mới trước rồi tải ảnh đại diện.";
+        btnUp.disabled = true;
+        btnDel.hidden = true;
+        return;
+      }
+      btnUp.disabled = false;
+      const safeUrl = (p.image_url && String(p.image_url).startsWith("/product-images/")) ? p.image_url : "";
+      if (safeUrl) {
+        preview.innerHTML = `<img src="${esc(safeUrl)}" alt="${esc(p.name)}" />`;
+        status.textContent = p.has_custom_image
+          ? "Đang dùng ảnh tải riêng cho SKU này."
+          : "Đang dùng ảnh mặc định từ gói ảnh sản phẩm.";
+      } else {
+        preview.textContent = "Chưa có ảnh";
+        status.textContent = "SKU này chưa có ảnh — bấm Tải / Thay ảnh (JPEG, PNG, WebP <= 4 MB).";
+      }
+      btnDel.hidden = !p.has_custom_image;
+    }
+
+    let _quickUploadSku = "";
+    function triggerQuickSkuImageUpload(sku) {
+      const inp = document.getElementById("skuQuickImgInput");
+      if (!inp || !sku) return;
+      _quickUploadSku = sku;
+      inp.value = "";
+      inp.click();
+    }
+
+    function triggerModalSkuImageUpload() {
+      const inp = document.getElementById("mSkuImgFile");
+      if (!inp || !state.editingSku) return;
+      inp.value = "";
+      inp.click();
+    }
+
+    async function uploadSkuImage(sku, file) {
+      if (!sku || !file) return;
+      const form = new FormData();
+      form.append("image", file, file.name || "product-image");
+      try {
+        await api(`/api/products/${encodeURIComponent(sku)}/image`, { method: "POST", body: form });
+        await loadSkus();
+        if (state.editingSku === sku) {
+          const updated = state.skus.find(x => x.sku === sku);
+          _renderSkuModalImage(updated || null);
+        }
+        toast(`Đã cập nhật ảnh cho ${sku}.`);
+      } catch (e) {
+        toast("Lỗi tải ảnh: " + e.message);
+      }
+    }
+
+    async function deleteModalSkuImage() {
+      const sku = state.editingSku;
+      if (!sku) return;
+      try {
+        await api(`/api/products/${encodeURIComponent(sku)}/image`, { method: "DELETE" });
+        await loadSkus();
+        const updated = state.skus.find(x => x.sku === sku);
+        _renderSkuModalImage(updated || null);
+        toast(`Đã xóa ảnh tùy chỉnh của ${sku}.`);
+      } catch (e) {
+        toast("Lỗi xóa ảnh: " + e.message);
+      }
+    }
+
+    document.getElementById("skuQuickImgInput")?.addEventListener("change", async ev => {
+      const file = ev.target.files?.[0];
+      const sku = _quickUploadSku;
+      _quickUploadSku = "";
+      if (file && sku) await uploadSkuImage(sku, file);
+    });
+    document.getElementById("mSkuImgFile")?.addEventListener("change", async ev => {
+      const file = ev.target.files?.[0];
+      if (file && state.editingSku) await uploadSkuImage(state.editingSku, file);
+    });
 
     function openSkuModal(sku = null) {
       state.editingSku = sku;
@@ -4520,6 +4739,7 @@
       document.getElementById("mSkuSynonyms").value = p ? (p.synonyms || []).join(", ") : "";
       document.getElementById("mSkuTargets").value = p ? (p.target_users || []).join(", ") : "";
       document.getElementById("mSkuNotes").value = p ? p.notes : "";
+      _renderSkuModalImage(p);
       const dlg = document.getElementById("skuModal");
       if (!dlg.open) dlg.showModal();
       document.getElementById(p ? "mSkuName" : "mSkuCode").focus();
@@ -6054,6 +6274,21 @@
       window.open(url, "_blank", "noopener");
     }
 
+    function renderProductImagesHtml(cards) {
+      const items = (Array.isArray(cards) ? cards : [])
+        .filter(c => c && typeof c.image_url === "string" && c.image_url.startsWith("/product-images/"))
+        .slice(0, 3);
+      if (!items.length) return "";
+      const cardsHtml = items.map(card => {
+        const label = `${card.name || card.sku || "Sản phẩm"}${card.price_formatted ? ` · ${card.price_formatted}` : ""}`;
+        return `<a class="msg-product-image-card" href="${esc(card.image_url)}" target="_blank" rel="noopener noreferrer">` +
+          `<img src="${esc(card.image_url)}" alt="${esc(card.name || "Ảnh sản phẩm")}" loading="lazy" />` +
+          `<div class="msg-product-image-caption">${esc(label)}</div>` +
+        `</a>`;
+      }).join("");
+      return `<div class="msg-product-images">${cardsHtml}</div>`;
+    }
+
     function renderChatMessageHtml(m) {
       const imagePrefix = "[Khách gửi hình ảnh]";
       const hasImage = m.role === "user" && String(m.message || "").startsWith(imagePrefix);
@@ -6067,9 +6302,11 @@
             : `<button type="button" class="msg-bug-btn" data-report-msg="${m.id}">Báo lỗi</button>`)
         : "";
       const msgClass = `msg ${m.role === "user" ? "msg-user" : m.role === "agent" ? "msg-agent" : "msg-bot"}${m.role === "assistant" && bugId ? " is-reported-msg" : ""}`;
+      const productImagesHtml = m.role === "assistant" ? renderProductImagesHtml(m.cards) : "";
       return `<div class="${msgClass}" data-msg-id="${m.id}">` +
         (hasImage ? '<div class="msg-attachment-badge" aria-label="Tin nhắn có ảnh đính kèm">Ảnh đính kèm</div>' : "") +
         (messageText ? `<div class="msg-body">${esc(messageText)}</div>` : "") +
+        productImagesHtml +
         `<div class="msg-meta"><span>${metaText}</span>${bugBtn}</div>` +
       `</div>`;
     }
@@ -7902,7 +8139,8 @@
       const btn = ev.target.closest("[data-sku-action]");
       if (!btn) return;
       const sku = btn.dataset.sku;
-      if (btn.dataset.skuAction === "edit") openSkuModal(sku);
+      if (btn.dataset.skuAction === "upload-image") triggerQuickSkuImageUpload(sku);
+      else if (btn.dataset.skuAction === "edit") openSkuModal(sku);
       else if (btn.dataset.skuAction === "delete") deleteSku(sku);
     });
     document.getElementById("regSessionsTbody")?.addEventListener("change", ev => {

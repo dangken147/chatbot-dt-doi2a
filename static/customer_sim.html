@@ -19,6 +19,10 @@
     .msg.user { align-self: flex-end; background: #1877f2; color: white; border-bottom-right-radius: 4px; }
     .msg.other { align-self: flex-start; background: white; border: 1px solid #dce3ea; border-bottom-left-radius: 4px; }
     .msg.agent { background: #e4f4f1; border-color: #b8dfd7; }
+    .msg-product-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+    .msg-product-image-card { width: min(170px, 46%); overflow: hidden; border: 1px solid #dce3ea; border-radius: 9px; background: #f8fafc; color: inherit; text-decoration: none; display: block; }
+    .msg-product-image-card img { display: block; width: 100%; height: 140px; object-fit: contain; background: #fff; }
+    .msg-product-image-caption { padding: 6px 8px; font-size: 12px; line-height: 1.35; }
     .meta { margin-top: 5px; font-size: 11px; opacity: .72; }
     .composer { display: flex; gap: 9px; padding: 12px; border-top: 1px solid #e4e9ef; }
     input { min-width: 0; flex: 1; border: 1px solid #d5dde6; border-radius: 10px; padding: 11px 13px; font: inherit; outline: none; }
@@ -64,7 +68,39 @@
       const isAgent = message.role === "agent";
       const card = document.createElement("div");
       card.className = `msg ${isUser ? "user" : "other"}${isAgent ? " agent" : ""}`;
-      card.innerHTML = `<div>${escapeHtml(message.message)}</div><div class="meta">${isUser ? "Bạn" : isAgent ? "Nhân viên" : "DT Food"} · ${escapeHtml(message.created_at || "")}</div>`;
+      const bodyEl = document.createElement("div");
+      bodyEl.textContent = String(message.message ?? "");
+      card.appendChild(bodyEl);
+      if (message.role === "assistant" && Array.isArray(message.cards)) {
+        const imgs = message.cards
+          .filter(c => c && typeof c.image_url === "string" && c.image_url.startsWith("/product-images/"))
+          .slice(0, 3);
+        if (imgs.length) {
+          const gallery = document.createElement("div");
+          gallery.className = "msg-product-images";
+          for (const item of imgs) {
+            const link = document.createElement("a");
+            link.className = "msg-product-image-card";
+            link.href = item.image_url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            const img = document.createElement("img");
+            img.src = item.image_url;
+            img.alt = item.name || "Ảnh sản phẩm";
+            img.loading = "lazy";
+            const cap = document.createElement("div");
+            cap.className = "msg-product-image-caption";
+            cap.textContent = `${item.name || item.sku || "Sản phẩm"}${item.price_formatted ? ` · ${item.price_formatted}` : ""}`;
+            link.append(img, cap);
+            gallery.appendChild(link);
+          }
+          card.appendChild(gallery);
+        }
+      }
+      const metaEl = document.createElement("div");
+      metaEl.className = "meta";
+      metaEl.textContent = `${isUser ? "Bạn" : isAgent ? "Nhân viên" : "DT Food"} · ${message.created_at || ""}`;
+      card.appendChild(metaEl);
       messagesEl.appendChild(card);
     }
     function updateMode(mode) {
