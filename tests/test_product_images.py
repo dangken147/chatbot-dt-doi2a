@@ -355,3 +355,202 @@ def test_chat_messages_cards_json_migration_persistence_and_malformed_safety(ima
     assert built[0]["image_url"].startswith("/product-images/KN-YDP70?v=")
     assert built[0]["price_formatted"] == "41.000đ"
     assert built[0]["price_display"] == "41.000đ"
+
+
+def test_search_products_image_policy_and_notes_verifier_facts(image_env):
+    from app.agent_tools import AGENT_TOOL_SCHEMAS, AgentToolExecutor
+    from app.llm_client import verify_agent_reply
+
+    _, temp_db, _, _, _ = image_env
+    products = temp_db.get_all_products()
+
+    assert any(s["function"]["name"] == "get_product_images" for s in AGENT_TOOL_SCHEMAS)
+
+    # 1. Broad multi-SKU browsing (>=2 hits): NO image_url on cards & compact notes
+    session_list: dict[str, Any] = {"history": [], "order_state": {}, "last_products": [], "compact_state": {}}
+    ex_list = AgentToolExecutor(
+        db=temp_db,
+        user_id="u_t3_list",
+        channel="web",
+        session=session_list,
+        turn_id=1,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={},
+        promotions={"sku_promos": []},
+        policies_cfg={},
+        products=products,
+        qa_list=[],
+        raw_user_message="cho anh vài mẫu cho bé nhé",
+    )
+    res_list = ex_list.execute("search_products", {"audience": "trẻ em", "limit": 5})
+    assert res_list["ok"] is True and res_list["count"] >= 2
+    assert all(not c.get("image_url") for c in ex_list.resolved_output_cards())
+    assert all("has_image" in item for item in res_list["products"])
+    assert all(not item.get("notes") for item in res_list["products"])
+
+    # 2. Single-SKU detail search (1 hit, has image): auto-attaches 1 image_url + full notes in verified_facts
+    ex_single = AgentToolExecutor(
+        db=temp_db,
+        user_id="u_t3_single",
+        channel="web",
+        session={"history": [], "order_state": {}, "last_products": ["TTRN", "BJVD"], "compact_state": {}},
+        turn_id=2,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={},
+        promotions={"sku_promos": []},
+        policies_cfg={},
+        products=products,
+        qa_list=[],
+        raw_user_message="giới thiệu chi tiết mẫu 1 cho anh nhé",
+    )
+    res_single = ex_single.execute("search_products", {"query": "1"})
+    assert res_single["ok"] is True and res_single["count"] == 1
+    assert res_single["products"][0]["has_image"] is True
+    assert "90%" in res_single["products"][0]["notes"]
+    out_cards = ex_single.resolved_output_cards()
+    assert len(out_cards) == 1 and out_cards[0]["image_url"].startswith("/product-images/TTRN?v=")
+
+    # Verifier accepts truthful % from notes, still blocks fabricated %
+    allowed = "\n".join(ex_single.verified_facts)
+    ok_real, reason_real = verify_agent_reply(
+        "Dạ Thạch thanh rong nho 3 vị (15 cây/Hộp) giá 77.000đ, thành phần gồm rong nho 90% và nước muối bão hòa 10% ạ.",
+        allowed,
+    )
+    assert ok_real is True, reason_real
+    ok_fake, reason_fake = verify_agent_reply(
+        "Dạ mẫu này giá 77.000đ đang giảm 50% ạ.",
+        allowed,
+    )
+    assert ok_fake is False and "unverified_percent:50" in reason_fake
+
+    # 3. Single-SKU search on missing-image SKU (BJVD): has_image=False and no image_url
+    ex_bj = AgentToolExecutor(
+        db=temp_db,
+        user_id="u_t3_bj",
+        channel="web",
+        session={"history": [], "order_state": {}, "last_products": ["BJVD"], "compact_state": {}},
+        turn_id=2,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={},
+        promotions={"sku_promos": []},
+        policies_cfg={},
+        products=products,
+        qa_list=[],
+        raw_user_message="chi tiết mẫu 1",
+    )
+    res_bj = ex_bj.execute("search_products", {"query": "1"})
+    assert res_bj["products"][0]["has_image"] is False
+    assert all(not c.get("image_url") for c in ex_bj.resolved_output_cards())
+
+
+def test_get_product_images_tool_handles_reuse_mixed_and_missing_skus(image_env):
+    from app.agent_tools import AgentToolExecutor
+
+    _, temp_db, _, _, _ = image_env
+    products = temp_db.get_all_products()
+
+    # Mixed list reused from last_products when items omitted
+    session_mix: dict[str, Any] = {
+        "history": [],
+        "order_state": {},
+        "last_products": ["KN-YKT70", "BJVD", "TTRN", "DT-YKD70"],
+        "compact_state": {},
+    }
+    ex_mix = AgentToolExecutor(
+        db=temp_db,
+        user_id="u_t3_mix",
+        channel="web",
+        session=session_mix,
+        turn_id=3,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={},
+        promotions={"sku_promos": []},
+        policies_cfg={},
+        products=products,
+        qa_list=[],
+        raw_user_message="gửi ảnh mấy mẫu trên đi em",
+    )
+    res_mix = ex_mix.execute("get_product_images", {})
+    assert res_mix["ok"] is True
+    assert res_mix["sent_count"] == 2
+    assert [x["sku"] for x in res_mix["with_images"]] == ["KN-YKT70", "TTRN"]
+    assert [x["sku"] for x in res_mix["missing_images"]] == ["BJVD"]
+    cards_mix = ex_mix.resolved_output_cards()
+    assert [c["sku"] for c in cards_mix] == ["KN-YKT70", "TTRN"]
+    assert all(c["image_url"].startswith("/product-images/") for c in cards_mix)
+
+    # All-missing explicit request
+    ex_miss = AgentToolExecutor(
+        db=temp_db,
+        user_id="u_t3_miss",
+        channel="web",
+        session={"history": [], "order_state": {}, "last_products": ["BJVD"], "compact_state": {}},
+        turn_id=3,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={},
+        promotions={"sku_promos": []},
+        policies_cfg={},
+        products=products,
+        qa_list=[],
+        raw_user_message="cho xem ảnh Baby Joy vị dâu",
+    )
+    res_miss = ex_miss.execute("get_product_images", {"items": ["BJVD"]})
+    assert res_miss["ok"] is True
+    assert res_miss["sent_count"] == 0
+    assert [x["sku"] for x in res_miss["missing_images"]] == ["BJVD"]
+    assert ex_miss.resolved_output_cards() == []
+    assert "chưa có ảnh" in ex_miss.fallback_render.lower()
+
+
+def test_agent_core_compound_image_plus_quote_and_offline_image_request(image_env, monkeypatch):
+    import asyncio
+    import app.agent_core as core_mod
+
+    _, temp_db, temp_engine, _, _ = image_env
+
+    # 1. Offline explicit image request reuses last_products
+    temp_db.save_session("u_off_img", [], {}, ["KN-YDP70", "BJVD"], {})
+    off_res = asyncio.run(temp_engine.chat("u_off_img", "có ảnh mẫu không em", channel="web"))
+    img_cards = [c for c in off_res["cards"] if c.get("image_url")]
+    assert [c["sku"] for c in img_cards] == ["KN-YDP70"], off_res
+    assert "chưa có ảnh" in off_res["reply"].lower() or "baby joy" in off_res["reply"].lower(), off_res
+
+    # 2. Mocked live compound turn: get_product_images + quote_cart in one turn
+    monkeypatch.setattr(cfg.settings, "llm_mode", "live")
+    monkeypatch.setattr(cfg.settings, "llm_base_url", "https://mock.local/v1")
+    monkeypatch.setattr(cfg.settings, "llm_api_key", "mock-key")
+    monkeypatch.setattr(cfg.settings, "llm_model", "mock-agent")
+
+    temp_db.save_session("u_live_cmp", [], {}, ["KN-YDP70", "TTRN"], {})
+    calls = {"n": 0}
+
+    async def _fake_call_tools(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {
+                "ok": True,
+                "content": "",
+                "tool_calls": [
+                    {"id": "tc1", "name": "get_product_images", "raw_arguments": '{"items": ["1"]}', "arguments": {"items": ["1"]}},
+                    {"id": "tc2", "name": "quote_cart", "raw_arguments": '{"items": [{"sku": "1", "qty": 2}]}', "arguments": {"items": [{"sku": "1", "qty": 2}]}},
+                ],
+                "model": "mock-agent",
+                "status_code": 200,
+                "error": "",
+            }
+        return {
+            "ok": True,
+            "content": "Dạ em gửi ảnh Yến chưng đường phèn 18% KHANEST - (Hũ lẻ) kèm báo giá 2 hũ là 82.000đ (chưa gồm phí ship) ạ!",
+            "tool_calls": [],
+            "model": "mock-agent",
+            "status_code": 200,
+            "error": "",
+        }
+
+    monkeypatch.setattr(core_mod, "call_openai_with_tools", _fake_call_tools)
+    live_res = asyncio.run(temp_engine.chat("u_live_cmp", "gửi ảnh mẫu 1 rồi tính giúp anh 2 hũ", channel="web"))
+    assert live_res["mode_used"] == "agent_live", live_res
+    assert "82.000đ" in live_res["reply"], live_res
+    assert "18%" in live_res["reply"], live_res
+    live_imgs = [c for c in live_res["cards"] if c.get("image_url")]
+    assert len(live_imgs) == 1 and live_imgs[0]["sku"] == "KN-YDP70", live_res

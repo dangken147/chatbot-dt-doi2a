@@ -26,10 +26,17 @@ from app.pricing import (
     is_online_product,
     normalize_text,
 )
+from app.product_images import product_image_url
 from app.qa_rag import search_qa_hybrid
 
 VN_PHONE_RE = re.compile(r"^0[35789]\d{8}$")
 _ORDINAL_SKU_RE = re.compile(r"^(?:(?:san\s+pham|sp|mau)\s+)?(?:so\s+|#)?(\d{1,2})$", re.IGNORECASE)
+_DETAIL_NOTES_QUERY_RE = re.compile(
+    r"\b(?:thanh phan|nguyen lieu|ham luong|phan tram|cach dung|huong dan|hdsd|"
+    r"bao quan|canh bao|di ung|vi gi|may vi|co duong|ngot|isomalt|taurine|canxi|"
+    r"lysine|chi tiet|mo ta|dac diem|bao nhieu gram|bao nhieu g|bao nhieu ml)\b|%",
+    re.IGNORECASE,
+)
 _QUESTION_ADDR_RE = re.compile(
     r"(?:\?|\b(?:bao nhieu|gia sao|may ngay|bao lau|duoc khong|co lau|co can|tan nha|co giao|co ship|co freeship|co giam|co khuyen mai|ship bao nhieu|thanh toan|la gi|nhu the nao)\b)",
     re.IGNORECASE,
@@ -72,6 +79,23 @@ AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "min_price": {"type": "integer", "description": "Giá tối thiểu VND."},
                     "exclude_skus": {"type": "array", "items": {"type": "string"}, "description": "SKU cần loại trừ khi khách hỏi mẫu khác."},
                     "limit": {"type": "integer", "description": "Số mẫu (1-6, mặc định 5)."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_product_images",
+            "description": "Gửi ảnh thật sản phẩm (tối đa 3 ảnh) khi khách xin xem ảnh/hình/bao bì. Nhận mã SKU, tên SP hoặc số thứ tự 1..N; bỏ trống items để gửi ảnh các mẫu vừa gợi ý.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Danh sách mã SKU, tên SP hoặc số thứ tự 1..N (tối đa 3). Bỏ trống để lấy từ danh sách vừa gợi ý.",
+                    }
                 },
             },
         },
@@ -318,6 +342,8 @@ class AgentToolExecutor:
         self._turn_search_lines: list[str] = []
         self._turn_search_line_skus: set[str] = set()
         self._non_search_fallback: str = ""
+        self._explicit_image_called: bool = False
+        self._explicit_image_cards: list[dict[str, Any]] = []
         self.order_saved: dict[str, Any] | None = None
         self.support_saved: dict[str, Any] | None = None
         self.last_intent: str = "general"
@@ -371,22 +397,36 @@ class AgentToolExecutor:
                 return best_p
         return None
 
-    def _build_card(self, p: dict[str, Any]) -> dict[str, Any]:
+    def _build_card(self, p: dict[str, Any], *, include_image: bool = False) -> dict[str, Any]:
         price = int(p.get("retail_price") or 0)
+        price_txt = format_vnd(price) if price > 0 else "Liên hệ báo giá"
         return {
             "sku": p["sku"],
             "name": p["name"],
             "brand": p.get("brand") or "",
             "retail_price": price,
-            "price_display": format_vnd(price) if price > 0 else "Liên hệ báo giá",
+            "price_display": price_txt,
+            "price_formatted": price_txt,
             "buy_url": p.get("buy_url") or "",
             "target_users": p.get("target_users") or [],
+            "image_url": product_image_url(p["sku"]) if include_image else "",
         }
+
+    def resolved_output_cards(self) -> list[dict[str, Any]]:
+        """Áp dụng quy tắc gửi ảnh: explicit tool -> tối đa 3 ảnh; xem chi tiết 1 SKU -> tự đính 1 ảnh; danh sách >=2 SKU -> không tự gửi ảnh."""
+        if self._explicit_image_called:
+            return list(self._explicit_image_cards[:3])
+        if len(self.cards) == 1:
+            card = dict(self.cards[0])
+            card["image_url"] = product_image_url(str(card.get("sku") or ""))
+            return [card]
+        return [{**c, "image_url": ""} for c in self.cards]
 
     def execute(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         args = arguments if isinstance(arguments, dict) else {}
         handlers = {
             "search_products": self._tool_search_products,
+            "get_product_images": self._tool_get_product_images,
             "quote_cart": self._tool_quote_cart,
             "lookup_knowledge": self._tool_lookup_knowledge,
             "prepare_order_summary": self._tool_prepare_order_summary,
@@ -398,6 +438,121 @@ class AgentToolExecutor:
         if fn is None:
             return {"ok": False, "error": f"unknown_tool:{name}"}
         return fn(args)
+
+    def _tool_get_product_images(self, args: dict[str, Any]) -> dict[str, Any]:
+        self._explicit_image_called = True
+        if self.last_intent == "general":
+            self.last_intent = "product_price_recommend"
+
+        raw_items = args.get("items")
+        targets_raw: list[str] = []
+        if isinstance(raw_items, str) and raw_items.strip():
+            targets_raw = [part.strip() for part in re.split(r"[,;\n]+", raw_items) if part.strip()]
+        elif isinstance(raw_items, list):
+            targets_raw = [str(x).strip() for x in raw_items if str(x or "").strip()]
+
+        resolved_products: list[dict[str, Any]] = []
+        not_found: list[str] = []
+        seen_skus: set[str] = set()
+
+        if targets_raw:
+            for item in targets_raw[:5]:
+                p = self._resolve_sku(item)
+                if not p:
+                    not_found.append(item)
+                    continue
+                sku_u = str(p["sku"]).upper()
+                if sku_u not in seen_skus:
+                    seen_skus.add(sku_u)
+                    resolved_products.append(p)
+                if len(resolved_products) >= 3:
+                    break
+        else:
+            for sku in (self.session.get("last_products") or [])[:3]:
+                p = self.by_sku.get(str(sku).upper())
+                if p and str(p["sku"]).upper() not in seen_skus:
+                    seen_skus.add(str(p["sku"]).upper())
+                    resolved_products.append(p)
+
+        if not resolved_products:
+            msg_empty = (
+                "Dạ anh/chị muốn xem ảnh sản phẩm nào bên em ạ? "
+                "Anh/chị nhắn tên mẫu hoặc nhóm hàng (ví dụ: yến chưng, rong nho, thạch, chè yến) để em gửi ngay nhé!"
+            )
+            if not self._non_search_fallback:
+                self.fallback_render = msg_empty
+            return {
+                "ok": True,
+                "sent_count": 0,
+                "with_images": [],
+                "missing_images": [],
+                "not_found": not_found,
+                "message": "Chưa xác định được sản phẩm để gửi ảnh.",
+            }
+
+        with_images: list[dict[str, Any]] = []
+        missing_images: list[dict[str, Any]] = []
+        existing_card_skus = {str(c.get("sku") or "").upper() for c in self._explicit_image_cards}
+
+        for p in resolved_products:
+            price = int(p.get("retail_price") or 0)
+            price_display = format_vnd(price) if price > 0 else "liên hệ báo giá"
+            name_clean = _sanitize_copy(str(p.get("name") or ""))
+            img_url = product_image_url(p["sku"])
+            self.verified_facts.append(f"{name_clean}: {price_display}")
+            if img_url:
+                with_images.append(
+                    {
+                        "sku": p["sku"],
+                        "name": name_clean,
+                        "price_display": price_display,
+                        "image_url": img_url,
+                    }
+                )
+                if str(p["sku"]).upper() not in existing_card_skus and len(self._explicit_image_cards) < 3:
+                    existing_card_skus.add(str(p["sku"]).upper())
+                    self._explicit_image_cards.append(self._build_card(p, include_image=True))
+            else:
+                missing_images.append(
+                    {
+                        "sku": p["sku"],
+                        "name": name_clean,
+                        "price_display": price_display,
+                    }
+                )
+
+        if with_images and not missing_images:
+            img_render = (
+                "Dạ em gửi ảnh các mẫu anh/chị quan tâm ạ. "
+                "Anh/chị thích mẫu nào thì nhắn số hoặc tên mẫu để em tư vấn chi tiết / lên đơn nhé!"
+            )
+        elif with_images and missing_images:
+            miss_names = ", ".join(m["name"] for m in missing_images)
+            img_render = (
+                f"Dạ em gửi trước ảnh các mẫu đã có sẵn hình ạ. "
+                f"Riêng {miss_names} hiện bên em chưa cập nhật ảnh, anh/chị cần xem thêm thành phần hoặc đặt mua mẫu nào cứ nhắn em nhé!"
+            )
+        else:
+            miss_names = ", ".join(m["name"] for m in missing_images)
+            img_render = (
+                f"Dạ hiện bên em chưa có ảnh sản phẩm cho {miss_names} ạ. "
+                "Anh/chị có muốn em gửi thêm thông tin thành phần, giá bán hoặc hỗ trợ lên đơn mẫu này không ạ?"
+            )
+
+        if self._non_search_fallback:
+            self.fallback_render = f"{img_render}\n\n{self._non_search_fallback}"
+        elif not self.fallback_render:
+            self.fallback_render = img_render
+        else:
+            self.fallback_render = img_render
+
+        return {
+            "ok": True,
+            "sent_count": len(with_images),
+            "with_images": with_images,
+            "missing_images": missing_images,
+            "not_found": not_found,
+        }
 
     def _tool_search_products(self, args: dict[str, Any]) -> dict[str, Any]:
         self.last_intent = "product_price_recommend"
@@ -575,6 +730,9 @@ class AgentToolExecutor:
         items_out: list[dict[str, Any]] = []
         fact_lines: list[str] = []
         render_lines: list[str] = []
+        want_full_notes = (len(hits) == 1) or bool(
+            _DETAIL_NOTES_QUERY_RE.search(normalize_text(f"{query} {self.raw_user_message}"))
+        )
         if preserve_last_products:
             if not self._turn_search_cards:
                 self.cards = []
@@ -585,7 +743,9 @@ class AgentToolExecutor:
                 price_display = format_vnd(price) if price > 0 else "liên hệ báo giá"
                 promo_rule = get_sku_promo(p["sku"], self.promotions)
                 promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
-                notes = _sanitize_copy(str(p.get("notes") or "").strip())
+                notes_full = _sanitize_copy(str(p.get("notes") or "").strip())
+                notes_out = notes_full if want_full_notes else ""
+                has_img = bool(product_image_url(p["sku"]))
                 items_out.append(
                     {
                         "index": pos_idx,
@@ -598,7 +758,8 @@ class AgentToolExecutor:
                         "sales_channel": p.get("sales_channel") or "online",
                         "target_users": p.get("target_users") or [],
                         "promo": promo_label,
-                        "notes": notes,
+                        "has_image": has_img,
+                        "notes": notes_out,
                     }
                 )
                 if not self._turn_search_cards:
@@ -606,6 +767,8 @@ class AgentToolExecutor:
                 line = f"{pos_idx}. {_sanitize_copy(p['name'])}: {price_display}"
                 full_line = f"{line} (Ưu đãi: {promo_label})" if promo_label else line
                 fact_lines.append(full_line)
+                if notes_out:
+                    fact_lines.append(f"{_sanitize_copy(p['name'])} — {notes_out}")
                 render_lines.append(full_line)
             self.verified_facts.extend(fact_lines)
             prod_render = (
@@ -637,7 +800,9 @@ class AgentToolExecutor:
                 price_display = format_vnd(price) if price > 0 else "liên hệ báo giá"
                 promo_rule = get_sku_promo(p["sku"], self.promotions)
                 promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
-                notes = _sanitize_copy(str(p.get("notes") or "").strip())
+                notes_full = _sanitize_copy(str(p.get("notes") or "").strip())
+                notes_out = notes_full if want_full_notes else ""
+                has_img = bool(product_image_url(p["sku"]))
                 items_out.append(
                     {
                         "index": pos_idx,
@@ -650,13 +815,16 @@ class AgentToolExecutor:
                         "sales_channel": p.get("sales_channel") or "online",
                         "target_users": p.get("target_users") or [],
                         "promo": promo_label,
-                        "notes": notes,
+                        "has_image": has_img,
+                        "notes": notes_out,
                     }
                 )
                 prefix = f"{pos_idx}." if pos_idx is not None else "-"
                 line = f"{prefix} {_sanitize_copy(p['name'])}: {price_display}"
                 full_line = f"{line} (Ưu đãi: {promo_label})" if promo_label else line
                 fact_lines.append(full_line)
+                if notes_out:
+                    fact_lines.append(f"{_sanitize_copy(p['name'])} — {notes_out}")
                 if sku_u not in self._turn_search_line_skus:
                     self._turn_search_line_skus.add(sku_u)
                     self._turn_search_lines.append(full_line)

@@ -196,6 +196,7 @@ def test_tool_schemas_define_all_seven_functions() -> None:
     names = {t["function"]["name"] for t in AGENT_TOOL_SCHEMAS}
     assert names == {
         "search_products",
+        "get_product_images",
         "quote_cart",
         "lookup_knowledge",
         "prepare_order_summary",

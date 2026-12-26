@@ -25,6 +25,7 @@ from app.pricing import (
     get_sku_promo,
     normalize_text,
 )
+from app.product_images import product_image_url
 from app.pronoun import FORMAL_NEUTRAL_PRONOUN, build_region_style_rule
 
 MAX_TOOL_ROUNDS = 4
@@ -42,6 +43,10 @@ _PROMPT_INJECTION_RE = re.compile(
 _OFFLINE_CONFIRM_EXACT = {"xac nhan", "chot", "chot don", "chot di", "dat luon"}
 _OFFLINE_SHORT_CONFIRM_NEXT_TURN = {"ok", "oke", "dong y", "yes"}
 _OFFLINE_CANCEL_EXACT = {"huy", "huy don", "khong dat nua", "thoi huy", "cancel"}
+_OFFLINE_IMAGE_REQUEST_RE = re.compile(
+    r"\b(?:gui|xem|cho xem|xin|co|coi)\s+(?:them\s+)?(?:anh|hinh)\b|\b(?:anh|hinh)\s+(?:mau|san pham|sp|bao bi)\b",
+    re.IGNORECASE,
+)
 _FAKE_ORDER_CONFIRM_RE = re.compile(
     r"(?:da\s+duoc\s+chot(?:\s+thanh\s+cong)?|chot\s+don\s+thanh\s+cong|"
     r"da\s+tiep\s+nhan\s+don\s+hang|dat\s+hang\s+thanh\s+cong|"
@@ -85,7 +90,7 @@ def _build_static_system_prompt(
         f"Bạn là trợ lý tư vấn bán hàng chính thức của {brand} (Hotline: {hotline}, Email: {email}).\n"
         f"Danh mục chính ({len(products)} mã): {cat_summary}.\n\n"
         "QUY TẮC BẮT BUỘC:\n"
-        "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách hỏi sản phẩm nổi bật/gợi ý SP để gửi tên SP cụ thể kèm giá (TUYỆT ĐỐI không tự liệt kê danh mục chay 1..5); gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận/KM chung.\n"
+        "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách hỏi sản phẩm nổi bật/gợi ý SP để gửi tên SP cụ thể kèm giá (TUYỆT ĐỐI không tự liệt kê danh mục chay 1..5); gọi get_product_images khi khách xin xem ảnh/hình/bao bì sản phẩm (nếu công cụ báo mẫu nào chưa có ảnh thì báo trung thực, tuyệt đối không nói đã gửi ảnh cho mẫu thiếu ảnh); gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận/KM chung.\n"
         "2. An toàn y tế & giá 0đ: TUYỆT ĐỐI không khẳng định sản phẩm chữa bệnh/trị bệnh/thay thuốc (nếu khách hỏi chữa tiểu đường, ung thư... hãy nói rõ đây là thực phẩm dinh dưỡng bổ trợ, không phải thuốc chữa bệnh). Nếu SP ghi 'liên hệ báo giá', tuyệt đối không nói 0đ.\n"
         "3. Đặt đơn 2 bước: Mỗi khi khách muốn đặt hàng hoặc cung cấp/sửa bất kỳ thông tin đơn nào (dù chỉ mới nêu SP hay vừa sửa SĐT), LUÔN gọi prepare_order_summary ngay để lưu nháp và lấy bảng tóm tắt gửi khách kiểm tra (gồm SP, tên người nhận thực tế, SĐT 10 số, địa chỉ; khi khách thêm/bớt món vào đơn nhiều món hãy truyền items_mode='add'/'remove' để không mất món cũ). CHỈ gọi confirm_order ở lượt SAU khi khách đã xem tóm tắt và nhắn xác nhận. Không gọi confirm_order cùng lượt với prepare_order_summary.\n"
         "4. Giao tiếp tự nhiên: Xưng 'em', ngắn gọn thân thiện như nhân viên bán hàng thật. Khi khách hỏi về mẫu đã gợi ý (vd 'mẫu nào phù hợp cho bé', 'mẫu số 1 hợp bé không'), hãy đọc trực tiếp thông tin 'đối tượng' & 'ưu đãi' trong [TRẠNG THÁI PHIÊN HIỆN TẠI] hoặc gọi search_products để trả lời thẳng, KHÔNG đẩy Hotline vô duyên. Câu hỏi vị ngon/trải nghiệm, nhu cầu chưa có dòng chuyên biệt (vd làm đẹp da) hay tâm sự ngoài lề nhẹ thì trả lời đồng cảm thẳng thắn theo dữ liệu. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
@@ -121,8 +126,12 @@ def _build_session_product_facts(
         promo_rule = get_sku_promo(p["sku"], promotions) if promotions else None
         promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
         promo_bit = f" | ưu đãi: {promo_label}" if promo_label else ""
-        prompt_lines.append(f"  {idx}. {p['sku']} — {name_clean} ({ptxt}{target_bit}{promo_bit})")
+        img_bit = "" if product_image_url(p["sku"]) else " [chưa có ảnh]"
+        prompt_lines.append(f"  {idx}. {p['sku']} — {name_clean} ({ptxt}{target_bit}{promo_bit}){img_bit}")
         fact_lines.append(f"{idx}. {name_clean}: {ptxt}{target_bit}{promo_bit}")
+        notes_clean = _sanitize_copy(str(p.get("notes") or "").strip())
+        if notes_clean:
+            fact_lines.append(f"{name_clean} — {notes_clean}")
     return prompt_lines, "\n".join(fact_lines)
 
 
@@ -349,6 +358,30 @@ def _minimal_offline_fallback(
             "tool_calls_log": [],
         }
 
+    # 1c. Yêu cầu xem ảnh sản phẩm trong chế độ offline (tái dùng get_product_images)
+    if norm and _OFFLINE_IMAGE_REQUEST_RE.search(norm):
+        raw_upper_img = raw_text.upper()
+        req_items: list[str] = []
+        for p in products:
+            sku_c = str(p.get("sku") or "").strip().upper()
+            if sku_c and re.search(rf"(?<![A-Z0-9]){re.escape(sku_c)}(?![A-Z0-9])", raw_upper_img):
+                req_items.append(sku_c)
+        if not req_items:
+            ord_hits = re.findall(r"(?:mau|so|sp)\s*(\d{1,2})\b", norm)
+            if ord_hits:
+                req_items = ord_hits[:3]
+        executor.execute("get_product_images", {"items": req_items} if req_items else {})
+        return {
+            "reply": executor.fallback_render or f"Dạ anh/chị muốn xem ảnh mẫu nào bên {brand} ạ?",
+            "intent": "product_price_recommend",
+            "matched_level": "offline_product_images",
+            "mode_used": "offline_minimal",
+            "cards": executor.resolved_output_cards(),
+            "order_saved": None,
+            "support_saved": None,
+            "tool_calls_log": ["get_product_images"],
+        }
+
     # 2. Tra trực tiếp theo đúng mã SKU có trong câu hỏi
     raw_upper = raw_text.upper()
     for p in products:
@@ -364,7 +397,7 @@ def _minimal_offline_fallback(
                 "intent": "product_price_recommend",
                 "matched_level": "offline_exact_sku",
                 "mode_used": "offline_minimal",
-                "cards": [executor._build_card(p)],
+                "cards": [executor._build_card(p, include_image=True)],
                 "order_saved": None,
                 "support_saved": None,
                 "tool_calls_log": [],
@@ -936,7 +969,7 @@ class AgentCore:
             "intent": intent,
             "matched_level": matched_level,
             "mode_used": mode_used,
-            "cards": executor.cards,
+            "cards": executor.resolved_output_cards(),
             "order_saved": executor.order_saved,
             "support_saved": executor.support_saved,
             "tool_calls_log": tool_calls_log,
