@@ -24,6 +24,7 @@ from app.guardrails import (
 )
 from app.llm_client import (
     UNSAFE_MEDICAL_PHRASES,
+    _strip_accents_keep_punct,
     call_openai_with_tools,
     record_l2_cache_hit,
     record_l2_cache_miss,
@@ -437,6 +438,29 @@ _REDUNDANT_IMAGE_STANDALONE_RE = re.compile(
     r"(?:^|(?<=[\n.!?]))[^\n.!?]*\b(?:muốn|cần)\s+(?:xem|coi|gửi|gui)\s+(?:thêm\s+)?(?:ảnh|hình|hình\s+ảnh)\b[^\n.!?]*[.!?]?",
     re.IGNORECASE,
 )
+
+
+_EMPTY_REPAIR_APOLOGY_CUES: tuple[str, ...] = (
+    "de em kiem tra lai",
+    "em se kiem tra lai",
+    "kiem tra lai chinh xac",
+    "cho em kiem tra lai",
+    "kiem tra lai thong tin",
+    "xac minh lai",
+    "em xin loi ve su nham lan",
+)
+
+
+def _is_empty_repair_apology(candidate: str, fallback_render: str) -> bool:
+    """Chặn câu repair chỉ xin lỗi/chờ kiểm tra lại rỗng thông tin khi tool đã có fallback_render chuẩn từ DB."""
+    if not (fallback_render or "").strip():
+        return False
+    norm_c = normalize_text(candidate)
+    if not any(cue in norm_c for cue in _EMPTY_REPAIR_APOLOGY_CUES):
+        return False
+    if re.search(r"\d[\d.,]*\s*(?:d|dong|vnd|k)\b", _strip_accents_keep_punct(candidate)):
+        return False
+    return True
 
 
 def _strip_redundant_image_offer(reply: str) -> str:
@@ -1663,14 +1687,14 @@ class AgentCore:
                                 ok_rep, _ = verify_agent_reply(
                                     cand_rep, allowed_facts, allow_long_summary=True, user_message=raw_text
                                 )
-                                if ok_rep:
+                                if ok_rep and not _is_empty_repair_apology(cand_rep, executor.fallback_render):
                                     repaired = cand_rep
                     elif rep_res.get("content"):
                         cand_rep = strip_unsolicited_sku(strip_markdown(rep_res["content"]), raw_text, "")
                         ok_rep, _ = verify_agent_reply(
                             cand_rep, allowed_facts, allow_long_summary=True, user_message=raw_text
                         )
-                        if ok_rep:
+                        if ok_rep and not _is_empty_repair_apology(cand_rep, executor.fallback_render):
                             repaired = cand_rep
             if repaired:
                 cleaned_reply = repaired

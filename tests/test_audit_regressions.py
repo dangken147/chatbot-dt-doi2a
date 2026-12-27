@@ -987,6 +987,167 @@ def test_round7_frontend_graph_labels_no_scroll_hijack_and_tab6_web_channel():
     assert "lastConvListSig" in index_html
 
 
+def test_case46_verifier_blocks_degenerate_repetition_and_allows_legit_promos():
+    """Case #46: Chặn vòng lặp lặp câu thoái hóa từ LLM, không chặn nhầm ưu đãi lặp hợp lệ."""
+    from app.llm_client import verify_agent_reply
+
+    facts = (
+        "1. Baby Joy vị dâu: 330.000đ (Ưu đãi: Mua 1 hộp tặng 2 gói cùng loại)\n"
+        "2. Baby Joy vị xoài: 330.000đ (Ưu đãi: Mua 1 hộp tặng 2 gói cùng loại)\n"
+        "3. Baby Joy vị vải: 330.000đ (Ưu đãi: Mua 1 hộp tặng 2 gói cùng loại)"
+    )
+
+    # 1. Case #46 thật: lặp 5 lần câu xin lỗi
+    case46_loop = "\n\n".join(["Dạ em xin lỗi, để em kiểm tra lại chính xác cho anh nhé."] * 5)
+    ok1, r1 = verify_agent_reply(case46_loop, facts)
+    assert not ok1 and r1 == "degenerate_repetition"
+
+    # 2. Lặp 2 lần trên cùng 1 dòng chiếm toàn bộ câu trả lời
+    inline_loop = (
+        "Dạ em xin lỗi, để em kiểm tra lại chính xác cho anh nhé. "
+        "Dạ em xin lỗi, để em kiểm tra lại chính xác cho anh nhé."
+    )
+    ok2, r2 = verify_agent_reply(inline_loop, facts)
+    assert not ok2 and r2 == "degenerate_repetition"
+
+    # 3. Câu mở đầu bình thường rồi kẹt vòng lặp 3 lần phía sau
+    tail_loop = (
+        "Dạ em gửi anh thông tin sản phẩm.\n"
+        "Anh vui lòng chờ em kiểm tra lại giá ngay nhé.\n"
+        "Anh vui lòng chờ em kiểm tra lại giá ngay nhé.\n"
+        "Anh vui lòng chờ em kiểm tra lại giá ngay nhé."
+    )
+    ok3, r3 = verify_agent_reply(tail_loop, facts)
+    assert not ok3 and r3 == "degenerate_repetition"
+
+    # 4. Danh sách nhiều vị có dòng ưu đãi lặp hợp lệ -> PHẢI cho qua
+    legit_multi = (
+        "Dạ em gửi anh các vị Baby Joy nổi bật ạ:\n"
+        "1. Baby Joy vị dâu: 330.000đ\n"
+        "- Ưu đãi: Mua 1 hộp tặng 2 gói cùng loại\n"
+        "2. Baby Joy vị xoài: 330.000đ\n"
+        "- Ưu đãi: Mua 1 hộp tặng 2 gói cùng loại\n"
+        "3. Baby Joy vị vải: 330.000đ\n"
+        "- Ưu đãi: Mua 1 hộp tặng 2 gói cùng loại\n\n"
+        "Anh muốn chọn vị nào ạ?"
+    )
+    ok4, r4 = verify_agent_reply(legit_multi, facts)
+    assert ok4, f"Chặn nhầm danh sách hợp lệ: {r4}"
+
+
+def test_case46_repair_rejects_loop_and_empty_apology_falls_back_to_products(tmp_path, monkeypatch):
+    """Case #46: Khi search_products đã có fallback_render, repair lặp hoặc xin lỗi rỗng phải rơi về danh sách SP thật."""
+    import app.agent_core as agent_core
+
+    db = Database(tmp_path / "case46.db")
+    db.upsert_products(
+        [
+            {
+                "sku": "KN-YDP70",
+                "stt": 1,
+                "name": "KhaNest - Yến chưng đường phèn 70ml",
+                "brand": "KhaNest",
+                "retail_price": 41000,
+                "sales_channel": "online",
+            },
+            {
+                "sku": "DT-RT100",
+                "stt": 2,
+                "name": "Okinawa - Rong nho tách nước (Gói zip 100g)",
+                "brand": "Okinawa",
+                "retail_price": 77000,
+                "sales_channel": "online",
+            },
+        ]
+    )
+    monkeypatch.setattr(cfg.settings, "llm_mode", "live")
+    monkeypatch.setattr(cfg.settings, "llm_base_url", "https://mock.local/v1")
+    monkeypatch.setattr(cfg.settings, "llm_api_key", "mock-key")
+    monkeypatch.setattr(cfg.settings, "llm_model", "Qwen4-35B-A3B")
+    monkeypatch.setattr(cfg.settings, "llm_fallback_enabled", False)
+
+    def _run_with_repair_output(repair_text: str) -> dict:
+        call_idx = 0
+
+        async def _fake_call(messages, tools, *, model, timeout_sec, **kw):
+            nonlocal call_idx
+            call_idx += 1
+            if call_idx == 1:
+                return {
+                    "ok": True,
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "name": "search_products",
+                            "arguments": {"query": "sản phẩm nổi bật"},
+                            "raw_arguments": '{"query": "sản phẩm nổi bật"}',
+                        }
+                    ],
+                    "model": model,
+                    "status_code": 200,
+                    "error": None,
+                }
+            if call_idx == 2:
+                return {
+                    "ok": True,
+                    "content": "Dạ bên em có Yến chưng 41.000đ và combo nổi bật giá 100.000đ ạ.",
+                    "tool_calls": [],
+                    "model": model,
+                    "status_code": 200,
+                    "error": None,
+                }
+            return {
+                "ok": True,
+                "content": repair_text,
+                "tool_calls": [],
+                "model": model,
+                "status_code": 200,
+                "error": None,
+            }
+
+        monkeypatch.setattr(agent_core, "call_openai_with_tools", _fake_call)
+        session = db.get_session(f"u_case46_{hash(repair_text) & 0xFFFF}")
+        session["customer_pronoun"] = "anh"
+        session["customer_region"] = "neutral"
+        return asyncio.run(
+            agent_core.AgentCore().run_turn(
+                db=db,
+                session=session,
+                user_id=session["user_id"],
+                raw_text="cho anh 1 vài sản phẩm nổi bật bên em nhé",
+                channel="zalo",
+                products=db.get_all_products(),
+                qa_list=[],
+                promotions={},
+                identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+                company_profile={},
+                policies_cfg={"policies": {}},
+            )
+        )
+
+    # Kịch bản A: Repair kẹt vòng lặp 5 lần y hệt Case #46
+    res_loop = _run_with_repair_output(
+        "\n\n".join(["Dạ em xin lỗi, để em kiểm tra lại chính xác cho anh nhé."] * 5)
+    )
+    assert "41.000đ" in res_loop["reply"]
+    assert "77.000đ" in res_loop["reply"]
+    assert "để em kiểm tra lại" not in res_loop["reply"].lower()
+    assert res_loop["trace"]["verifier"]["repaired"] is False
+    assert res_loop["trace"]["verifier"]["fallback"] is True
+
+    # Kịch bản B: Repair chỉ trả 1 câu xin lỗi rỗng (không lặp) vẫn phải rơi về danh sách SP thật
+    res_single_apology = _run_with_repair_output(
+        "Dạ em xin lỗi, để em kiểm tra lại chính xác cho anh nhé."
+    )
+    assert "41.000đ" in res_single_apology["reply"]
+    assert "77.000đ" in res_single_apology["reply"]
+    assert "để em kiểm tra lại" not in res_single_apology["reply"].lower()
+    assert res_single_apology["trace"]["verifier"]["repaired"] is False
+    assert res_single_apology["trace"]["verifier"]["fallback"] is True
+
+
+
 
 
 

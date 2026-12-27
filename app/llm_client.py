@@ -312,6 +312,42 @@ def _extract_canonical_numbers(text: str) -> set[tuple[str, str]]:
     return nums
 
 
+_ATTR_BULLET_PREFIX_RE = re.compile(
+    r"^(?:uu\s+dai|khuyen\s+mai|doi\s+tuong|bao\s+quan|han\s+su\s+dung|dung\s+tich|khoi\s+luong|gia)\b"
+)
+
+
+def _has_degenerate_repetition(text: str) -> bool:
+    """Phát hiện vòng lặp thoái hóa của LLM (lặp cùng 1 câu/đoạn >= 2 lần chiếm đa số hoặc >= 3 lần)."""
+    norm_full = re.sub(
+        r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", _strip_accents_keep_punct(text))
+    ).strip()
+    total_len = len(norm_full)
+    if total_len < 36:
+        return False
+    raw_segs = [
+        s.strip()
+        for s in re.split(r"(?:[\n!?]+|(?<!\d)\.(?!\d))+", text)
+        if s.strip()
+    ]
+    counts: dict[str, int] = {}
+    for seg in raw_segs:
+        norm_seg = re.sub(
+            r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", _strip_accents_keep_punct(seg))
+        ).strip()
+        if len(norm_seg) < 18 or len(norm_seg.split()) < 4:
+            continue
+        counts[norm_seg] = counts.get(norm_seg, 0) + 1
+    for seg, cnt in counts.items():
+        if cnt < 2:
+            continue
+        if (len(seg) * cnt) >= 0.55 * total_len:
+            return True
+        if cnt >= 3 and not _ATTR_BULLET_PREFIX_RE.match(seg):
+            return True
+    return False
+
+
 def verify_agent_reply(
     reply: str,
     allowed_tool_facts: str,
@@ -331,6 +367,8 @@ def verify_agent_reply(
         return False, "internal_leak"
     if _HEAVY_MARKDOWN_RE.search(text):
         return False, "markdown_forbidden"
+    if _has_degenerate_repetition(text):
+        return False, "degenerate_repetition"
 
     cand_norm = _strip_accents_keep_punct(text).lower()
     src_norm = _strip_accents_keep_punct(allowed_tool_facts or "").lower()
