@@ -418,4 +418,60 @@ def test_multi_audience_search_groups_sections_with_continuous_numbering(tmp_pat
     assert "ăn kiêng" in ex.fallback_render.lower() or "tiểu đường" in ex.fallback_render.lower()
 
 
+def test_auto_attach_images_for_up_to_3_skus_suppressed_for_4_plus_and_orders(tmp_path, monkeypatch):
+    import app.product_images as img_mod
+    from app.agent_tools import AgentToolExecutor
+    from app.database import Database
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    monkeypatch.setattr(
+        img_mod,
+        "product_image_url",
+        lambda sku: "" if str(sku).upper() == "BJVD" else f"/product-images/{str(sku).upper()}?v=1",
+    )
+    import app.agent_tools as at_mod
+    monkeypatch.setattr(at_mod, "product_image_url", img_mod.product_image_url)
+
+    db = Database(db_path=tmp_path / "img3.db")
+    prods = list(_sample_products_map().values())
+
+    def _mk(msg: str) -> AgentToolExecutor:
+        return AgentToolExecutor(
+            db=db,
+            user_id="u_img3",
+            channel="web",
+            session={},
+            turn_id=1,
+            identity=_sample_identity(),
+            company_profile=_sample_profile(),
+            promotions=_sample_promotions(),
+            policies_cfg=_sample_policies(),
+            products=prods,
+            qa_list=_sample_qa(),
+            raw_user_message=msg,
+            dry_run=True,
+        )
+
+    # 1. 2-3 hits -> auto-attach images (skip missing-image BJVD)
+    ex2 = _mk("cho cô 2 mẫu yến trẻ em")
+    r2 = ex2.execute("search_products", {"audience": "tre em", "limit": 3})
+    assert 2 <= r2["count"] <= 3
+    cards2 = ex2.resolved_output_cards()
+    assert any(c.get("image_url") for c in cards2)
+    assert all((not c.get("image_url")) if c["sku"] == "BJVD" else bool(c.get("image_url")) for c in cards2)
+
+    # 2. >=4 hits -> NO auto-attached images
+    ex4 = _mk("cho anh xem tất cả sản phẩm nổi bật")
+    r4 = ex4.execute("search_products", {"query": "", "limit": 5})
+    assert r4["count"] >= 4
+    assert all(not c.get("image_url") for c in ex4.resolved_output_cards())
+
+    # 3. Search 2 SKUs then prepare_order_summary in same turn -> suppress images on order summary
+    ex_ord = _mk("đặt 2 hũ KN-YDP70 cho anh")
+    ex_ord.execute("search_products", {"query": "yến đường phèn", "limit": 2})
+    ex_ord.execute("prepare_order_summary", {"items": [{"sku": "KN-YDP70", "qty": 2}]})
+    assert all(not c.get("image_url") for c in ex_ord.resolved_output_cards())
+
+
+
 

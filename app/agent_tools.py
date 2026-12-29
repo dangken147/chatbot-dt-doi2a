@@ -439,6 +439,7 @@ class AgentToolExecutor:
         self._image_fallback: str = ""
         self._explicit_image_called: bool = False
         self._explicit_image_cards: list[dict[str, Any]] = []
+        self._order_tool_called: bool = False
         self.order_saved: dict[str, Any] | None = None
         self.support_saved: dict[str, Any] | None = None
         self.last_intent: str = "general"
@@ -594,13 +595,18 @@ class AgentToolExecutor:
             self.fallback_render = self._image_fallback or base
 
     def resolved_output_cards(self) -> list[dict[str, Any]]:
-        """Áp dụng quy tắc gửi ảnh: explicit tool -> tối đa 3 ảnh; xem chi tiết 1 SKU -> tự đính 1 ảnh; danh sách >=2 SKU -> không tự gửi ảnh."""
+        """Áp dụng quy tắc gửi ảnh: explicit tool -> tối đa 3 ảnh; bước đơn hàng -> không đính ảnh; 1-3 SP tư vấn -> tự đính ảnh thật; >=4 SP -> không tự gửi ảnh."""
         if self._explicit_image_called:
             return list(self._explicit_image_cards[:3])
-        if len(self.cards) == 1:
-            card = dict(self.cards[0])
-            card["image_url"] = product_image_url(str(card.get("sku") or ""))
-            return [card]
+        if self._order_tool_called:
+            return [{**c, "image_url": ""} for c in self.cards]
+        if 1 <= len(self.cards) <= 3:
+            out: list[dict[str, Any]] = []
+            for raw_card in self.cards:
+                card = dict(raw_card)
+                card["image_url"] = product_image_url(str(card.get("sku") or ""))
+                out.append(card)
+            return out
         return [{**c, "image_url": ""} for c in self.cards]
 
     def execute(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
@@ -1512,6 +1518,7 @@ class AgentToolExecutor:
         return out
 
     def _tool_prepare_order_summary(self, args: dict[str, Any]) -> dict[str, Any]:
+        self._order_tool_called = True
         self.last_intent = "order_flow"
         order_state = self.session.setdefault("order_state", {})
         draft: dict[str, Any] = dict(order_state.get("draft_order") or {})
@@ -1710,6 +1717,7 @@ class AgentToolExecutor:
         }
 
     def _tool_confirm_order(self, _args: dict[str, Any]) -> dict[str, Any]:
+        self._order_tool_called = True
         self.last_intent = "order_flow"
         order_state = self.session.setdefault("order_state", {})
         draft = order_state.get("draft_order")

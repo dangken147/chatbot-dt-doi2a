@@ -366,7 +366,29 @@ def test_search_products_image_policy_and_notes_verifier_facts(image_env):
 
     assert any(s["function"]["name"] == "get_product_images" for s in AGENT_TOOL_SCHEMAS)
 
-    # 1. Broad multi-SKU browsing (>=2 hits): NO image_url on cards & compact notes
+    # 1a. Broad multi-SKU browsing (>=4 hits): NO auto image_url on cards & compact notes
+    session_broad: dict[str, Any] = {"history": [], "order_state": {}, "last_products": [], "compact_state": {}}
+    ex_broad = AgentToolExecutor(
+        db=temp_db,
+        user_id="u_t3_broad",
+        channel="web",
+        session=session_broad,
+        turn_id=1,
+        identity={"brand_name": "DT Food", "hotline": "0833 83 11 83"},
+        company_profile={},
+        promotions={"sku_promos": []},
+        policies_cfg={},
+        products=products,
+        qa_list=[],
+        raw_user_message="cho anh xem vài sản phẩm nổi bật",
+    )
+    res_broad = ex_broad.execute("search_products", {"query": "", "limit": 5})
+    assert res_broad["ok"] is True and res_broad["count"] >= 4
+    assert all(not c.get("image_url") for c in ex_broad.resolved_output_cards())
+    assert all("has_image" in item for item in res_broad["products"])
+    assert all(not item.get("notes") for item in res_broad["products"])
+
+    # 1b. Focused 1-3 SKU search (audience='trẻ em' -> 3 hits): auto-attaches real images, skips missing-image BJVD
     session_list: dict[str, Any] = {"history": [], "order_state": {}, "last_products": [], "compact_state": {}}
     ex_list = AgentToolExecutor(
         db=temp_db,
@@ -383,8 +405,10 @@ def test_search_products_image_policy_and_notes_verifier_facts(image_env):
         raw_user_message="cho anh vài mẫu cho bé nhé",
     )
     res_list = ex_list.execute("search_products", {"audience": "trẻ em", "limit": 5})
-    assert res_list["ok"] is True and res_list["count"] >= 2
-    assert all(not c.get("image_url") for c in ex_list.resolved_output_cards())
+    assert res_list["ok"] is True and 2 <= res_list["count"] <= 3
+    list_cards = ex_list.resolved_output_cards()
+    assert any(c.get("image_url", "").startswith("/product-images/") for c in list_cards)
+    assert all((not c.get("image_url")) for c in list_cards if c["sku"] == "BJVD")
     assert all("has_image" in item for item in res_list["products"])
     assert all(not item.get("notes") for item in res_list["products"])
 

@@ -541,9 +541,9 @@ def _recover_product_fallback_without_tools(
     res = executor.execute("search_products", {"query": norm_raw, "limit": 5})
     if res.get("ok") and (res.get("products") or []):
         hits = res["products"]
-        if len(hits) == 1 and executor.fallback_render:
+        if 1 <= len(hits) <= 3 and executor.fallback_render:
             return strip_markdown(executor.fallback_render), executor.resolved_output_cards()
-        if len(hits) >= 2 and executor.fallback_render:
+        if len(hits) >= 4 and executor.fallback_render:
             return strip_markdown(executor.fallback_render), []
     return None
 
