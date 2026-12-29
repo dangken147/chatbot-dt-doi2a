@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    image: dtb-2a:lab
+    user: "24003:24003"
+    network_mode: "none"
+    read_only: true
+    cpus: 0.40
+    mem_limit: 200m
+    pids_limit: 64
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

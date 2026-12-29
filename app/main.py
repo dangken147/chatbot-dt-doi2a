@@ -24,7 +24,9 @@ from pydantic import BaseModel, Field
 
 from app.agent_core import clear_agent_cooldowns, get_agent_circuit_status
 from app.config import (
+    SEED_DATA_DIR,
     STATIC_DIR,
+    resolve_state_dir,
     activate_prompt_version,
     export_promotions_csv,
     export_promotions_template_csv,
@@ -334,6 +336,11 @@ async def admin_basic_auth(request: Request, call_next):
     )
 
 db = Database()
+if resolve_state_dir() is not None:
+    db.seed_from_json_if_empty(
+        SEED_DATA_DIR / "seed_products.json",
+        SEED_DATA_DIR / "seed_qa.json",
+    )
 engine = ChatEngine(db)
 
 if STATIC_DIR.exists():

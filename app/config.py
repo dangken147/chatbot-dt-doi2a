@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -23,10 +24,53 @@ from dotenv import load_dotenv
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
-PROMPTS_DIR = DATA_DIR / "prompts"
+SEED_DATA_DIR = BASE_DIR / "data"
 STATIC_DIR = BASE_DIR / "static"
-ENV_PATH = BASE_DIR / ".env"
+
+_STATE_BOOTSTRAP_FILES = (
+    "bot_identity.json",
+    "company_profile.json",
+    "promotions.json",
+    "policies.json",
+    "region_rules.json",
+)
+
+
+def resolve_state_dir() -> Path | None:
+    """Nhận diện thư mục ghi bền vững (/state trên VPS DT Lab hoặc DT_STATE_DIR); trả None khi chạy local."""
+    override = os.getenv("DT_STATE_DIR", "").strip()
+    if override:
+        p = Path(override)
+        if p.is_dir() and os.access(p, os.W_OK):
+            return p
+        return None
+    if os.name != "nt":
+        vps_state = Path("/state")
+        if vps_state.is_dir() and os.access(vps_state, os.W_OK):
+            return vps_state
+    return None
+
+
+def bootstrap_state_data(state_dir: Path, seed_dir: Path) -> Path:
+    """Chuẩn bị state_dir/data cho container read_only: true (chỉ copy file mặc định nếu chưa có)."""
+    data_dir = state_dir / "data"
+    (data_dir / "prompts").mkdir(parents=True, exist_ok=True)
+    for fname in _STATE_BOOTSTRAP_FILES:
+        src = seed_dir / fname
+        dst = data_dir / fname
+        if src.is_file() and not dst.exists():
+            shutil.copy2(src, dst)
+    return data_dir
+
+
+_ACTIVE_STATE_DIR = resolve_state_dir()
+if _ACTIVE_STATE_DIR is not None:
+    DATA_DIR = bootstrap_state_data(_ACTIVE_STATE_DIR, SEED_DATA_DIR)
+    ENV_PATH = _ACTIVE_STATE_DIR / ".env"
+else:
+    DATA_DIR = SEED_DATA_DIR
+    ENV_PATH = BASE_DIR / ".env"
+PROMPTS_DIR = DATA_DIR / "prompts"
 
 load_dotenv(ENV_PATH)
 
@@ -247,10 +291,16 @@ class Settings:
 
         self.app_host: str = os.getenv("APP_HOST", "127.0.0.1").strip()
         self.app_port: int = _safe_int_env("APP_PORT", 8000, 1, 65535)
-        db_path_env = os.getenv("DB_PATH", "dt_chatbot.db").strip()
-        self.db_path: Path = (
-            Path(db_path_env) if Path(db_path_env).is_absolute() else BASE_DIR / db_path_env
-        )
+        db_path_env = os.getenv("DB_PATH", "").strip()
+        if db_path_env:
+            self.db_path = (
+                Path(db_path_env) if Path(db_path_env).is_absolute() else BASE_DIR / db_path_env
+            )
+        else:
+            st_dir = resolve_state_dir()
+            self.db_path = (
+                (st_dir / "dt_chatbot.db") if st_dir is not None else (BASE_DIR / "dt_chatbot.db")
+            )
         prompt_env = os.getenv("PROMPT_VERSION_FILE", "").strip()
         self.prompt_version_file: Path | None = (BASE_DIR / prompt_env) if prompt_env else None
         # Xóa mtime cache và L2 cache trong RAM khi reload cấu hình nóng

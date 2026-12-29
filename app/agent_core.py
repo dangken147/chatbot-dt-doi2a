@@ -1051,6 +1051,82 @@ def _summarize_tool_trace_entry(name: str, args: Any, result: dict[str, Any]) ->
     }
 
 
+_OFFLINE_ORDER_INTENT_RE = re.compile(
+    r"\b(?:dat\s+don|len\s+don|dat\s+mua|chot\s+don|dat\s+\d|mua\s+\d|lay\s+\d|dat\s+mau|mua\s+mau|lay\s+mau)\b"
+)
+_OFFLINE_PRODUCT_SEARCH_RE = re.compile(
+    r"\b(?:yen|rong\s+nho|thach|che\s+yen|sua\s+yen|baby\s+joy|khanest|dtnest|okinawa|"
+    r"gia|bao\s+nhieu|san\s+pham|noi\s+bat|ban\s+chay|khong\s+duong|duong\s+phen|"
+    r"tre\s+em|nguoi\s+gia|nguoi\s+lon\s+tuoi|hop\s+qua|loc|hu\s+le)\b"
+)
+
+
+def _try_offline_prepare_order(
+    raw_text: str,
+    norm: str,
+    executor: AgentToolExecutor,
+    products: list[dict[str, Any]],
+    session: dict[str, Any],
+    draft_order: Any,
+) -> dict[str, Any] | None:
+    """Tạo/cập nhật đơn nháp 2 bước trong chế độ offline (dùng lại prepare_order_summary)."""
+    has_draft = isinstance(draft_order, dict) and not draft_order.get("awaiting_confirmation")
+    phone_m = re.search(r"(?<!\d)(0\d{9})(?!\d)", re.sub(r"[\s.-](?=\d)", "", raw_text))
+    name_m = re.search(r"(?:tên|người\s+nhận)\s*[:\-]?\s*([^,\n]+)", raw_text, re.IGNORECASE)
+    addr_m = re.search(r"(?:địa\s+chỉ|đ/c|giao\s+(?:tới|về|ở))\s*[:\-]?\s*([^\n]+)", raw_text, re.IGNORECASE)
+    wants_order = bool(_OFFLINE_ORDER_INTENT_RE.search(norm)) or (
+        has_draft and bool(phone_m or name_m or addr_m)
+    )
+    if not wants_order:
+        return None
+
+    qty_m = re.search(r"\b(\d{1,3})\s*(?:hu|hop|loc|goi|chen|khay|thung|chai|lon|cai|sp)\b", norm)
+    qty = int(qty_m.group(1)) if qty_m else 1
+    sku = ""
+    raw_upper = raw_text.upper()
+    for p in products:
+        sku_c = str(p.get("sku") or "").strip().upper()
+        if sku_c and re.search(rf"(?<![A-Z0-9]){re.escape(sku_c)}(?![A-Z0-9])", raw_upper):
+            sku = sku_c
+            break
+    if not sku:
+        ord_m = re.search(r"\b(?:mau|so|sp)\s*(\d{1,2})\b", norm)
+        last_prods = session.get("last_products") or []
+        if ord_m and 1 <= int(ord_m.group(1)) <= len(last_prods):
+            sku = str(last_prods[int(ord_m.group(1)) - 1]).strip()
+    if not sku and _OFFLINE_ORDER_INTENT_RE.search(norm):
+        prod_clause = re.split(r"(?:,|tên|người\s+nhận|sđt|sdt|địa\s+chỉ|đ/c)", raw_text, maxsplit=1, flags=re.IGNORECASE)[0]
+        resolved = executor._resolve_sku(prod_clause)
+        if resolved:
+            sku = str(resolved.get("sku") or "").strip()
+
+    args: dict[str, Any] = {}
+    if sku:
+        args["items"] = [{"sku": sku, "qty": qty}]
+    if name_m:
+        args["customer_name"] = re.split(r"\b(?:sđt|sdt|địa\s+chỉ|đ/c)\b", name_m.group(1), maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,:-")
+    if phone_m:
+        args["phone"] = phone_m.group(1)
+    if addr_m:
+        args["address"] = re.split(r"(?:,\s*(?:sđt|sdt|tên|người\s+nhận)\b)", addr_m.group(1), maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,:-")
+    if not args:
+        return None
+    res = executor.execute("prepare_order_summary", args)
+    msg = str(res.get("message") or executor.fallback_render or "").strip()
+    if not msg:
+        return None
+    return {
+        "reply": strip_markdown(msg),
+        "intent": "order_flow",
+        "matched_level": "offline_order_prepare",
+        "mode_used": "offline_minimal",
+        "cards": [],
+        "order_saved": executor.order_saved,
+        "support_saved": executor.support_saved,
+        "tool_calls_log": ["prepare_order_summary"],
+    }
+
+
 def _minimal_offline_fallback(
     *,
     raw_text: str,
@@ -1215,6 +1291,12 @@ def _minimal_offline_fallback(
                 "tool_calls_log": [],
             })
 
+    # 2b-bis. Đặt/cập nhật đơn nháp 2 bước offline (phục vụ VPS network_mode=none)
+    if norm:
+        ord_prep = _try_offline_prepare_order(raw_text, norm, executor, products, session, draft_order)
+        if ord_prep is not None:
+            return _with_trace(ord_prep)
+
     # 2c. Tra trực tiếp theo đúng mã SKU có trong câu hỏi (giá bán lẻ)
     raw_upper = raw_text.upper()
     for p in products:
@@ -1259,6 +1341,36 @@ def _minimal_offline_fallback(
                         "support_saved": None,
                         "tool_calls_log": [],
                     })
+
+    # 3b. Tìm kiếm sản phẩm tiếng Việt offline (chỉ khi có từ khóa SP/giá/đối tượng cụ thể)
+    if norm and _OFFLINE_PRODUCT_SEARCH_RE.search(norm):
+        sp_res = executor.execute("search_products", {"query": raw_text, "limit": 3})
+        if sp_res.get("ok") and int(sp_res.get("count") or 0) > 0 and executor.fallback_render:
+            return _with_trace({
+                "reply": strip_markdown(executor.fallback_render),
+                "intent": "product_price_recommend",
+                "matched_level": "offline_product_search",
+                "mode_used": "offline_minimal",
+                "cards": executor.resolved_output_cards(),
+                "order_saved": None,
+                "support_saved": None,
+                "tool_calls_log": ["search_products"],
+            })
+
+    # 3c. Tra Hybrid RAG Q&A offline cho câu hỏi rõ nghĩa (>=3 từ, bỏ câu chào/xin tư vấn chung)
+    if norm and len(norm.split()) >= 3 and "tu van giup" not in norm:
+        lk_res = executor.execute("lookup_knowledge", {"query": raw_text})
+        if lk_res.get("ok") and lk_res.get("found") and executor.fallback_render:
+            return _with_trace({
+                "reply": strip_markdown(executor.fallback_render),
+                "intent": "company_qa",
+                "matched_level": "offline_rag_qa",
+                "mode_used": "offline_minimal",
+                "cards": [],
+                "order_saved": None,
+                "support_saved": None,
+                "tool_calls_log": ["lookup_knowledge"],
+            })
 
     # 4. Câu lịch sự báo bận + mời để lại SĐT / gọi Hotline
     reply = (

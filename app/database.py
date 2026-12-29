@@ -570,6 +570,27 @@ class Database:
                     "ALTER TABLE chat_messages ADD COLUMN trace_json TEXT NOT NULL DEFAULT '{}'"
                 )
 
+    def seed_from_json_if_empty(
+        self,
+        products_path: Path,
+        qa_path: Path,
+    ) -> dict[str, int]:
+        """Nạp 1 lần danh mục SKU và Q&A sạch từ JSON chỉ khi bảng tương ứng đang rỗng (0 dòng)."""
+        seeded_products = 0
+        seeded_qa = 0
+        if self.count_products() == 0 and products_path.is_file():
+            raw_prods = json.loads(products_path.read_text(encoding="utf-8"))
+            if isinstance(raw_prods, list) and raw_prods:
+                seeded_products = self.upsert_products(raw_prods)
+        if self.count_qa() == 0 and qa_path.is_file():
+            raw_qas = json.loads(qa_path.read_text(encoding="utf-8"))
+            if isinstance(raw_qas, list) and raw_qas:
+                for item in raw_qas:
+                    if isinstance(item, dict) and item.get("question") and item.get("answer"):
+                        self.upsert_qa(item)
+                        seeded_qa += 1
+        return {"products": seeded_products, "qa": seeded_qa}
+
     # =========================================================================
     # PRODUCTS (SKU CRUD)
     # =========================================================================
