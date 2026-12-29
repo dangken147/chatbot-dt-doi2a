@@ -651,7 +651,7 @@ _POLICY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("khieu_nai", ("khieu nai", "phan anh", "giai quyet khieu nai", "gop y", "thai do nhan vien")),
     ("bao_mat", ("bao mat", "thong tin ca nhan", "thu thap thong tin", "xoa du lieu", "chinh sua du lieu", "chinh sua thong tin", "luu tru thong tin", "lo sdt", "lo thong tin", "chia se thong tin", "ban thong tin")),
     ("chu_quan", ("chu quan", "bo cong thuong", "thuong mai dien tu", "tmdt", "ten doanh nghiep", "phap nhan")),
-    ("van_chuyen", ("hoa don tai chinh", "phieu xuat kho", "chung tu giao", "nguyen dai", "nguyen kien", "hu hong trong qua trinh van chuyen", "hu hong khi van chuyen", "giao hang bao lau", "giao hang toan quoc", "mat may ngay", "may ngay nhan", "thoi gian giao", "don vi van chuyen", "cham giao", "phi ship", "tien ship", "cuoc van chuyen", "phi van chuyen", "giao nhan", "van chuyen")),
+    ("van_chuyen", ("hoa don tai chinh", "phieu xuat kho", "chung tu giao", "nguyen dai", "nguyen kien", "hu hong trong qua trinh van chuyen", "hu hong khi van chuyen", "giao hang bao lau", "giao hang toan quoc", "mat may ngay", "may ngay nhan", "thoi gian giao", "don vi van chuyen", "cham giao", "phi ship", "tien ship", "cuoc van chuyen", "phi van chuyen", "giao nhan", "van chuyen", "hoa toc", "giao nhanh", "ship nhanh", "giao trong ngay")),
 )
 
 

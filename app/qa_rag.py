@@ -6,7 +6,9 @@ import contextlib
 import hashlib
 import json
 import math
+import re
 import sqlite3
+import unicodedata
 from collections import Counter, OrderedDict
 from pathlib import Path
 from typing import Any
@@ -14,23 +16,79 @@ from typing import Any
 from app.pricing import normalize_text
 
 _VEC_DIM = 256
+_EMBED_VERSION = "v2"
 _MEM_VEC_CACHE: OrderedDict[tuple[str, str], list[float]] = OrderedDict()
 _MEM_VEC_CACHE_MAX = 512
 _RAG_INDEX_CACHE: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
 _RAG_INDEX_CACHE_MAX = 16
 
 _RAG_STOPWORDS = {
-    "a", "an", "anh", "ban", "ben", "cac", "cai", "chi", "cho", "co", "cua",
-    "da", "di", "do", "duoc", "e", "em", "gi", "ha", "hay", "ho", "hoi",
-    "k", "kh", "khong", "ko", "la", "lam", "luon", "ma", "minh", "mot",
-    "muon", "nao", "nay", "ne", "nha", "nhe", "nhi", "nhung", "noi", "o",
-    "oi", "sao", "shop", "the", "thi", "toi", "tui", "tu", "v", "va", "vay",
-    "ve", "voi", "xem",
+    "a", "an", "anh", "ban", "ben", "bn", "bnh", "buon", "cac", "cai", "chi",
+    "cho", "co", "cua", "da", "dc", "di", "do", "duoc", "e", "em", "gi", "ha",
+    "hay", "ho", "hoi", "hom", "k", "kh", "khg", "khong", "ko", "la", "lam",
+    "luon", "ma", "may", "minh", "mot", "muon", "nao", "nay", "ne", "nha",
+    "nhe", "nhi", "nhieu", "nhung", "noi", "o", "oi", "sao", "shop", "the",
+    "thi", "tieng", "toi", "troi", "tui", "tu", "v", "va", "vay", "ve", "voi",
+    "xem",
+}
+
+# Tách từ đồng âm mất dấu dễ gây false-positive (quá != quà, mưa != mua, trong != trồng)
+_HOMOGRAPH_DROP_EXACT = {"quá", "mưa"}
+_FARM_PREFIX_WORDS = {"nuôi", "vùng", "khu", "nuoi", "vung", "khu"}
+
+_RAG_PHRASE_SYNONYMS: tuple[tuple[str, str, bool], ...] = (
+    # (phrase, expansion, replace_original)
+    ("hoa toc", "giao hang van chuyen nhanh", True),
+    ("giao nhanh", "giao hang van chuyen", False),
+    ("ship nhanh", "giao hang van chuyen", False),
+    ("tu lanh", "bao quan lanh", False),
+    ("ngan mat", "bao quan lanh tu lanh", False),
+    ("nhap si", "mua si dai ly", False),
+    ("in logo", "gia cong oem", False),
+)
+
+_RAG_TOKEN_SYNONYMS: dict[str, str] = {
+    "hsd": "han su dung bao quan",
+    "ng": "nguoi",
+    "sp": "san pham",
 }
 
 
+def _prepare_rag_norm(text: str) -> str:
+    """Làm sạch từ đồng âm gây nhiễu trước khi bỏ dấu và mở rộng từ đồng nghĩa miền DT Food."""
+    nfc = unicodedata.normalize("NFC", str(text or "")).lower()
+    raw_words = re.findall(r"[a-zà-ỹ0-9]+", nfc)
+    kept: list[str] = []
+    for idx, w in enumerate(raw_words):
+        if w in _HOMOGRAPH_DROP_EXACT:
+            continue
+        if w == "trong" and (idx == 0 or raw_words[idx - 1] not in _FARM_PREFIX_WORDS):
+            continue
+        kept.append(w)
+    norm = normalize_text(" ".join(kept))
+    if not norm:
+        return ""
+    extras: list[str] = []
+    for phrase, exp, replace_orig in _RAG_PHRASE_SYNONYMS:
+        if re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", norm):
+            if replace_orig:
+                norm = re.sub(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", exp, norm)
+            else:
+                extras.append(exp)
+    expanded_words: list[str] = []
+    for w in norm.split():
+        syn = _RAG_TOKEN_SYNONYMS.get(w)
+        if syn:
+            expanded_words.extend(syn.split())
+        else:
+            expanded_words.append(w)
+    if extras:
+        expanded_words.extend(" ".join(extras).split())
+    return " ".join(expanded_words).strip()
+
+
 def _content_tokens(text: str) -> list[str]:
-    norm = normalize_text(text)
+    norm = _prepare_rag_norm(text)
     if not norm:
         return []
     words = [w for w in norm.split() if len(w) >= 2 and w not in _RAG_STOPWORDS]
@@ -40,7 +98,7 @@ def _content_tokens(text: str) -> list[str]:
 
 def _embed_dense_subword(text: str) -> list[float]:
     """Tạo vector 256 chiều đã chuẩn hóa L2 từ word unigram + char 3..5-gram (0 dependency, chịu lỗi chính tả)."""
-    norm = normalize_text(text)
+    norm = _prepare_rag_norm(text)
     vec = [0.0] * _VEC_DIM
     if not norm:
         return vec
@@ -88,7 +146,7 @@ def _qa_doc_text(qa: dict[str, Any]) -> str:
 
 
 def _qa_hash(doc_text: str) -> str:
-    return hashlib.sha256(doc_text.encode("utf-8")).hexdigest()[:24]
+    return hashlib.sha256(f"{_EMBED_VERSION}:{doc_text}".encode("utf-8")).hexdigest()[:24]
 
 
 _PRODUCT_GENERIC_WORDS = {
