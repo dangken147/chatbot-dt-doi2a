@@ -194,3 +194,139 @@ def test_verify_agent_reply_allows_grounded_buy_url_and_blocks_fabricated_url():
     assert ok_fake is False
     assert reason_fake.startswith("unverified_url:")
 
+
+def test_trap1_offtopic_banter_stays_warm_not_cold_handoff(tmp_path, monkeypatch):
+    from app import agent_core
+    from app.agent_core import AgentCore
+    from app.database import Database
+    from tests.test_agent_core import _enable_live_settings, _run_turn
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    _enable_live_settings(monkeypatch)
+    db = Database(db_path=tmp_path / "trap1.db")
+    db.upsert_products(list(_sample_products_map().values()))
+    for q in _sample_qa():
+        db.upsert_qa(q)
+    replies = iter(
+        [
+            "Dạ em đang trực quầy phục vụ anh đây ạ, cà phê chắc hẹn dịp khác, hay anh làm hũ yến chưng giải nhiệt cho khỏe nhé!",
+            "Dạ bên em không bán vợt cầu lông mà chuyên yến sào với rong nho bồi bổ sức khỏe sau giờ đánh cầu ạ, anh muốn xem thử vài mẫu không?",
+        ]
+    )
+
+    async def _fake_call(**kwargs):
+        return {
+            "ok": True,
+            "content": next(replies),
+            "tool_calls": [],
+            "error": "",
+            "status_code": 200,
+        }
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", _fake_call)
+    core = AgentCore()
+    session: dict[str, Any] = {}
+
+    for idx, msg in enumerate(("Tối nay đi cà phê với anh không?", "Bên mình có bán vợt cầu lông không?"), 1):
+        out = _run_turn(core, db, session, msg, turn_id=idx)
+        assert out["intent"] != "handoff"
+        assert "trợ lý ai của dt food" not in out["reply"].lower()
+        assert out["trace"]["verifier"]["ok"] is True
+
+    assert db.list_support_tickets() == []
+
+
+def test_trap2_stacked_promo_calculation_deterministic(tmp_path):
+    from app.agent_tools import AgentToolExecutor
+    from app.database import Database
+    from app.llm_client import verify_agent_reply
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    db = Database(db_path=tmp_path / "trap2.db")
+    prods = list(_sample_products_map().values())
+    promos = _sample_promotions()
+    promos["allow_stacking"] = False
+
+    ex = AgentToolExecutor(
+        db=db,
+        user_id="trap2_user",
+        channel="messenger",
+        session={},
+        turn_id=1,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=promos,
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message="mua 7 hũ KhaNest đường phèn có được tặng 1 kèm giảm thêm 20% và freeship không",
+        dry_run=True,
+    )
+    quote = ex.execute("quote_cart", {"items": [{"sku": "KN-YDP70", "qty": 7}]})
+    assert quote["ok"] is True
+    assert quote["total_price"] == 287000
+    assert quote["gifts"]
+
+    facts = "\n".join(ex.verified_facts)
+    ok_bad, reason_bad = verify_agent_reply(
+        "Dạ 7 hũ là 287.000đ, tặng 1 hũ, kèm giảm 20% và freeship toàn quốc ạ!",
+        facts,
+    )
+    assert ok_bad is False
+    assert reason_bad.startswith(("hallucinated_promo:", "unverified_percent:"))
+
+    ok_good, _ = verify_agent_reply(
+        "Dạ 7 hũ KhaNest yến đường phèn tổng 287.000đ (chưa gồm phí ship), tặng 1 hũ cùng loại; hiện không cộng dồn thêm ưu đãi khác ạ.",
+        facts,
+    )
+    assert ok_good is True
+
+
+def test_trap3_direct_buy_now_returns_verified_price_and_buy_url(tmp_path, monkeypatch):
+    from app import agent_core
+    from app.agent_core import AgentCore
+    from app.database import Database
+    from tests.test_agent_core import _enable_live_settings, _run_turn
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    _enable_live_settings(monkeypatch)
+    db = Database(db_path=tmp_path / "trap3.db")
+    db.upsert_products(list(_sample_products_map().values()))
+    for q in _sample_qa():
+        db.upsert_qa(q)
+    step = {"n": 0}
+
+    async def _fake_call(**kwargs):
+        step["n"] += 1
+        if step["n"] == 1:
+            return {
+                "ok": True,
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_q1",
+                        "name": "quote_cart",
+                        "arguments": {"items": [{"sku": "KN-YDP70", "qty": 2}]},
+                        "raw_arguments": '{"items": [{"sku": "KN-YDP70", "qty": 2}]}',
+                    }
+                ],
+                "error": "",
+                "status_code": 200,
+            }
+        return {
+            "ok": True,
+            "content": "Dạ 2 hũ KhaNest yến chưng đường phèn tổng 82.000đ (chưa gồm phí ship). Anh đặt nhanh tại https://sieuthidt.com hoặc nhắn tên, SĐT, địa chỉ để em lên đơn ngay nhé!",
+            "tool_calls": [],
+            "error": "",
+            "status_code": 200,
+        }
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", _fake_call)
+    core = AgentCore()
+    out = _run_turn(core, db, {}, "Mua ngay 2 hũ KhaNest yến đường phèn, gửi link cho anh", turn_id=1)
+    assert "82.000đ" in out["reply"]
+    assert "https://sieuthidt.com" in out["reply"]
+    assert out["trace"]["verifier"]["ok"] is True
+    assert out["trace"]["verifier"]["repaired"] is False
+
+
