@@ -2657,10 +2657,9 @@
   <main class="main">
     <section id="tab-dashboard" class="section active">
       <div class="page-header">
-        <div><h1>Dashboard</h1><div class="dash-note">Tổng quan kinh doanh và vận hành chatbot</div></div>
+        <h1>Dashboard</h1>
         <div class="dash-toolbar">
-          <label for="dashDays">Thời gian</label>
-          <select id="dashDays" onchange="loadDashboard()">
+          <select id="dashDays" aria-label="Khoảng thời gian" onchange="loadDashboard()">
             <option value="1">Hôm nay</option>
             <option value="7" selected>7 ngày gần nhất</option>
             <option value="30">30 ngày gần nhất</option>

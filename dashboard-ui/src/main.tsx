@@ -24,8 +24,12 @@ declare global {
 const number = (n: number) => n.toLocaleString("vi-VN");
 const money = (n: number) => number(n) + "đ";
 const percent = (n: number | null) => n == null ? "—" : number(n) + "%";
+const shortDate = (iso: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+};
 const channelName = (c: string) => ({ messenger: "Messenger", zalo: "Zalo", web: "Web API" })[c] || c;
-const empty = <div className="dash-empty">Chưa có dữ liệu trong khoảng thời gian này.</div>;
+const empty = <div className="dash-empty">Chưa có dữ liệu.</div>;
 const iconPaths = {
   value: "M3 6h18v12H3z M3 10h18 M7 15h3",
   orders: "M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10",
@@ -65,8 +69,7 @@ function Trend({ data }: { data: Summary }) {
         <option value="order_value">Giá trị đơn</option><option value="messages">Tin khách</option>
       </select>
     </div>
-    <div className="dash-note">Theo ngày · {metric === "order_value" ? "Giá trị đơn đặt chưa hủy (đ)" : "Số tin khách"}</div>
-    <svg className="dash-chart" viewBox="0 0 600 185" role="img" aria-label="Xu hướng theo ngày. Chọn ngày bên dưới để xem giá trị.">
+    <svg className="dash-chart" viewBox="0 0 600 185" role="img" aria-label="Xu hướng theo ngày">
       {Array.from({ length: 5 }, (_, i) => <g key={i}>
         <line x1="85" x2="575" y1={150-i*31.25} y2={150-i*31.25} stroke="var(--border)" strokeDasharray={i ? "3 4" : undefined} />
         <text x="77" y={154-i*31.25} textAnchor="end">{compact(max*i/4)}</text>
@@ -87,43 +90,42 @@ function Trend({ data }: { data: Summary }) {
       {active && selected != null && <line x1={x(selected)} x2={x(selected)} y1="20" y2="150" stroke="var(--accent)" strokeDasharray="4 4" pointerEvents="none" />}
     </svg>
     <div className="dash-chart-footer">
-      <span className="dash-note">Cao nhất · {metric === "order_value" ? money(high) : number(high)}</span>
-      <label className="dash-note">Xem ngày <select value={selected ?? ""} onChange={e => setSelected(e.target.value === "" ? null : Number(e.target.value))}>
-        <option value="">Chọn ngày</option>{rows.map((r,i) => <option key={r.date} value={i}>{r.date}</option>)}
-      </select></label>
+      <span className="dash-note">Cao nhất: {metric === "order_value" ? money(high) : number(high)}</span>
+      <select aria-label="Xem chi tiết theo ngày" value={selected ?? ""} onChange={e => setSelected(e.target.value === "" ? null : Number(e.target.value))}>
+        <option value="">Chọn ngày</option>{rows.map((r,i) => <option key={r.date} value={i}>{shortDate(r.date)}</option>)}
+      </select>
     </div>
-    {active && <div className="dash-chart-detail" aria-live="polite">{active.date} · <strong>{metric === "order_value" ? money(active[metric]) : number(active[metric])}</strong></div>}
+    {active && <div className="dash-chart-detail" aria-live="polite">{shortDate(active.date)} · <strong>{metric === "order_value" ? money(active[metric]) : number(active[metric])}</strong></div>}
   </article>;
 }
 
 function Dashboard({ data }: { data: Summary }) {
   const reduce = useShouldReduceMotion();
-  const cards: { icon: keyof typeof iconPaths; label: string; value: number | null; suffix?: string; note: string }[] = [
-    { icon: "value", label: "Giá trị đơn đặt", value: data.order_value, suffix: "đ", note: "Đơn chưa hủy (Mới, Đã xác nhận, Đang giao, Hoàn tất)" },
-    { icon: "orders", label: "Đơn hàng", value: data.orders, note: number(data.confirmed_orders) + " đơn đã qua nhân viên xác nhận" },
-    { icon: "users", label: "Khách nhắn tin", value: data.users, note: "Theo ID hội thoại trong kỳ" },
-    { icon: "conversion", label: "Tỷ lệ chuyển đổi", value: data.conversion, suffix: "%", note: "Khách nhắn và chốt đơn chưa hủy trong kỳ" }
+  const cards: { icon: keyof typeof iconPaths; label: string; value: number | null; suffix?: string; note?: string }[] = [
+    { icon: "value", label: "Giá trị đơn", value: data.order_value, suffix: "đ", note: "Không tính đơn hủy" },
+    { icon: "orders", label: "Đơn hàng", value: data.orders, note: number(data.confirmed_orders) + " đã xác nhận" },
+    { icon: "users", label: "Khách nhắn tin", value: data.users },
+    { icon: "conversion", label: "Tỷ lệ chuyển đổi", value: data.conversion, suffix: "%", note: "Khách chốt / tổng khách" }
   ];
   return <>
-    <div className="dash-note">{data.start} đến {data.end}</div>
+    <div className="dash-period">{shortDate(data.start)} – {shortDate(data.end)}</div>
     <div className="dash-grid">{cards.map(c => <article className="dash-card" key={c.label}>
       <div className="dash-kpi-head"><div className="dash-label">{c.label}</div><span className={"dash-kpi-icon " + c.icon}><DashIcon kind={c.icon} /></span></div>
       <div className="dash-value">{c.value == null ? "—" : number(c.value) + (c.suffix || "")}</div>
-      <div className="dash-note">{c.note}</div>
+      {c.note && <div className="dash-note">{c.note}</div>}
     </article>)}</div>
     <div className="dash-panels">
       <Trend data={data} />
       <article className="dash-card dash-channel"><h2>Hiệu quả theo kênh</h2>
-        <div className="dash-note">Thanh biểu thị tỷ trọng khách · % là tỷ lệ chuyển đổi</div>
         {data.channels.length ? data.channels.map((c, i) => <div className="dash-row" key={c.channel}>
           <div style={{ flex: 1, minWidth: 0 }}><strong>{channelName(c.channel)}</strong>
             <div className="dash-bar"><motion.span style={{ originX: 0 }}
               initial={reduce ? false : { scaleX: 0 }} animate={{ scaleX: data.users ? c.users/data.users : 0 }}
               transition={{ duration: .95, ease: ease.out, delay: reduce ? 0 : .2 + i * .18 }} /></div>
-          </div><div className="dash-channel-numbers"><strong>{percent(c.users ? Math.round(1000*c.converted/c.users)/10 : null)}</strong><span>{number(c.users)} khách</span></div>
+          </div><div className="dash-channel-numbers"><strong>{percent(c.users ? Math.round(1000*c.converted/c.users)/10 : null)} chốt</strong><span>{number(c.users)} khách</span></div>
         </div>) : empty}
       </article>
-      <article className="dash-card"><h2>Top sản phẩm</h2><div className="dash-note">Theo số lượng trong đơn chưa hủy</div>
+      <article className="dash-card"><h2>Top sản phẩm</h2>
         {data.products.length ? data.products.map(p => <div className="dash-row" key={p.sku}>
           <div><strong>{p.name}</strong><div className="dash-note">{p.sku}</div></div><span>{number(p.quantity)} sp</span>
         </div>) : empty}
@@ -133,10 +135,10 @@ function Dashboard({ data }: { data: Summary }) {
           <div className="dash-row" key={s}><StatusBadge status={s} /><strong>{number(n)}</strong></div>) : empty}
       </article>
       <article className="dash-card"><h2>Vận hành chatbot</h2>
-        <div className="dash-row"><span>Thời gian phản hồi trung bình</span><strong>
-          {data.avg_latency_ms == null ? "Chưa ghi nhận" : number(data.avg_latency_ms) + " ms"}</strong></div>
-        <div className="dash-row"><span>Phiếu hỗ trợ đang mở (tất cả thời gian)</span><strong>{number(data.pending_support)}</strong></div>
-        <button type="button" className="btn" onClick={() => window.switchTab("history", "orders")}>Mở đơn &amp; hỗ trợ</button>
+        <div className="dash-row"><span>Phản hồi trung bình</span><strong>
+          {data.avg_latency_ms == null ? "—" : number(data.avg_latency_ms) + " ms"}</strong></div>
+        <div className="dash-row"><span>Phiếu hỗ trợ chờ xử lý</span><strong>{number(data.pending_support)}</strong></div>
+        <button type="button" className="btn dash-action-btn" onClick={() => window.switchTab("history", "orders")}>Mở đơn &amp; hỗ trợ</button>
       </article>
       <article className="dash-card"><h2>Đơn gần đây</h2>
         {data.recent_orders.length ? data.recent_orders.map(o => <div className="dash-row" key={o.id}>

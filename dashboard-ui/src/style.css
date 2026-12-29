@@ -46,28 +46,33 @@
 }
 #tab-dashboard .page-header {
   align-items: center;
-  gap: 16px;
-  margin-bottom: 22px;
+  gap: 12px;
+  margin-bottom: 14px;
 }
 #tab-dashboard .page-header h1 {
-  font-size: clamp(26px, 3vw, 36px);
-  letter-spacing: -.045em;
-  line-height: 1.2;
-  margin: 0 0 5px;
+  font-size: 21px;
+  letter-spacing: -.01em;
+  line-height: 1.25;
+  margin: 0;
 }
 #tab-dashboard .dash-toolbar select,
 #tab-dashboard .dash-toolbar .btn,
 #dashContent select {
-  min-height: 38px;
+  min-height: 36px;
+}
+#dashContent .dash-period {
+  color: var(--muted);
+  font-size: 12.5px;
+  margin-bottom: 10px;
 }
 #dashContent .dash-grid {
   gap: 12px;
-  margin: 12px 0 18px;
+  margin: 0 0 14px;
 }
 #dashContent .dash-card {
-  border-radius: 14px;
-  padding: 18px 20px;
-  box-shadow: 0 2px 5px rgba(15, 23, 42, .035);
+  border-radius: 12px;
+  padding: 15px 16px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, .03);
 }
 #dashContent .dash-kpi-head {
   display: flex;
@@ -78,23 +83,23 @@
 #dashContent .dash-kpi-icon {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
-  border-radius: 10px;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 9px;
   background: var(--accent-soft);
   color: var(--accent);
 }
-#dashContent .dash-kpi-icon svg { width: 19px; height: 19px; }
+#dashContent .dash-kpi-icon svg { width: 17px; height: 17px; }
 #dashContent .dash-kpi-icon.orders { background: var(--fb-soft); color: var(--fb); }
 #dashContent .dash-kpi-icon.users { background: var(--zalo-soft); color: var(--zalo); }
 #dashContent .dash-kpi-icon.conversion { background: var(--warn-soft); color: var(--warn); }
-#dashContent .dash-label { font-size: 14px; font-weight: 600; }
+#dashContent .dash-label { font-size: 13px; font-weight: 600; }
 #dashContent .dash-value {
-  font-size: clamp(24px, 2.5vw, 36px);
-  line-height: 1.25;
-  font-weight: 750;
-  margin: 8px 0 4px;
+  font-size: clamp(21px, 2vw, 28px);
+  line-height: 1.2;
+  font-weight: 700;
+  margin: 6px 0 3px;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
@@ -106,13 +111,14 @@
 #dashContent .dash-panels > .dash-trend { grid-column: span 7; }
 #dashContent .dash-panels > .dash-channel { grid-column: span 5; }
 #dashContent .dash-card h2 {
-  font-size: 19px;
-  line-height: 1.35;
-  letter-spacing: -.025em;
-  margin: 0 0 5px;
+  font-size: 15.5px;
+  line-height: 1.3;
+  letter-spacing: -.01em;
+  margin: 0 0 8px;
 }
-#dashContent .dash-note { line-height: 1.5; }
-#dashContent .dash-row { padding: 12px 0; }
+#dashContent .dash-note { font-size: 12.5px; line-height: 1.4; }
+#dashContent .dash-row { padding: 9px 0; }
+#dashContent .dash-action-btn { margin-top: 10px; }
 #dashContent .dash-channel .dash-row { gap: 16px; }
 #dashContent .dash-channel .dash-bar { height: 9px; margin-top: 9px; }
 #dashContent .dash-channel-numbers {

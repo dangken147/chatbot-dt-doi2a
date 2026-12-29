@@ -128,8 +128,15 @@ def test_dashboard_index_html_has_no_duplicate_fallback_or_double_init_load():
 
     root = Path(__file__).resolve().parent.parent
     index_html = (root / "static" / "index.html").read_text(encoding="utf-8")
+    dash_css = (root / "dashboard-ui" / "src" / "style.css").read_text(encoding="utf-8")
+    dash_tsx = (root / "dashboard-ui" / "src" / "main.tsx").read_text(encoding="utf-8")
     assert "function renderDashboard(" not in index_html
     assert "function renderDashChart(" not in index_html
     assert "else loadDashboard();" not in index_html
     assert "/static/dashboard-build/dashboard.js" in index_html
+    # Compact, unified header & zero redundant dashboard descriptions
+    assert "Tổng quan kinh doanh và vận hành chatbot" not in index_html
+    assert "clamp(26px, 3vw, 36px)" not in dash_css
+    assert "Thanh biểu thị tỷ trọng khách" not in dash_tsx
+    assert "Theo ID hội thoại trong kỳ" not in dash_tsx
 
