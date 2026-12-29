@@ -6,7 +6,7 @@ import "./style.css";
 
 type Order = { id: number; created_at: string; product_name: string; total_price: number; status: string };
 type Summary = {
-  start: string; end: string; users: number; orders: number; confirmed_orders: number;
+  start: string; end: string; users: number; orders: number; active_orders?: number; confirmed_orders: number;
   order_value: number; conversion: number | null; avg_latency_ms: number | null; pending_support: number;
   daily: { date: string; messages: number; order_value: number }[];
   channels: { channel: string; users: number; converted: number }[];
@@ -16,6 +16,7 @@ type Summary = {
 declare global {
   interface Window {
     dashboardReactRender?: (data: Summary | null, error?: string) => void;
+    _pendingDashboard?: { data: Summary | null; error?: string } | null;
     loadDashboard: () => void;
     switchTab: (tab: string, subtab?: string) => void;
   }
@@ -64,7 +65,7 @@ function Trend({ data }: { data: Summary }) {
         <option value="order_value">Giá trị đơn</option><option value="messages">Tin khách</option>
       </select>
     </div>
-    <div className="dash-note">Theo ngày · {metric === "order_value" ? "Giá trị đơn xác nhận (đ)" : "Số tin khách"}</div>
+    <div className="dash-note">Theo ngày · {metric === "order_value" ? "Giá trị đơn đặt chưa hủy (đ)" : "Số tin khách"}</div>
     <svg className="dash-chart" viewBox="0 0 600 185" role="img" aria-label="Xu hướng theo ngày. Chọn ngày bên dưới để xem giá trị.">
       {Array.from({ length: 5 }, (_, i) => <g key={i}>
         <line x1="85" x2="575" y1={150-i*31.25} y2={150-i*31.25} stroke="var(--border)" strokeDasharray={i ? "3 4" : undefined} />
@@ -98,10 +99,10 @@ function Trend({ data }: { data: Summary }) {
 function Dashboard({ data }: { data: Summary }) {
   const reduce = useShouldReduceMotion();
   const cards: { icon: keyof typeof iconPaths; label: string; value: number | null; suffix?: string; note: string }[] = [
-    { icon: "value", label: "Giá trị đơn xác nhận", value: data.order_value, suffix: "đ", note: "Đã xác nhận, đang giao, hoàn tất" },
-    { icon: "orders", label: "Đơn hàng", value: data.orders, note: number(data.confirmed_orders) + " đơn đã xác nhận trở lên" },
+    { icon: "value", label: "Giá trị đơn đặt", value: data.order_value, suffix: "đ", note: "Đơn chưa hủy (Mới, Đã xác nhận, Đang giao, Hoàn tất)" },
+    { icon: "orders", label: "Đơn hàng", value: data.orders, note: number(data.confirmed_orders) + " đơn đã qua nhân viên xác nhận" },
     { icon: "users", label: "Khách nhắn tin", value: data.users, note: "Theo ID hội thoại trong kỳ" },
-    { icon: "conversion", label: "Tỷ lệ chuyển đổi", value: data.conversion, suffix: "%", note: "Khách có đơn xác nhận trong kỳ" }
+    { icon: "conversion", label: "Tỷ lệ chuyển đổi", value: data.conversion, suffix: "%", note: "Khách nhắn và chốt đơn chưa hủy trong kỳ" }
   ];
   return <>
     <div className="dash-note">{data.start} đến {data.end}</div>
@@ -122,7 +123,7 @@ function Dashboard({ data }: { data: Summary }) {
           </div><div className="dash-channel-numbers"><strong>{percent(c.users ? Math.round(1000*c.converted/c.users)/10 : null)}</strong><span>{number(c.users)} khách</span></div>
         </div>) : empty}
       </article>
-      <article className="dash-card"><h2>Top sản phẩm</h2><div className="dash-note">Theo số lượng trong đơn đã xác nhận</div>
+      <article className="dash-card"><h2>Top sản phẩm</h2><div className="dash-note">Theo số lượng trong đơn chưa hủy</div>
         {data.products.length ? data.products.map(p => <div className="dash-row" key={p.sku}>
           <div><strong>{p.name}</strong><div className="dash-note">{p.sku}</div></div><span>{number(p.quantity)} sp</span>
         </div>) : empty}
@@ -158,5 +159,11 @@ if (element) {
     </ReducedMotionConfig>);
   };
   window.dashboardReactRender = render;
-  if (document.getElementById("tab-dashboard")?.classList.contains("active")) window.loadDashboard();
+  if (window._pendingDashboard) {
+    const pending = window._pendingDashboard;
+    window._pendingDashboard = null;
+    render(pending.data, pending.error);
+  } else if (document.getElementById("tab-dashboard")?.classList.contains("active")) {
+    window.loadDashboard();
+  }
 }
