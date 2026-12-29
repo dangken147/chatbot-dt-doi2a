@@ -41,6 +41,10 @@ _DETAIL_NOTES_QUERY_RE = re.compile(
     r"lysine|chi tiet|mo ta|dac diem|bao nhieu gram|bao nhieu g|bao nhieu ml)\b|%",
     re.IGNORECASE,
 )
+_BUY_LINK_QUERY_RE = re.compile(
+    r"\b(?:link|duong\s+link|website|web|mua\s+ngay|dat\s+mua|mua\s+o\s+dau|trang\s+chu)\b",
+    re.IGNORECASE,
+)
 _QUESTION_ADDR_RE = re.compile(
     r"(?:\?|\b(?:bao nhieu|gia sao|may ngay|bao lau|duoc khong|co lau|co can|tan nha|co giao|co ship|co freeship|co giam|co khuyen mai|ship bao nhieu|thanh toan|la gi|nhu the nao)\b)",
     re.IGNORECASE,
@@ -1092,18 +1096,28 @@ class AgentToolExecutor:
         want_full_notes = (len(hits) == 1) or bool(
             _DETAIL_NOTES_QUERY_RE.search(normalize_text(f"{query} {self.raw_user_message}"))
         )
+        want_buy_url = (len(hits) == 1) or bool(
+            _BUY_LINK_QUERY_RE.search(normalize_text(f"{query} {self.raw_user_message}"))
+        )
+        seen_buy_urls: set[str] = set()
         if preserve_last_products:
             if not self._turn_search_cards:
                 self.cards = []
             for idx, p in enumerate(hits, 1):
                 pos_idx = ord_matched_pos if ord_matched_pos is not None else idx
-                item, full_line, notes_out = self._format_search_hit(p, pos_idx, want_full_notes)
+                item, full_line, notes_out = self._format_search_hit(
+                    p, pos_idx, want_full_notes, include_buy_url=want_buy_url
+                )
                 items_out.append(item)
                 if not self._turn_search_cards:
                     self.cards.append(self._build_card(p))
                 fact_lines.append(full_line)
                 if notes_out:
                     fact_lines.append(f"{item['name']} — {notes_out}")
+                burl = str(item.get("buy_url") or "").strip()
+                if burl and burl not in seen_buy_urls:
+                    seen_buy_urls.add(burl)
+                    fact_lines.append(f"Link mua hàng: {burl}")
                 render_lines.append(full_line)
             self.verified_facts.extend(fact_lines)
             prod_render = (
@@ -1130,11 +1144,17 @@ class AgentToolExecutor:
                     pos_idx = len(self._turn_search_skus)
                 else:
                     pos_idx = None
-                item, full_line, notes_out = self._format_search_hit(p, pos_idx, want_full_notes)
+                item, full_line, notes_out = self._format_search_hit(
+                    p, pos_idx, want_full_notes, include_buy_url=want_buy_url
+                )
                 items_out.append(item)
                 fact_lines.append(full_line)
                 if notes_out:
                     fact_lines.append(f"{item['name']} — {notes_out}")
+                burl = str(item.get("buy_url") or "").strip()
+                if burl and burl not in seen_buy_urls:
+                    seen_buy_urls.add(burl)
+                    fact_lines.append(f"Link mua hàng: {burl}")
                 if sku_u not in self._turn_search_line_skus:
                     self._turn_search_line_skus.add(sku_u)
                     self._turn_search_lines.append(full_line)
@@ -1153,7 +1173,12 @@ class AgentToolExecutor:
         return {"ok": True, "count": len(items_out), "products": items_out}
 
     def _format_search_hit(
-        self, p: dict[str, Any], pos_idx: int | None, want_full_notes: bool
+        self,
+        p: dict[str, Any],
+        pos_idx: int | None,
+        want_full_notes: bool,
+        *,
+        include_buy_url: bool = False,
     ) -> tuple[dict[str, Any], str, str]:
         """Chuẩn hóa 1 sản phẩm khớp thành (item_dict, full_line, notes_out) dùng chung cho 2 nhánh search."""
         price = int(p.get("retail_price") or 0)
@@ -1164,6 +1189,7 @@ class AgentToolExecutor:
         notes_full = _sanitize_copy(str(p.get("notes") or "").strip())
         notes_out = notes_full if want_full_notes else ""
         clean_name = _sanitize_copy(p["name"])
+        buy_url = str(p.get("buy_url") or "").strip() if include_buy_url else ""
         item = {
             "index": pos_idx,
             "sku": p["sku"],
@@ -1178,6 +1204,8 @@ class AgentToolExecutor:
             "has_image": bool(product_image_url(p["sku"])),
             "notes": notes_out,
         }
+        if buy_url:
+            item["buy_url"] = buy_url
         prefix = f"{pos_idx}." if pos_idx is not None else "-"
         line = f"{prefix} {clean_name}: {price_display}"
         full_line = f"{line} (Ưu đãi: {promo_label})" if promo_label else line
@@ -1233,8 +1261,11 @@ class AgentToolExecutor:
         gifts_out: list[str] = list(calc.get("promo_gifts") or [])
         fact_lines: list[str] = []
         render_lines: list[str] = []
+        quote_buy_urls: list[str] = []
         for item in calc["lines"]:
             unit = item.get("unit_label") or infer_product_unit(item["name"])
+            prod_rec = self.by_sku.get(str(item["sku"]).upper()) or {}
+            burl = str(prod_rec.get("buy_url") or "").strip()
             line_entry: dict[str, Any] = {
                 "sku": item["sku"],
                 "name": _sanitize_copy(item["name"]),
@@ -1245,6 +1276,10 @@ class AgentToolExecutor:
                 "subtotal": item["line_total"],
                 "subtotal_display": format_vnd(item["line_total"]),
             }
+            if burl:
+                line_entry["buy_url"] = burl
+                if burl not in quote_buy_urls:
+                    quote_buy_urls.append(burl)
             line_txt = (
                 f"- {item['qty']} {unit} {_sanitize_copy(item['name'])} "
                 f"({format_vnd(item['unit_price'])}/{unit}): {format_vnd(item['line_total'])}"
@@ -1268,6 +1303,8 @@ class AgentToolExecutor:
         fact_lines.append(f"Tổng tiền hàng: {total_display} (chưa gồm phí ship).")
         for g in gifts_out:
             fact_lines.append(g)
+        for burl in quote_buy_urls:
+            fact_lines.append(f"Link mua hàng: {burl}")
 
         order_state = self.session.setdefault("order_state", {})
         new_cart = [{"sku": it["sku"], "qty": it["qty"]} for it in calc["lines"]]

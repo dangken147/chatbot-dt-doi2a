@@ -557,6 +557,7 @@ def _build_session_product_facts(
     last_prods = session.get("last_products") or []
     prompt_lines: list[str] = []
     fact_lines: list[str] = []
+    seen_urls: set[str] = set()
     for idx, sku in enumerate(last_prods[:10], 1):
         p = products_by_sku.get(str(sku).upper())
         if not p:
@@ -570,8 +571,15 @@ def _build_session_product_facts(
         promo_label = format_sku_promo_label(promo_rule, p["name"]) if promo_rule else ""
         promo_bit = f" | ưu đãi: {promo_label}" if promo_label else ""
         img_bit = "" if product_image_url(p["sku"]) else " [chưa có ảnh]"
-        prompt_lines.append(f"  {idx}. {p['sku']} — {name_clean} ({ptxt}{target_bit}{promo_bit}){img_bit}")
+        burl = str(p.get("buy_url") or "").strip()
+        url_prompt_bit = f" | link mua: {burl}" if (burl and len(last_prods) == 1) else ""
+        prompt_lines.append(
+            f"  {idx}. {p['sku']} — {name_clean} ({ptxt}{target_bit}{promo_bit}{url_prompt_bit}){img_bit}"
+        )
         fact_lines.append(f"{idx}. {name_clean}: {ptxt}{target_bit}{promo_bit}")
+        if burl and burl not in seen_urls:
+            seen_urls.add(burl)
+            fact_lines.append(f"Link mua hàng: {burl}")
         notes_clean = _sanitize_copy(str(p.get("notes") or "").strip())
         if notes_clean:
             fact_lines.append(f"{name_clean} — {notes_clean}")

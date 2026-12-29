@@ -463,6 +463,25 @@ def verify_agent_reply(
     if _BAD_PRICE_PLUS_RE.search(cand_norm):
         return False, "bad_price_separator"
 
+    cand_urls = re.findall(r"https?://[^\s<>\"')]+", text, flags=re.IGNORECASE)
+    if cand_urls:
+        url_sources = f"{allowed_tool_facts or ''}\n{user_message or ''}"
+        allowed_hosts: set[str] = set()
+        for su in re.findall(r"https?://[^\s<>\"')]+", url_sources, flags=re.IGNORECASE):
+            sh = (urlparse(su.rstrip(".,;:!?)]\"'")).hostname or "").lower().removeprefix("www.")
+            if sh:
+                allowed_hosts.add(sh)
+        for bare_dom in re.findall(
+            r"\b(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|vn|net|org|com\.vn))\b",
+            url_sources,
+            flags=re.IGNORECASE,
+        ):
+            allowed_hosts.add(bare_dom.lower().removeprefix("www."))
+        for cu in cand_urls:
+            ch = (urlparse(cu.rstrip(".,;:!?)]\"'")).hostname or "").lower().removeprefix("www.")
+            if ch and ch not in allowed_hosts:
+                return False, f"unverified_url:{ch}"
+
     return True, "ok"
 
 

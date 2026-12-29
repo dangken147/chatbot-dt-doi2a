@@ -110,3 +110,87 @@ def test_dynamic_prompt_injects_persona_while_static_prompt_stays_cache_invarian
     assert "Sắc thái tư vấn" in dyn_elder
     assert "Sắc thái tư vấn" in dyn_snack
     assert dyn_elder != dyn_snack
+
+
+def test_search_products_and_quote_cart_expose_buy_url_without_browse_spam(tmp_path):
+    from app.agent_tools import AgentToolExecutor
+    from app.database import Database
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    db = Database(db_path=tmp_path / "buy_url.db")
+    prods = list(_sample_products_map().values())
+
+    # 1. Browse list (>=2 items) must NOT spam buy_url into fallback_render
+    ex_browse = AgentToolExecutor(
+        db=db,
+        user_id="u_url",
+        channel="web",
+        session={},
+        turn_id=1,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=_sample_promotions(),
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message="cho anh vài sản phẩm nổi bật",
+        dry_run=True,
+    )
+    res_browse = ex_browse.execute("search_products", {"query": "", "limit": 3})
+    assert res_browse["count"] >= 2
+    assert "https://sieuthidt.com" not in ex_browse.fallback_render
+
+    # 2. Single-item detail or explicit link request MUST expose buy_url in item & verified_facts
+    ex_single = AgentToolExecutor(
+        db=db,
+        user_id="u_url",
+        channel="web",
+        session={},
+        turn_id=2,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=_sample_promotions(),
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message="gửi link mua KN-YDP70 cho anh",
+        dry_run=True,
+    )
+    res_single = ex_single.execute("search_products", {"query": "KN-YDP70"})
+    assert res_single["count"] >= 1
+    assert res_single["products"][0]["sku"] == "KN-YDP70"
+    assert res_single["products"][0].get("buy_url") == "https://sieuthidt.com"
+    assert any("https://sieuthidt.com" in f for f in ex_single.verified_facts)
+
+    # 3. quote_cart MUST expose buy_url on items and in verified_facts
+    res_quote = ex_single.execute("quote_cart", {"items": [{"sku": "KN-YDP70", "qty": 2}]})
+    assert res_quote["ok"] is True
+    assert res_quote["items"][0].get("buy_url") == "https://sieuthidt.com"
+    assert any("https://sieuthidt.com" in f for f in ex_single.verified_facts)
+
+
+def test_verify_agent_reply_allows_grounded_buy_url_and_blocks_fabricated_url():
+    from app.llm_client import verify_agent_reply
+
+    facts = "1. KhaNest - Yến chưng đường phèn 70ml: 41.000đ\nLink mua hàng: https://sieuthidt.com"
+    ok_real, reason_real = verify_agent_reply(
+        "Dạ giá 41.000đ/hũ, anh đặt trực tiếp tại https://sieuthidt.com nhé!",
+        facts,
+    )
+    assert ok_real is True and reason_real == "ok"
+
+    # Trailing punctuation after URL must not cause false positive
+    ok_punct, _ = verify_agent_reply(
+        "Dạ giá 41.000đ/hũ (https://sieuthidt.com).",
+        facts,
+    )
+    assert ok_punct is True
+
+    # Fabricated external store URL must be rejected
+    ok_fake, reason_fake = verify_agent_reply(
+        "Dạ anh mua ở https://shopee.vn/yen-sao-gia-re chỉ 41.000đ nhé!",
+        facts,
+    )
+    assert ok_fake is False
+    assert reason_fake.startswith("unverified_url:")
+
