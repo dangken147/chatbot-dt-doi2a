@@ -974,6 +974,14 @@
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
+    .msg-link {
+      color: var(--primary, #0b6bcb);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .msg-user .msg-link {
+      color: inherit;
+    }
     .msg-product-images {
       display: flex;
       flex-wrap: wrap;
@@ -6510,6 +6518,35 @@
       return lines.join("\n");
     }
 
+    function linkifyEscapedText(rawText) {
+      const str = String(rawText ?? "");
+      const urlRe = /https?:\/\/[^\s<>"'`]+/gi;
+      let out = "";
+      let lastIdx = 0;
+      let m;
+      while ((m = urlRe.exec(str)) !== null) {
+        if (m.index > lastIdx) out += esc(str.slice(lastIdx, m.index));
+        let rawUrl = m[0];
+        let trailing = "";
+        while (/[.,;:!?)\]]$/.test(rawUrl)) {
+          trailing = rawUrl.slice(-1) + trailing;
+          rawUrl = rawUrl.slice(0, -1);
+        }
+        let href = "";
+        try {
+          const parsed = new URL(rawUrl);
+          if (parsed.protocol === "http:" || parsed.protocol === "https:") href = parsed.href;
+        } catch (_) {}
+        out += href
+          ? `<a class="msg-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(rawUrl)}</a>`
+          : esc(rawUrl);
+        if (trailing) out += esc(trailing);
+        lastIdx = urlRe.lastIndex;
+      }
+      if (lastIdx < str.length) out += esc(str.slice(lastIdx));
+      return out;
+    }
+
     function renderChatMessageHtml(m) {
       const imagePrefix = "[Khách gửi hình ảnh]";
       const hasImage = m.role === "user" && String(m.message || "").startsWith(imagePrefix);
@@ -6533,7 +6570,7 @@
       const productImagesHtml = m.role === "assistant" ? renderProductImagesHtml(m.cards) : "";
       return `<div class="${msgClass}" data-msg-id="${m.id}">` +
         (hasImage ? '<div class="msg-attachment-badge" aria-label="Tin nhắn có ảnh đính kèm">Ảnh đính kèm</div>' : "") +
-        (messageText ? `<div class="msg-body">${esc(messageText)}</div>` : "") +
+        (messageText ? `<div class="msg-body">${linkifyEscapedText(messageText)}</div>` : "") +
         productImagesHtml +
         `<div class="msg-meta"><span>${metaText}</span>${traceBtn}${bugBtn}</div>` +
         tracePanel +
@@ -7307,7 +7344,7 @@
       if (resetFileInput && fileInput) fileInput.value = "";
     }
 
-    function setChatSendState(sending, message = "") {
+    function setChatSendState(sending, message = "", hasImage = false) {
       chatSendInFlight = sending;
       const composer = document.getElementById("chatComposer");
       const imageBtn = document.getElementById("chatImageBtn");
@@ -7327,7 +7364,8 @@
       document.querySelectorAll("#sub-history-chats .chat-pane-head .row-actions button").forEach(el => { el.disabled = sending; });
       if (composer) composer.classList.toggle("is-sending", sending);
       if (sending) {
-        status.innerHTML = '<span class="chat-send-spinner" aria-hidden="true"></span>Đang gửi ảnh và chờ bot xử lý…';
+        const label = hasImage ? "Đang gửi ảnh và chờ bot xử lý…" : "Đang gửi tin và chờ bot trả lời…";
+        status.innerHTML = `<span class="chat-send-spinner" aria-hidden="true"></span>${esc(label)}`;
         status.hidden = false;
         status.classList.remove("is-error");
       } else if (message) {
@@ -7405,7 +7443,7 @@
       const uid = state.activeUserId || "fb_test_user";
       const channel = state.activeChannel || "messenger";
       state.activeUserId = uid;
-      setChatSendState(true);
+      setChatSendState(true, "", Boolean(imageFile));
       try {
         let chatRes = null;
         if (imageFile && state.conversationMode === "human") {
@@ -7445,7 +7483,8 @@
           await Promise.all([loadOrdersAndSupport(), loadHealth()]);
         }
       } catch (e) {
-        setChatSendState(false, `Chưa gửi được. Tin nhắn và ảnh vẫn được giữ để thử lại. ${e.message}`);
+        const keepHint = imageFile ? "Tin nhắn và ảnh vẫn được giữ để thử lại." : "Tin nhắn vẫn được giữ để thử lại.";
+        setChatSendState(false, `Chưa gửi được. ${keepHint} ${e.message}`);
         toast("Lỗi gửi tin: " + e.message);
       }
     }

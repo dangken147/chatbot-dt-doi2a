@@ -1120,6 +1120,35 @@ def test_static_prompt_includes_multi_intent_brevity_and_natural_opening_variety
     assert "biến tấu mở đầu" in static_p.lower() or "mở đầu tự nhiên" in static_p.lower()
 
 
+def test_chat_ui_safe_linkify_typing_indicator_and_accurate_send_status():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    sim_html = (root / "static" / "customer_sim.html").read_text(encoding="utf-8")
+    index_html = (root / "static" / "index.html").read_text(encoding="utf-8")
+
+    # #4: Safe DOM linkification on customer_sim.html (no innerHTML / no escapeHtml)
+    assert "function appendLinkifiedText(" in sim_html
+    assert 'document.createElement("a")' in sim_html
+    assert 'rel = "noopener noreferrer"' in sim_html
+    assert "function escapeHtml(" not in sim_html
+    assert ".innerHTML" not in sim_html
+
+    # #5: Optimistic user bubble + typing indicator with reduced-motion support on customer_sim.html
+    assert "DT Food đang trả lời" in sim_html
+    assert "prefers-reduced-motion" in sim_html
+    assert "data-optimistic" in sim_html or 'dataset.optimistic = "1"' in sim_html
+
+    # #4: Safe linkification on index.html admin chat bubbles
+    assert "function linkifyEscapedText(" in index_html
+    assert "linkifyEscapedText(messageText)" in index_html
+
+    # #5: Accurate text vs image send status on index.html
+    assert "Đang gửi tin và chờ bot trả lời" in index_html
+    assert "setChatSendState(true, \"\", Boolean(imageFile))" in index_html or "setChatSendState(true, '', Boolean(imageFile))" in index_html
+
+
+
 
 
 
