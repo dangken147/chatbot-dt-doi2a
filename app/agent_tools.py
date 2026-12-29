@@ -599,30 +599,78 @@ class AgentToolExecutor:
         lines = [ln.strip() for ln in str(final_reply or "").splitlines() if ln.strip()]
         if not lines or not self.cards:
             return []
-        matched: list[tuple[int, int, int, dict[str, Any]]] = []
+        entries: list[dict[str, Any]] = []
+        by_brand_price: dict[tuple[str, str], list[set[str]]] = {}
         for orig_idx, c in enumerate(self.cards):
             c_name = _strip_punct_spaces(_normalize_search_units(normalize_text(c.get("name") or "")))
             c_toks = [t for t in c_name.split() if len(t) >= 2]
+            c_tok_set = set(c_toks)
             c_brand = normalize_text(str(c.get("brand") or ""))
             price_val = int(c.get("retail_price") or 0)
             price_dot = f"{price_val:,}".replace(",", ".") if price_val > 0 else ""
-            hit_line: int | None = None
-            hit_pos = 0
-            for li, ln in enumerate(lines):
-                ln_norm = _strip_punct_spaces(_normalize_search_units(normalize_text(ln)))
+            if price_dot:
+                by_brand_price.setdefault((c_brand, price_dot), []).append(c_tok_set)
+            entries.append(
+                {
+                    "orig_idx": orig_idx,
+                    "card": c,
+                    "c_name": c_name,
+                    "c_toks": c_toks,
+                    "c_tok_set": c_tok_set,
+                    "c_brand": c_brand,
+                    "price_dot": price_dot,
+                }
+            )
+        for ent in entries:
+            siblings = by_brand_price.get((ent["c_brand"], ent["price_dot"])) or []
+            if len(siblings) >= 2:
+                ent["diff_toks"] = ent["c_tok_set"] - set.intersection(*siblings)
+            else:
+                ent["diff_toks"] = set()
+
+        claimed: set[int] = set()
+        matched: list[tuple[int, int, int, dict[str, Any]]] = []
+        for li, ln in enumerate(lines):
+            ln_norm = _strip_punct_spaces(_normalize_search_units(normalize_text(ln)))
+            ln_tok_set = set(ln_norm.split())
+            exact_hits_on_line = False
+            for ent in entries:
+                oi = ent["orig_idx"]
+                if oi in claimed:
+                    continue
+                c_name = ent["c_name"]
                 if c_name and c_name in ln_norm:
-                    hit_line = li
-                    hit_pos = ln_norm.find(c_name)
-                    break
-                if price_dot and price_dot in ln and c_toks:
-                    overlap = sum(1 for t in c_toks if t in ln_norm) / len(c_toks)
-                    brand_ok = (not c_brand) or (c_brand in ln_norm)
-                    if overlap >= 0.70 and brand_ok:
-                        hit_line = li
-                        hit_pos = ln.find(price_dot)
-                        break
-            if hit_line is not None:
-                matched.append((hit_line, hit_pos, orig_idx, c))
+                    claimed.add(oi)
+                    matched.append((li, ln_norm.find(c_name), oi, ent["card"]))
+                    exact_hits_on_line = True
+            if exact_hits_on_line:
+                continue
+            best_fuzzy: tuple[float, int, int, int, dict[str, Any]] | None = None
+            for ent in entries:
+                oi = ent["orig_idx"]
+                if oi in claimed:
+                    continue
+                price_dot = ent["price_dot"]
+                c_toks = ent["c_toks"]
+                if not (price_dot and price_dot in ln and c_toks):
+                    continue
+                c_brand = ent["c_brand"]
+                if c_brand and c_brand not in ln_norm:
+                    continue
+                diff_toks = ent["diff_toks"]
+                if diff_toks and not any(t in ln_tok_set for t in diff_toks):
+                    continue
+                overlap = sum(1 for t in c_toks if t in ln_tok_set) / len(c_toks)
+                min_ov = 0.60 if diff_toks else 0.70
+                if overlap >= min_ov:
+                    cand = (overlap, len(c_toks), -oi, ln.find(price_dot), ent["card"])
+                    if best_fuzzy is None or cand[:3] > best_fuzzy[:3]:
+                        best_fuzzy = cand
+            if best_fuzzy is not None:
+                _, _, neg_oi, hit_pos, card = best_fuzzy
+                oi = -neg_oi
+                claimed.add(oi)
+                matched.append((li, hit_pos, oi, card))
         matched.sort(key=lambda pair: (pair[0], pair[1], pair[2]))
         return [c for _, _, _, c in matched]
 

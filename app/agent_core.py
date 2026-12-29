@@ -494,6 +494,13 @@ def _strip_repair_meta_prefix(text: str) -> str:
             if tail and _is_repair_meta_clause(head):
                 rest = tail
     if not rest:
+        m_sep = re.search(r"[.!?]\s+|,\s+", s)
+        if m_sep and 0 < m_sep.start() <= 120:
+            head = s[: m_sep.start()].strip()
+            tail = s[m_sep.end() :].lstrip(" \t\r\n")
+            if tail and _is_repair_meta_clause(head):
+                rest = tail
+    if not rest:
         return raw
 
     if had_da and not re.match(r"^dạ\b", rest, re.IGNORECASE):

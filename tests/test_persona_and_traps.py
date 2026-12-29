@@ -781,6 +781,268 @@ def test_strip_repair_meta_prefix_hides_self_repair_seam_without_hurting_normal_
     meta_only = "Dạ em xin trả lời lại cho chính xác nha anh:"
     assert _strip_repair_meta_prefix(meta_only) == meta_only
 
+    # Same-line period, exclamation, and comma separators (Finding #2)
+    assert (
+        _strip_repair_meta_prefix("Dạ em xin trả lời lại cho chính xác nha anh. Về mua 7 hũ yến thì được tặng 1 hũ ạ.")
+        == "Dạ về mua 7 hũ yến thì được tặng 1 hũ ạ."
+    )
+    assert (
+        _strip_repair_meta_prefix("Dạ em xin lỗi vì sự nhầm lẫn trước đó! DTNest yến đường phèn giá 50.000đ/hũ ạ.")
+        == "Dạ DTNest yến đường phèn giá 50.000đ/hũ ạ."
+    )
+    assert (
+        _strip_repair_meta_prefix("Dạ em xin đính chính lại, hiện bên em chưa áp dụng freeship toàn quốc ạ.")
+        == "Dạ hiện bên em chưa áp dụng freeship toàn quốc ạ."
+    )
+
+
+def test_cards_mentioned_in_reply_does_not_collide_on_same_price_sibling_skus(tmp_path, monkeypatch):
+    import app.agent_tools as at_mod
+    import app.product_images as img_mod
+    from app.agent_tools import AgentToolExecutor
+    from app.database import Database
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    monkeypatch.setattr(
+        img_mod,
+        "product_image_url",
+        lambda sku: f"/product-images/{str(sku).upper()}?v=1",
+    )
+    monkeypatch.setattr(at_mod, "product_image_url", img_mod.product_image_url)
+
+    db = Database(db_path=tmp_path / "sibling_collision.db")
+    prods = list(_sample_products_map().values()) + [
+        {
+            "sku": "KN-YKC70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Canxi",
+            "brand": "KhaNest",
+            "category": "Yến hũ lẻ 70ml",
+            "retail_price": 42000,
+            "target_users": ["trẻ em"],
+            "synonyms": ["yến trẻ em canxi"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "BJVDL",
+            "name": "Baby Joy - Nước trái cây yến sào rong nho (vị dưa lưới)",
+            "brand": "Baby Joy",
+            "category": "Nước trái cây yến sào rong nho",
+            "retail_price": 330000,
+            "target_users": ["trẻ em"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "BJVX",
+            "name": "Baby Joy - Nước trái cây yến sào rong nho (vị xoài)",
+            "brand": "Baby Joy",
+            "category": "Nước trái cây yến sào rong nho",
+            "retail_price": 330000,
+            "target_users": ["trẻ em"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "BJVV",
+            "name": "Baby Joy - Nước trái cây yến sào rong nho (vị vải)",
+            "brand": "Baby Joy",
+            "category": "Nước trái cây yến sào rong nho",
+            "retail_price": 330000,
+            "target_users": ["trẻ em"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "BJVVQ",
+            "name": "Baby Joy - Nước trái cây yến sào rong nho (vị việt quất)",
+            "brand": "Baby Joy",
+            "category": "Nước trái cây yến sào rong nho",
+            "retail_price": 330000,
+            "target_users": ["trẻ em"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+    ]
+
+    # Case A: 5 Baby Joy flavors (all 330.000đ) returned, LLM presents ONLY 2 (dâu, xoài)
+    sess_bj: dict[str, Any] = {}
+    ex_bj = AgentToolExecutor(
+        db=db,
+        user_id="u_bj",
+        channel="web",
+        session=sess_bj,
+        turn_id=1,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=_sample_promotions(),
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message="cho anh xem baby joy",
+        dry_run=True,
+    )
+    res_bj = ex_bj.execute("search_products", {"query": "baby joy", "limit": 5})
+    assert res_bj["count"] == 5
+    reply_bj = (
+        "Dạ em gợi ý 2 vị bán chạy nhất ạ:\n"
+        "1. Baby Joy - Nước trái cây yến sào rong nho (vị dâu): 330.000đ\n"
+        "2. Baby Joy - Nước trái cây yến sào rong nho (vị xoài): 330.000đ"
+    )
+    cards_bj = ex_bj.resolved_output_cards(final_reply=reply_bj)
+    assert [c["sku"] for c in cards_bj] == ["BJVD", "BJVX"]
+    assert all(bool(c.get("image_url")) for c in cards_bj)
+    ex_bj.sync_last_products_from_reply(reply_bj)
+    assert sess_bj["last_products"] == ["BJVD", "BJVX"]
+
+    # Case B: Same-price kids yến (KN-YKT70 & KN-YKC70 both 42.000đ) — paraphrased line for Taurine must NOT pull Canxi
+    sess_kids: dict[str, Any] = {}
+    ex_kids = AgentToolExecutor(
+        db=db,
+        user_id="u_kids",
+        channel="web",
+        session=sess_kids,
+        turn_id=1,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=_sample_promotions(),
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message="yến cho bé",
+        dry_run=True,
+    )
+    res_kids = ex_kids.execute("search_products", {"query": "yến trẻ em", "audience": "tre em", "limit": 3})
+    assert {"KN-YKT70", "KN-YKC70", "DT-YK70"}.issubset({p["sku"] for p in res_kids["products"]})
+    reply_kids = (
+        "1. Khanest yến trẻ em Taurine + Lysine: 42.000đ/hũ\n"
+        "2. DTNest - Yến chưng dành cho trẻ em 70ml: 51.000đ/hũ"
+    )
+    cards_kids = ex_kids.resolved_output_cards(final_reply=reply_kids)
+    assert [c["sku"] for c in cards_kids] == ["KN-YKT70", "DT-YK70"]
+    ex_kids.sync_last_products_from_reply(reply_kids)
+    assert sess_kids["last_products"] == ["KN-YKT70", "DT-YK70"]
+
+
+def test_agent_core_repair_strips_meta_prefix_attaches_3_of_5_images_and_syncs_last_products(tmp_path, monkeypatch):
+    import app.agent_tools as at_mod
+    import app.product_images as img_mod
+    from app import agent_core
+    from app.agent_core import AgentCore
+    from app.database import Database
+    from tests.test_agent_core import _enable_live_settings, _run_turn
+    from tests.test_agent_tools import _sample_qa
+
+    _enable_live_settings(monkeypatch)
+    monkeypatch.setattr(
+        img_mod,
+        "product_image_url",
+        lambda sku: f"/product-images/{str(sku).upper()}?v=1",
+    )
+    monkeypatch.setattr(at_mod, "product_image_url", img_mod.product_image_url)
+
+    db = Database(db_path=tmp_path / "e2e_repair_1726.db")
+    prods = list(_sample_products_map().values()) + [
+        {
+            "sku": "DT-YDP70",
+            "name": "DTNest - Yến chưng đường phèn 70ml",
+            "brand": "DTNest",
+            "category": "Yến hũ lẻ 70ml",
+            "retail_price": 50000,
+            "target_users": ["gia đình"],
+            "synonyms": ["yến chưng đường phèn 70ml"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-YTV70",
+            "name": "DTNest - Yến chưng đường phèn tứ vị 70ml",
+            "brand": "DTNest",
+            "category": "Yến hũ lẻ 70ml",
+            "retail_price": 55000,
+            "target_users": ["gia đình"],
+            "synonyms": ["yến đường phèn tứ vị"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "KN-YDP70L6",
+            "name": "KhaNest - Lốc yến chưng đường phèn (6 hũ)",
+            "brand": "KhaNest",
+            "category": "Lốc yến 6 hũ",
+            "retail_price": 238000,
+            "target_users": ["gia đình"],
+            "synonyms": ["lốc yến đường phèn"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+    ]
+    db.upsert_products(prods)
+    for q in _sample_qa():
+        db.upsert_qa(q)
+
+    step = {"n": 0}
+
+    async def _fake_call(**kwargs):
+        step["n"] += 1
+        if step["n"] == 1:
+            return {
+                "ok": True,
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_s1",
+                        "name": "search_products",
+                        "arguments": {"query": "yến chưng đường phèn", "limit": 5},
+                        "raw_arguments": '{"query": "yến chưng đường phèn", "limit": 5}',
+                    }
+                ],
+                "error": "",
+                "status_code": 200,
+            }
+        if step["n"] == 2:
+            # First draft violates verifier with affirmative freeship
+            return {
+                "ok": True,
+                "content": "Dạ anh mua 7 hũ được tặng 1 hũ và freeship toàn quốc luôn ạ!",
+                "tool_calls": [],
+                "error": "",
+                "status_code": 200,
+            }
+        # 1-shot repair returns internal meta-prefix + reordered 3-of-5 subset
+        return {
+            "ok": True,
+            "content": (
+                "Dạ em xin trả lời lại cho chính xác nha anh:\n\n"
+                "Về mua 7 hũ yến chưng đường phèn:\n"
+                "1. DTNest - Yến chưng đường phèn 70ml: 50.000đ/hũ\n"
+                "2. KhaNest - Yến chưng đường phèn 70ml: 41.000đ/hũ\n"
+                "3. KhaNest - Lốc yến chưng đường phèn (6 hũ): 238.000đ\n"
+                "Hiện bên em chưa có chương trình freeship toàn quốc mặc định ạ."
+            ),
+            "tool_calls": [],
+            "error": "",
+            "status_code": 200,
+        }
+
+    monkeypatch.setattr(agent_core, "call_openai_with_tools", _fake_call)
+    core = AgentCore()
+    session: dict[str, Any] = {}
+    out = _run_turn(
+        core,
+        db,
+        session,
+        "anh mua 7 hũ yến chưng đường phèn có được freeship toàn quốc không em",
+        turn_id=1,
+    )
+    assert out["trace"]["verifier"]["repaired"] is True
+    assert "trả lời lại" not in out["reply"].lower()
+    assert out["reply"].startswith("Dạ về mua 7 hũ yến chưng đường phèn")
+    assert [c["sku"] for c in out["cards"]] == ["DT-YDP70", "KN-YDP70", "KN-YDP70L6"]
+    assert all(bool(c.get("image_url")) for c in out["cards"])
+    assert session["last_products"] == ["DT-YDP70", "KN-YDP70", "KN-YDP70L6"]
+
+
 
 
 
