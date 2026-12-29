@@ -779,6 +779,10 @@ def _summarize_tool_trace_entry(name: str, args: Any, result: dict[str, Any]) ->
             summary["count"] = len(result["products"])
         elif isinstance(result.get("items"), list):
             summary["count"] = len(result["items"])
+        elif isinstance(result.get("sources"), list):
+            summary["count"] = len(result["sources"])
+        elif "sent_count" in result:
+            summary["count"] = int(result.get("sent_count") or 0)
         for k in ("order_id", "ticket_id", "policy_disabled", "pkd_si", "error"):
             if result.get(k):
                 summary[k] = result[k]
