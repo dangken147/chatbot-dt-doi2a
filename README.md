@@ -63,6 +63,24 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
   - **Lịch sử chat & Live Graph:** Xem hội thoại theo kênh (`Messenger` / `Web API`), nhắn thử trực tiếp, quản lý **Đơn hàng / Cần hỗ trợ**, xem sơ đồ xử lý trực tiếp và chạy **Auto-Eval**.
 - **Trang Demo Live Execution Graph độc lập:** `http://127.0.0.1:8000/graph`
 
+### Dashboard React
+
+Tab Dashboard dùng React, Animate UI và Motion. FastAPI phục vụ bản build tại
+`static/dashboard-build/`, nên khi chạy chatbot bình thường không cần khởi động
+Node.js. Mã nguồn nằm trong `dashboard-ui/`.
+
+Khi sửa giao diện Dashboard, cài Node.js 20.19+ hoặc 22.12+ và chạy
+
+```powershell
+Set-Location dashboard-ui
+npm.cmd ci
+npm.cmd run build
+Set-Location ..
+```
+
+Lưu cả `static/dashboard-build/` cùng thay đổi mã nguồn để bản chạy FastAPI
+nhận giao diện mới. Các tab quản trị khác tiếp tục dùng HTML/CSS/JavaScript.
+
 ---
 
 ## 3. Hướng Dẫn Cắm Facebook Fanpage Thật Trong 5 Bước

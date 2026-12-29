@@ -47,6 +47,7 @@ from app.config import (
     settings,
 )
 from app.database import BUG_CATEGORIES, BUG_STATUSES, Database
+from app.dashboard import dashboard_summary
 from app.debouncer import MessageDebouncer
 from app.engine import ChatEngine, format_compact_summary
 from app.guardrails import COMPACT_CHARS_PER_MSG
@@ -1909,6 +1910,13 @@ async def api_delete_conversation(user_id: str) -> dict[str, Any]:
     async with engine._get_user_lock(user_id):
         removed = db.delete_conversation(user_id)
     return {"status": "deleted", "user_id": user_id, "removed_messages": removed}
+
+
+@app.get("/api/dashboard")
+async def api_dashboard(days: int = Query(7)) -> dict[str, Any]:
+    if days not in (1, 7, 30):
+        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ 1, 7 hoặc 30 ngày")
+    return dashboard_summary(db, days)
 
 
 @app.get("/api/orders")
