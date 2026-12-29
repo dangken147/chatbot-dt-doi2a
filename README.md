@@ -6,21 +6,21 @@ Hệ thống Chatbot AI tư vấn & chốt đơn tự động trên **Facebook F
 
 ---
 
-## 1. Kiến Trúc Tổng Thể
+## 1. Kiến Trúc Tổng Thể (`AgentCore` & Harness Engineering)
 
 ```text
-Khách hàng nhắn Facebook Fanpage (hoặc Web API)
-  └─► GET/POST /webhook (Meta Webhook + Chốt chặn bỏ tin is_echo của Page)
-        └─► ChatEngine (Python FastAPI + SQLite nội bộ)
-              ├── 1. Bộ nhớ hội thoại + Auto-Compact tất định theo ID khách
-              ├── 2. Máy trạng thái đặt đơn 6 bước (kiểm tra SĐT 10 số + bắt buộc xác nhận)
-              ├── 3. Bộ tính giá cứng theo SKU + giải bẫy khuyến mãi (đọc nóng từ tab Khuyến mãi)
-              ├── 4. Guardrail chặn bẫy y tế / đối thủ / ngoài ngành / prompt injection + 4B Verifier
-              ├── 5. Phân tầng & khớp từ khóa 3 cấp (Exact -> Expanded -> Related)
-              └── 6. LLM OpenAI-compatible (Model 4B / Groq / vLLM) + Tự động dự phòng Offline Hybrid
-        ├─► Lưu lịch sử chat bền vững (SQLite chat_messages)
-        ├─► Lưu Đơn hàng & Cần hỗ trợ (+ Đồng bộ Google Sheets nếu cấu hình)
-        └─► HTTP POST Graph API /me/messages trả lời lại khách trên Messenger
+Khách hàng nhắn Facebook Fanpage / Zalo Bot / Web API
+  └─► FastAPI Webhook & Headless API (/webhook, /webhook/zalo, /api/chat)
+        └─► AgentCore (app/agent_core.py — Native Tool-Calling + 5 lớp Harness)
+              ├── 1. Pre-Guard & L2 Cache: chặn prompt injection / bẫy sớm, trả nhanh câu lặp (tự hủy đệm khi đổi dữ liệu)
+              ├── 2. 8 công cụ tất định (app/agent_tools.py): search_products, get_product_images, quote_cart,
+              │      lookup_knowledge, prepare_order_summary, confirm_order (chốt đơn 2 bước), cancel_order, escalate_to_human
+              ├── 3. RAG nội bộ 0đ API (app/qa_rag.py): BM25 (từ + bigram) + Vector 256d char 3-5-gram lưu cache SQLite
+              ├── 4. Output Verifier & 1-Shot Self-Repair: đối chiếu giá/SKU/quà tặng, chặn cam kết y tế và lỗi lặp từ
+              └── 5. Circuit Breaker & Multi-Provider Failover: Primary (FPT Qwen4-35B-A3B) -> Backup (Groq) -> Offline Fallback
+        ├─► Lưu hội thoại + trace ẩn SĐT (SQLite chat_messages)
+        ├─► Lưu Đơn hàng & Phiếu hỗ trợ (+ Đồng bộ Google Sheets nếu cấu hình)
+        └─► Gửi phản hồi + ảnh sản phẩm thật (tối đa 3 ảnh) qua Messenger / Zalo / Web
 ```
 
 ---
@@ -110,11 +110,29 @@ Content-Type: application/json
 
 ---
 
-## 5. Kiểm Thử Tự Động & Lưu Ý Bảo Mật
+## 5. Kiểm Thử Tự Động, Đánh Giá RAG (`0đ` API) & Lưu Ý Bảo Mật
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -v
+# 1. Toàn bộ bộ kiểm thử hồi quy offline (32 file test, 245 cases, khóa mạng/API thật)
+$env:LLM_MODE='offline'; .\.venv\Scripts\python.exe -m pytest -q
+
+# 2. Bộ đo định lượng RAG & tìm kiếm sản phẩm (48 golden cases, ~1.2s, read-only, 0 API calls)
+.\.venv\Scripts\python.exe scripts/eval_rag_retrieval.py
+
+# 3. Thống kê trace vận hành, Verifier & failover đa nhà cung cấp (read-only)
+.\.venv\Scripts\python.exe scripts/analyze_traces.py --agent-only
+
+# 4. Xuất bug case từ chat_bug_reports thành khung test hồi quy offline
+.\.venv\Scripts\python.exe scripts/export_bug_regression.py --status open --format pytest-stub
 ```
 
+**Chỉ số kiểm chứng offline hiện tại (`0đ` phí API tìm kiếm & kiểm thử):**
+
+| Hạng mục | Kết quả đo thực tế | Công cụ kiểm chứng |
+| :--- | :--- | :--- |
+| Bộ test hồi quy offline | `245 passed, 0 failed` (`~17.6s`) | `pytest` (`32` tệp test, cô lập mạng & `.env`) |
+| Golden Retrieval Eval (`qa_rag` / `lookup_knowledge`) | Recall@3 `100.0%` · FPR `0.0%` (`~1.2s`) | `scripts/eval_rag_retrieval.py` (`48` ca, `4` nhóm) |
+| Golden Retrieval Eval (`search_products`) | Recall@1 `100.0%` · Recall@3 `100.0%` · MRR `1.000` | `scripts/eval_rag_retrieval.py` |
+
 - Các tệp `.env`, `credentials.json`, `*.key`, `*.pem`, `*.db` đã nằm trong `.gitignore` — **tuyệt đối không commit API Key, Page Access Token hoặc dữ liệu khách hàng thật lên GitHub**.
-- Khi dùng model nhỏ (`4B`), nên giữ `COMPACT_AFTER_MESSAGES=6` trong `.env` để hội thoại dài không vượt ngữ cảnh.
+- Khi dùng model cỡ nhỏ hoặc muốn giữ ngữ cảnh gọn, nên đặt `COMPACT_AFTER_MESSAGES=6` trong `.env`.
