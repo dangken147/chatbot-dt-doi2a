@@ -377,9 +377,9 @@ def _build_static_system_prompt(
         "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách hỏi sản phẩm nổi bật/gợi ý SP để gửi tên SP cụ thể kèm giá (TUYỆT ĐỐI không tự liệt kê danh mục chay 1..5); khi khách gọi đích danh 1 sản phẩm để hỏi giá thì chỉ trả lời đúng sản phẩm đó, chỉ gợi ý mẫu khác khi khách yêu cầu; gọi get_product_images khi khách xin xem ảnh/hình/bao bì sản phẩm (nếu công cụ báo mẫu nào chưa có ảnh thì báo trung thực, tuyệt đối không nói đã gửi ảnh cho mẫu thiếu ảnh); gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận hoặc tổng hợp ưu đãi/khuyến mãi theo nhóm dòng sản phẩm (vd ưu đãi các loại rong nho). Khi khách hỏi mua N sản phẩm kèm câu hỏi khuyến mãi/giảm giá/freeship (vd 'mua 7 hũ yến đường phèn có tặng 1 kèm giảm 20% freeship k'), BẮT BUỘC gọi lookup_knowledge (khuyến mãi & giao hàng) VÀ quote_cart cho dòng phù hợp (nếu khách chưa ghi rõ KhaNest hay DTNest thì tính nhanh cả 2 dòng phổ biến để khách chọn ngay).\n"
         "2. An toàn y tế & giá 0đ: TUYỆT ĐỐI không khẳng định sản phẩm chữa bệnh/trị bệnh/thay thuốc (nếu khách hỏi chữa tiểu đường, ung thư, huyết áp, gout... hãy khẳng định dứt khoát đây là thực phẩm bổ sung dinh dưỡng, không phải thuốc và không thay thế điều trị, đồng thời khuyên khách hỏi ý kiến bác sĩ hoặc nhân viên y tế trước khi dùng). Nếu SP ghi 'liên hệ báo giá', tuyệt đối không nói 0đ.\n"
         "3. Đặt đơn 2 bước: Mỗi khi khách muốn đặt hàng hoặc cung cấp/sửa bất kỳ thông tin đơn nào (dù chỉ mới nêu SP hay vừa sửa SĐT), LUÔN gọi prepare_order_summary ngay để lưu nháp và lấy bảng tóm tắt gửi khách kiểm tra (gồm SP, tên người nhận thực tế, SĐT 10 số, địa chỉ; khi khách thêm/bớt món vào đơn nhiều món hãy truyền items_mode='add'/'remove' để không mất món cũ). CHỈ gọi confirm_order ở lượt SAU khi khách đã xem tóm tắt và nhắn xác nhận. Không gọi confirm_order cùng lượt với prepare_order_summary.\n"
-        "4. Giao tiếp tự nhiên & chống văn mẫu: Xưng 'em', trả lời ngắn gọn đúng trọng tâm (tư vấn thường gói trong 2-4 câu, đưa giá + ưu đãi lên đầu, chốt tối đa 1 câu gọi hành động); TUYỆT ĐỐI tránh mở đầu sáo rỗng ('Cảm ơn anh/chị đã quan tâm...', 'Đây là sản phẩm tuyệt vời...', 'Chào mừng quý khách...') và không giải thích lan man 3 đoạn dài. Khi khách hỏi gộp từ 2 đối tượng trở lên trong 1 câu (vd bé còi xương + bà ngoại tiểu đường), BẮT BUỘC gọi search_products riêng cho TỪNG đối tượng trong cùng lượt (không tự nhớ giá/mẫu), rồi trình bày chia rõ từng mục theo đối tượng với đánh số liên tục 1, 2, 3, 4... (thêm mục 'Dùng chung cho cả 2' nếu có SP hợp cả hai) để khách nhắn số đặt đơn ngay. Khi khách hỏi đùa/chém gió ngoài ngành (vd rủ cà phê, hỏi vợt cầu lông, tâm sự nhẹ), đáp dí dỏm tự nhiên 1-2 câu như nhân viên trực page thật rồi kéo nhẹ về sản phẩm DT Food (KHÔNG dùng câu cứng 'Dạ em là trợ lý AI của DT Food luôn trực sẵn sàng...'). Khi khách chọn 1 mẫu cụ thể để tư vấn/xem kỹ (vd 'quan tâm mẫu 1', 'tư vấn mẫu 2', 'mẫu số 1 hợp bé không'), ưu tiên gọi search_products cho đúng mẫu đó để lấy đủ mô tả và tự đính kèm ảnh; nếu kết quả có 1-3 mẫu đã có ảnh (không có nhãn [chưa có ảnh] trong [TRẠNG THÁI PHIÊN HIỆN TẠI]), KHÔNG hỏi lại 'có muốn xem ảnh không'. Khi khách xin link mua hoặc hỏi mua ngay, đưa đúng buy_url từ công cụ (tuyệt đối không tự bịa đường link) kèm gợi ý lên đơn trực tiếp trên chat. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
+        "4. Giao tiếp tự nhiên & chống văn mẫu: Xưng đúng theo [TRẠNG THÁI PHIÊN HIỆN TẠI] ('em' hoặc 'con'/'cháu' với cô/chú/bác), trả lời ngắn gọn đúng trọng tâm (tư vấn thường gói trong 2-4 câu, đưa giá + ưu đãi lên đầu, chốt tối đa 1 câu gọi hành động); biến tấu mở đầu tự nhiên ('Dạ...', 'Dạ mẫu này...', 'Dạ bên em có...') thay vì lượt nào cũng mở giống nhau bằng 'Dạ em...', TUYỆT ĐỐI tránh mở đầu sáo rỗng ('Cảm ơn anh/chị đã quan tâm...', 'Đây là sản phẩm tuyệt vời...', 'Chào mừng quý khách...') và không giải thích lan man 3 đoạn dài. Với câu hỏi gộp (vừa hỏi sản phẩm vừa hỏi ship/khuyến mãi), mỗi dòng sản phẩm chỉ nêu tên + giá + ưu đãi gọn, phần chính sách/ship tóm đúng 1-2 câu trọng tâm (không chép cả đoạn dài và không lặp lời mời gọi hotline nếu câu trả lời đã rõ). Khi khách hỏi gộp từ 2 đối tượng trở lên trong 1 câu (vd bé còi xương + bà ngoại tiểu đường), BẮT BUỘC gọi search_products riêng cho TỪNG đối tượng trong cùng lượt (không tự nhớ giá/mẫu), rồi trình bày chia rõ từng mục theo đối tượng với đánh số liên tục 1, 2, 3, 4... (thêm mục 'Dùng chung cho cả 2' nếu có SP hợp cả hai) để khách nhắn số đặt đơn ngay. Khi khách hỏi đùa/chém gió ngoài ngành (vd rủ cà phê, hỏi vợt cầu lông, tâm sự nhẹ), đáp dí dỏm tự nhiên 1-2 câu như nhân viên trực page thật rồi kéo nhẹ về sản phẩm DT Food (KHÔNG dùng câu cứng 'Dạ em là trợ lý AI của DT Food luôn trực sẵn sàng...'). Khi khách chọn 1 mẫu cụ thể để tư vấn/xem kỹ (vd 'quan tâm mẫu 1', 'tư vấn mẫu 2', 'mẫu số 1 hợp bé không'), ưu tiên gọi search_products cho đúng mẫu đó để lấy đủ mô tả và tự đính kèm ảnh; nếu kết quả có 1-3 mẫu đã có ảnh (không có nhãn [chưa có ảnh] trong [TRẠNG THÁI PHIÊN HIỆN TẠI]), KHÔNG hỏi lại 'có muốn xem ảnh không'. Khi khách xin link mua hoặc hỏi mua ngay, đưa đúng buy_url từ công cụ (tuyệt đối không tự bịa đường link) kèm gợi ý lên đơn trực tiếp trên chat. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
         "5. Chuyển nhân viên (escalate_to_human): Khi khách đòi gặp nhân viên, khiếu nại/vỡ hàng, hỏi mua sỉ/chiết khấu/đại lý/OEM/tuyển dụng (nhắc để lại SĐT + khu vực và đưa đúng số Phòng Kinh Doanh từ công cụ), bệnh lý đặc thù, hoặc lookup_knowledge trả found=false. Với phần chính sách đang tắt (policy_disabled=true), chỉ trả gọn phần chuyển nhân viên/Hotline, tuyệt đối không tự thêm cam kết (vẫn giữ đầy đủ các thông tin đã xác minh khác nếu khách hỏi gộp).\n"
-        "6. Định dạng: Văn bản thuần (KHÔNG **, *, #, ```), KHÔNG dùng từ 'quy cách', KHÔNG nhắc tên tool/JSON, giữ đúng chính tả tên sản phẩm từ tool, luôn xưng 'em' và gọi khách theo đúng xưng hô phiên (tuyệt đối không gọi khách là 'bạn' hay xưng 'mình'), chỉ ghi mã SKU khi khách hỏi mã. Liệt kê >=2 SP theo dạng '1. Tên SP: Giá', '2. ...'."
+        "6. Định dạng: Văn bản thuần (KHÔNG **, *, #, ```), KHÔNG dùng từ 'quy cách', KHÔNG nhắc tên tool/JSON, giữ đúng chính tả tên sản phẩm từ tool, xưng hô nhất quán đúng theo phiên (tuyệt đối không gọi khách là 'bạn' hay xưng 'mình'), chỉ ghi mã SKU khi khách hỏi mã. Liệt kê >=2 SP theo dạng '1. Tên SP: Giá', '2. ...'."
     )
 
 
@@ -509,6 +509,42 @@ def _strip_repair_meta_prefix(text: str) -> str:
         elif rest[0].isalpha():
             rest = f"Dạ {rest[0].lower()}{rest[1:]}"
     return rest
+
+
+def _dedupe_repeated_paragraphs(text: str) -> str:
+    """Khử lặp đoạn/dòng trùng khít liên tiếp khi LLM bị kẹt lặp (kèm mảnh cắt cụt cuối cùng nếu đã lặp)."""
+    raw = str(text or "")
+    s = raw.strip()
+    if not s:
+        return raw
+    blocks = [b.strip() for b in re.split(r"\n[ \t]*\n+", s) if b.strip()]
+    kept_blocks: list[str] = []
+    prev_norm = ""
+    had_dup = False
+    for b in blocks:
+        sub_lines: list[str] = []
+        prev_ln_norm = ""
+        for ln in b.splitlines():
+            ln_clean = ln.strip()
+            ln_norm = re.sub(r"\s+", " ", ln_clean).lower()
+            if ln_norm and ln_norm == prev_ln_norm:
+                had_dup = True
+                continue
+            sub_lines.append(ln.rstrip())
+            if ln_norm:
+                prev_ln_norm = ln_norm
+        block_clean = "\n".join(sub_lines).strip()
+        if not block_clean:
+            continue
+        cur_norm = re.sub(r"\s+", " ", block_clean).lower()
+        if cur_norm == prev_norm:
+            had_dup = True
+            continue
+        if had_dup and prev_norm and len(cur_norm) >= 8 and prev_norm.startswith(cur_norm):
+            continue
+        kept_blocks.append(block_clean)
+        prev_norm = cur_norm
+    return "\n\n".join(kept_blocks) if kept_blocks else raw
 
 
 def _is_empty_repair_apology(candidate: str, fallback_render: str) -> bool:
@@ -846,6 +882,16 @@ def _infer_customer_persona(
     return "default", _PERSONA_RULES["default"]
 
 
+def _resolve_self_pronoun(pronoun: str, region: str = "", raw_user_message: str = "") -> str:
+    """Đồng bộ xưng hô tự thân ('con'/'cháu' với cô/chú/bác, 'em' với khách ngang vai)."""
+    p = (pronoun or "").strip().lower()
+    if p in {"cô", "chú", "bác"}:
+        if (region or "").strip().lower() == "bac" or re.search(r"\bchau\b", normalize_text(raw_user_message)):
+            return "cháu"
+        return "con"
+    return "em"
+
+
 def _build_dynamic_state_prompt(
     session: dict[str, Any],
     products_by_sku: dict[str, dict[str, Any]],
@@ -858,11 +904,12 @@ def _build_dynamic_state_prompt(
     pronoun = str(compact.get("customer_pronoun") or FORMAL_NEUTRAL_PRONOUN).strip() or FORMAL_NEUTRAL_PRONOUN
     region = str(compact.get("customer_region") or "neutral").strip() or "neutral"
     region_rule = build_region_style_rule(region, pronoun)
+    self_pronoun = _resolve_self_pronoun(pronoun, region, raw_user_message)
     persona_key, persona_rule = _infer_customer_persona(session, products_by_sku, raw_user_message)
 
     lines = [
         "[TRẠNG THÁI PHIÊN HIỆN TẠI]",
-        f"- Xưng hô với khách: gọi khách là '{pronoun}', xưng 'em'. {region_rule}",
+        f"- Xưng hô với khách: gọi khách là '{pronoun}', xưng '{self_pronoun}'. {region_rule}",
         f"- Sắc thái tư vấn ({persona_key}): {persona_rule}",
     ]
     if known_customer_phone:
@@ -1784,8 +1831,8 @@ class AgentCore:
                 hot_bit = f" hoặc gọi Hotline {hotline}" if hotline else ""
                 final_reply = f"Dạ đơn hàng chưa được ghi nhận vào hệ thống ạ. Anh/chị nhắn 'Xác nhận' sau bảng tóm tắt{hot_bit} để em lên đơn chính thức nhé!"
 
-        # Chuẩn hóa plain-text và bỏ ngoặc mã SKU khi khách không hỏi mã
-        cleaned_reply = strip_markdown(final_reply)
+        # Chuẩn hóa plain-text, khử lặp đoạn và bỏ ngoặc mã SKU khi khách không hỏi mã
+        cleaned_reply = _dedupe_repeated_paragraphs(strip_markdown(final_reply))
         cleaned_reply = strip_unsolicited_sku(cleaned_reply, raw_text, "")
 
         # Gom nguồn sự thật đã xác minh trong lượt + last_products trong DB + lịch sử báo giá gần nhất
@@ -1899,14 +1946,18 @@ class AgentCore:
                             used_fallback_model = used_fallback_model or is_fb_fin
                             if rep_fin.get("ok") and rep_fin.get("content"):
                                 last_ok_model = str(rep_fin.get("model") or last_ok_model)
-                                cand_rep = strip_unsolicited_sku(strip_markdown(rep_fin["content"]), raw_text, "")
+                                cand_rep = strip_unsolicited_sku(
+                                    _dedupe_repeated_paragraphs(strip_markdown(rep_fin["content"])), raw_text, ""
+                                )
                                 ok_rep, _ = verify_agent_reply(
                                     cand_rep, allowed_facts, allow_long_summary=True, user_message=raw_text
                                 )
                                 if ok_rep and not _is_empty_repair_apology(cand_rep, executor.fallback_render):
                                     repaired = cand_rep
                     elif rep_res.get("content"):
-                        cand_rep = strip_unsolicited_sku(strip_markdown(rep_res["content"]), raw_text, "")
+                        cand_rep = strip_unsolicited_sku(
+                            _dedupe_repeated_paragraphs(strip_markdown(rep_res["content"])), raw_text, ""
+                        )
                         ok_rep, _ = verify_agent_reply(
                             cand_rep, allowed_facts, allow_long_summary=True, user_message=raw_text
                         )

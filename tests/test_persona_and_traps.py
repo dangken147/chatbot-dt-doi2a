@@ -1043,6 +1043,84 @@ def test_agent_core_repair_strips_meta_prefix_attaches_3_of_5_images_and_syncs_l
     assert session["last_products"] == ["DT-YDP70", "KN-YDP70", "KN-YDP70L6"]
 
 
+def test_dedupe_repeated_paragraphs_collapses_llm_stutter_and_keeps_normal_text():
+    from app.agent_core import _dedupe_repeated_paragraphs
+
+    # Exact #1710 stutter (4x identical paragraph + truncated 5th copy)
+    stutter_1710 = (
+        "Dạ em xin lỗi, để em kiểm tra lại chính xác cho anh nhé.\n\n"
+        "Dạ em xin lỗi, để em kiểm tra lại chính xác cho anh nhé.\n\n"
+        "Dạ em xin lỗi, để em kiểm tra lại chính xác cho anh nhé.\n\n"
+        "Dạ em xin lỗi, để em kiểm tra lại chính xác cho anh nhé.\n\n"
+        "Dạ em xin lỗi, để "
+    )
+    assert _dedupe_repeated_paragraphs(stutter_1710) == "Dạ em xin lỗi, để em kiểm tra lại chính xác cho anh nhé."
+
+    # Single-newline repeated lines
+    dup_lines = "1. DTNest - Yến chưng đường phèn 70ml: 50.000đ\n1. DTNest - Yến chưng đường phèn 70ml: 50.000đ\n2. KhaNest: 41.000đ"
+    assert _dedupe_repeated_paragraphs(dup_lines) == (
+        "1. DTNest - Yến chưng đường phèn 70ml: 50.000đ\n2. KhaNest: 41.000đ"
+    )
+
+    # Normal multi-paragraph reply must stay untouched
+    normal = (
+        "Dạ bên em có 2 mẫu phù hợp ạ:\n"
+        "1. DTNest - Yến chưng đường phèn 70ml: 50.000đ\n"
+        "2. KhaNest - Yến chưng đường phèn 70ml: 41.000đ\n\n"
+        "Anh muốn đặt mẫu nào ạ?"
+    )
+    assert _dedupe_repeated_paragraphs(normal) == normal
+
+
+def test_dynamic_prompt_uses_con_or_chau_for_elders_and_em_for_peers():
+    pmap = _sample_products_map()
+
+    dyn_co_bac = _build_dynamic_state_prompt(
+        {"compact_state": {"customer_pronoun": "cô", "customer_region": "bac"}},
+        pmap,
+        "",
+        promotions=_sample_promotions(),
+        raw_user_message="cho cô hỏi yến không đường",
+    )
+    assert "gọi khách là 'cô', xưng 'cháu'" in dyn_co_bac
+
+    dyn_co_chau = _build_dynamic_state_prompt(
+        {"compact_state": {"customer_pronoun": "cô", "customer_region": "neutral"}},
+        pmap,
+        "",
+        promotions=_sample_promotions(),
+        raw_user_message="chào cháu, cô muốn mua 2 hũ yến không đường",
+    )
+    assert "gọi khách là 'cô', xưng 'cháu'" in dyn_co_chau
+
+    dyn_chu_nam = _build_dynamic_state_prompt(
+        {"compact_state": {"customer_pronoun": "chú", "customer_region": "nam"}},
+        pmap,
+        "",
+        promotions=_sample_promotions(),
+        raw_user_message="chú cần mua yến biếu",
+    )
+    assert "gọi khách là 'chú', xưng 'con'" in dyn_chu_nam
+
+    dyn_anh = _build_dynamic_state_prompt(
+        {"compact_state": {"customer_pronoun": "anh", "customer_region": "nam"}},
+        pmap,
+        "",
+        promotions=_sample_promotions(),
+        raw_user_message="cho anh xem thạch",
+    )
+    assert "gọi khách là 'anh', xưng 'em'" in dyn_anh
+
+
+def test_static_prompt_includes_multi_intent_brevity_and_natural_opening_variety():
+    prods = list(_sample_products_map().values())
+    static_p = _build_static_system_prompt(_sample_identity(), prods)
+    assert "luôn xưng 'em'" not in static_p
+    assert "1-2 câu" in static_p and "câu hỏi gộp" in static_p.lower()
+    assert "biến tấu mở đầu" in static_p.lower() or "mở đầu tự nhiên" in static_p.lower()
+
+
+
 
 
 
