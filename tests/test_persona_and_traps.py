@@ -330,3 +330,92 @@ def test_trap3_direct_buy_now_returns_verified_price_and_buy_url(tmp_path, monke
     assert out["trace"]["verifier"]["repaired"] is False
 
 
+def test_search_products_relaxes_audience_for_explicit_product_family_only(tmp_path):
+    from app.agent_tools import AgentToolExecutor
+    from app.database import Database
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    db = Database(db_path=tmp_path / "fam_relax.db")
+    prods = list(_sample_products_map().values())
+
+    # Explicit family 'thach' + audience 'tre em' must relax to family+'gia đình' instead of count=0 (#1716)
+    ex_thach = AgentToolExecutor(
+        db=db,
+        user_id="u_fam",
+        channel="web",
+        session={},
+        turn_id=1,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=_sample_promotions(),
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message="cho anh xem thạch cho bé ăn vặt",
+        dry_run=True,
+    )
+    res_thach = ex_thach.execute("search_products", {"query": "thach", "audience": "tre em"})
+    assert res_thach["count"] >= 1
+    assert res_thach["products"][0]["sku"] == "TTRN"
+
+    # Non-family audience search must stay strict (no adult-only DT-YKD70)
+    ex_strict = AgentToolExecutor(
+        db=db,
+        user_id="u_fam2",
+        channel="web",
+        session={},
+        turn_id=1,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=_sample_promotions(),
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message="sản phẩm cho trẻ em",
+        dry_run=True,
+    )
+    res_strict = ex_strict.execute("search_products", {"query": "", "audience": "tre em"})
+    strict_skus = {p["sku"] for p in (res_strict.get("products") or [])}
+    assert "DT-YKD70" not in strict_skus
+    assert "KN-YKT70" in strict_skus
+
+
+def test_multi_audience_search_groups_sections_with_continuous_numbering(tmp_path):
+    from app.agent_tools import AgentToolExecutor
+    from app.database import Database
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    # Static prompt must mandate per-audience search & grouped continuous numbering
+    static_p = _build_static_system_prompt(_sample_identity(), list(_sample_products_map().values()))
+    assert "2 đối tượng" in static_p or "nhiều đối tượng" in static_p
+    assert "liên tục" in static_p
+
+    db = Database(db_path=tmp_path / "multi_aud.db")
+    prods = list(_sample_products_map().values())
+    session: dict[str, Any] = {}
+    ex = AgentToolExecutor(
+        db=db,
+        user_id="u_multi",
+        channel="web",
+        session=session,
+        turn_id=1,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=_sample_promotions(),
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message="nhà anh có bé còi xương và bà ngoại tiểu đường không ăn đồ ngọt",
+        dry_run=True,
+    )
+    r1 = ex.execute("search_products", {"query": "bé còi xương", "audience": "tre em", "limit": 2})
+    r2 = ex.execute("search_products", {"query": "yến không đường", "audience": "nguoi an kieng", "limit": 2})
+    assert r1["count"] == 2
+    assert r2["count"] >= 1
+    assert len(session["last_products"]) == r1["count"] + r2["count"]
+    assert "1." in ex.fallback_render and "2." in ex.fallback_render and "3." in ex.fallback_render
+    assert "trẻ em" in ex.fallback_render.lower()
+    assert "ăn kiêng" in ex.fallback_render.lower() or "tiểu đường" in ex.fallback_render.lower()
+
+
+

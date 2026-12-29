@@ -433,6 +433,7 @@ class AgentToolExecutor:
         self._turn_search_cards: list[dict[str, Any]] = []
         self._turn_search_lines: list[str] = []
         self._turn_search_line_skus: set[str] = set()
+        self._turn_search_sections: list[tuple[str, list[str]]] = []
         self._non_search_fallback: str = ""
         self._primary_fallback: str = ""
         self._image_fallback: str = ""
@@ -840,6 +841,24 @@ class AgentToolExecutor:
                 if not has_any_family_in_catalog:
                     explicit_families = []
 
+            # Nếu khách nêu rõ dòng SP (vd "thạch") kèm audience ("trẻ em") nhưng dòng đó chỉ gắn nhãn "gia đình" -> nới lọc sang gia đình thay vì trả 0 kết quả
+            effective_aud_targets = set(aud_targets)
+            if explicit_families and audience_raw and aud_targets:
+                has_strict_family_aud = any(
+                    any(
+                        _family_matchers[fk](
+                            _normalize_search_units(normalize_text(p.get("name") or "")),
+                            normalize_text(str(p.get("category") or "")),
+                            normalize_text(str(p.get("brand") or "")),
+                        )
+                        for fk in explicit_families
+                    )
+                    and bool(aud_targets & _product_audiences(p))
+                    for p in self.products
+                )
+                if not has_strict_family_aud:
+                    effective_aud_targets.add("gia dinh")
+
             _symptom_targets: list[tuple[str, ...]] = []
             if any(_has_cue(norm_q_raw, k) for k in ("bieng an", "an ngon", "taurine", "lysine")):
                 _symptom_targets.append(("taurine", "taurin", "lysine", "sua yen"))
@@ -898,7 +917,7 @@ class AgentToolExecutor:
                     continue
                 if wants_no_sugar and "khong duong" not in norm_name:
                     continue
-                if audience_raw and aud_targets and not (aud_targets & p_auds):
+                if audience_raw and effective_aud_targets and not (effective_aud_targets & p_auds):
                     continue
                 if len(q_brands) == 1:
                     p_brands = _detect_brands(f"{norm_brand} {norm_name}")
@@ -1131,6 +1150,7 @@ class AgentToolExecutor:
                 self._set_primary_fallback(prod_render)
         else:
             # Cộng dồn danh sách, cards & fallback_render theo đúng thứ tự xuôi 1..10 khi gọi nhiều search_products trong 1 lượt
+            section_new_lines: list[str] = []
             for p in hits:
                 sku_raw = str(p["sku"]).strip()
                 sku_u = sku_raw.upper()
@@ -1158,12 +1178,32 @@ class AgentToolExecutor:
                 if sku_u not in self._turn_search_line_skus:
                     self._turn_search_line_skus.add(sku_u)
                     self._turn_search_lines.append(full_line)
+                    section_new_lines.append(full_line)
+            if section_new_lines:
+                _aud_label_map = {
+                    "tre em": "Nhóm cho trẻ em",
+                    "nguoi an kieng": "Nhóm cho người ăn kiêng / tiểu đường",
+                    "nguoi lon tuoi": "Nhóm cho người lớn tuổi",
+                    "qua tang": "Nhóm quà tặng / biếu",
+                    "gia dinh": "Nhóm cho gia đình",
+                }
+                sec_auds = _canonical_audiences(audience_raw) if audience_raw else set(aud_targets)
+                sec_title = next((_aud_label_map[k] for k in _aud_label_map if k in sec_auds), "")
+                if sec_title:
+                    self._turn_search_sections.append((sec_title, section_new_lines))
             self.cards = list(self._turn_search_cards)
             self.session["last_products"] = list(self._turn_search_skus)
             self.verified_facts.extend(fact_lines)
+            if len(self._turn_search_sections) >= 2:
+                grouped_blocks = [
+                    f"{title}:\n" + "\n".join(slines) for title, slines in self._turn_search_sections
+                ]
+                body_render = "\n\n".join(grouped_blocks)
+            else:
+                body_render = "\n".join(self._turn_search_lines)
             prod_render = (
                 "Dạ em gửi các mẫu phù hợp để anh/chị tham khảo ạ:\n"
-                + "\n".join(self._turn_search_lines)
+                + body_render
                 + "\n\nAnh/chị nhắn số (1, 2...) hoặc tên mẫu muốn xem kỹ/đặt hàng nhé!"
             )
             if self._non_search_fallback:
