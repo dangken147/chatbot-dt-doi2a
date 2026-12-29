@@ -158,7 +158,7 @@ def test_dtlab_docker_profile_matches_vps_template():
         'network_mode: "none"',
         'read_only: true',
         'cpus: 0.40',
-        'mem_limit: 200m',
+        'mem_limit: 168m',
         'pids_limit: 64',
         'cap_drop: [ALL]',
         'security_opt: ["no-new-privileges:true"]',
