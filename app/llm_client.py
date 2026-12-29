@@ -196,15 +196,18 @@ def _unit_group(unit: str) -> str:
     return "qty"
 
 
-def _is_negated_in_clause(punct_text: str, raw_lower: str, pos: int) -> bool:
-    """Kiểm tra phủ định trong cùng mệnh đề trên chuỗi CÒN dấu câu (và phân biệt dấu tiếng Việt 'đừng' vs 'dùng'/'đúng', 'chưa' vs 'chữa')."""
+def _is_negated_in_clause(
+    punct_text: str, raw_lower: str, pos: int, match_end: int | None = None
+) -> bool:
+    """Kiểm tra phủ định trong cùng mệnh đề (cả trước và ngay sau cụm từ) trên chuỗi CÒN dấu câu."""
     start = max(0, pos - 55)
     window_punct = punct_text[start:pos]
     # Cắt từ dấu ngắt mệnh đề hoặc liên từ đối lập gần nhất
     parts = re.split(r"[,.;:!?\n]|\b(?:nhung|tuy nhien)\b", window_punct)
     clause_punct = parts[-1]
     # Lấy đúng đoạn tương ứng trên chuỗi giữ dấu tiếng Việt (cùng độ dài phần đuôi)
-    raw_window = raw_lower[max(0, len(raw_lower) - len(punct_text) + pos - len(clause_punct)) : max(0, len(raw_lower) - len(punct_text) + pos)]
+    raw_offset = len(raw_lower) - len(punct_text)
+    raw_window = raw_lower[max(0, raw_offset + pos - len(clause_punct)) : max(0, raw_offset + pos)]
     cleaned_raw = _PRODUCT_ATTR_KHONG_RE.sub(" ", raw_window)
     cleaned_punct = _PRODUCT_ATTR_KHONG_RE.sub(" ", clause_punct)
     # Ưu tiên khớp có dấu chính xác để 'dùng'/'đúng' và 'chữa' không bao giờ bị hiểu là phủ định
@@ -212,7 +215,24 @@ def _is_negated_in_clause(punct_text: str, raw_lower: str, pos: int) -> bool:
         return True
     # Chỉ dùng fallback không dấu nếu mệnh đề hoàn toàn không có dấu tiếng Việt
     if cleaned_raw == cleaned_punct:
-        return bool(re.search(r"\b(?:khong|chua)\b", cleaned_punct))
+        if re.search(r"\b(?:khong|chua)\b", cleaned_punct):
+            return True
+
+    # Phủ định ngay sau cụm từ trong cùng mệnh đề (vd: "freeship toàn quốc thì hiện bên em chưa áp dụng")
+    if match_end is not None and match_end >= pos:
+        after_punct = punct_text[match_end : match_end + 60]
+        after_clause = re.split(r"[,.;:!?\n]|\b(?:nhung|tuy nhien)\b", after_punct)[0]
+        after_raw = raw_lower[max(0, raw_offset + match_end) : max(0, raw_offset + match_end + len(after_clause))]
+        if re.search(
+            r"\b(?:không|chưa|chẳng)\s+(?:áp\s+dụng|có|hỗ\s+trợ|cộng\s+dồn|miễn\s+phí|giảm|được|phải)\b",
+            after_raw,
+        ):
+            return True
+        if after_raw == after_clause and re.search(
+            r"\b(?:khong|chua)\s+(?:ap\s+dung|co|ho\s+tro|cong\s+don|mien\s+phi|giam|duoc|phai)\b",
+            after_clause,
+        ):
+            return True
     return False
 
 
@@ -225,7 +245,7 @@ def _has_affirmative_phrase(
 ) -> bool:
     rx = pattern if is_regex else rf"\b{re.escape(pattern)}\b"
     for m in re.finditer(rx, punct_text):
-        if not _is_negated_in_clause(punct_text, raw_lower, m.start()):
+        if not _is_negated_in_clause(punct_text, raw_lower, m.start(), m.end()):
             return True
     return False
 
@@ -444,6 +464,13 @@ def verify_agent_reply(
             if group == "money" and num not in src_money_vals:
                 return False, f"unverified_price:{num}"
             if group == "pct" and num not in src_pct_vals:
+                user_pct_vals = {
+                    v for v, g in _extract_canonical_numbers(user_message or "") if g == "pct"
+                }
+                if num in user_pct_vals and not _has_affirmative_phrase(
+                    cand_norm, raw_cand_low, rf"(?<!\d){re.escape(num)}\s*%", is_regex=True
+                ):
+                    continue
                 return False, f"unverified_percent:{num}"
             # Chặn số tiền trần không kèm đơn vị (vd "giá 99000"), bỏ qua SĐT, năm và số khách vừa nhắc (vd "09012", số nhà)
             if group == "bare" and num.isdigit():

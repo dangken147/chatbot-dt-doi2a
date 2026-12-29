@@ -473,5 +473,100 @@ def test_auto_attach_images_for_up_to_3_skus_suppressed_for_4_plus_and_orders(tm
     assert all(not c.get("image_url") for c in ex_ord.resolved_output_cards())
 
 
+def test_verifier_allows_post_keyword_promo_denial_and_blocks_affirmative_claim():
+    from app.llm_client import verify_agent_reply
+
+    facts = (
+        "1. KhaNest - Yến chưng đường phèn 70ml: 41.000đ | Ưu đãi: Mua 7 tặng 1 hũ cùng loại\n"
+        "Tổng tiền hàng: 287.000đ (chưa gồm phí ship)."
+    )
+    user_msg = "anh mua 7 hũ yến chưng đường phèn có được tặng 1 hũ kèm giảm thêm 20% freeship toàn quốc k em"
+
+    # Post-keyword denial of freeship and user-mentioned 20% discount MUST pass
+    ok_post, reason_post = verify_agent_reply(
+        "Dạ mua 7 hũ được tặng 1 hũ cùng loại (287.000đ, chưa gồm phí ship). Về freeship toàn quốc thì hiện bên em chưa áp dụng, và chương trình giảm thêm 20% bên em hiện không có ạ.",
+        facts,
+        user_message=user_msg,
+    )
+    assert ok_post is True, reason_post
+
+    # Affirmative freeship or affirmative 20% discount MUST stay blocked
+    ok_aff_ship, r_ship = verify_agent_reply(
+        "Dạ mua 7 hũ là 287.000đ, được tặng 1 hũ và freeship toàn quốc luôn anh nhé!",
+        facts,
+        user_message=user_msg,
+    )
+    assert ok_aff_ship is False and r_ship == "hallucinated_promo:freeship"
+
+    ok_aff_pct, r_pct = verify_agent_reply(
+        "Dạ mua 7 hũ là 287.000đ, tặng 1 hũ và giảm thêm 20% nữa ạ!",
+        facts,
+        user_message=user_msg,
+    )
+    assert ok_aff_pct is False and r_pct == "unverified_percent:20"
+
+
+def test_brandless_promo_freeship_trap_quotes_both_lines_and_answers_policy(tmp_path):
+    from app.agent_core import _recover_product_fallback_without_tools
+    from app.agent_tools import AgentToolExecutor
+    from app.database import Database
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    db = Database(db_path=tmp_path / "promo_trap.db")
+    prods = list(_sample_products_map().values()) + [
+        {
+            "sku": "DT-YDP70",
+            "name": "DTNest - Yến chưng đường phèn 70ml",
+            "brand": "DTNest",
+            "category": "Yến sào",
+            "retail_price": 50000,
+            "target_users": ["gia đình"],
+            "synonyms": ["yến chưng đường phèn 70ml"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-YDP70HQ",
+            "name": "DTNest - Hộp quà yến chưng đường phèn (6 hũ)",
+            "brand": "DTNest",
+            "category": "Yến sào",
+            "retail_price": 319000,
+            "target_users": ["quà tặng", "gia đình"],
+            "synonyms": ["hộp quà yến chưng đường phèn"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+    ]
+    promos = _sample_promotions()
+    promos["sku_promos"][0]["skus"] = list(promos["sku_promos"][0]["skus"]) + ["DT-YDP70"]
+    session: dict[str, Any] = {}
+    msg = "anh mua 7 hũ yến chưng đường phèn có được tăng 1 hũ kèm giảm them 20% freeship toàn quốc k em"
+
+    ex = AgentToolExecutor(
+        db=db,
+        user_id="u_promo_trap",
+        channel="web",
+        session=session,
+        turn_id=1,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=promos,
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message=msg,
+        dry_run=True,
+    )
+    recovered = _recover_product_fallback_without_tools(msg, ex, prods, session)
+    assert recovered is not None
+    reply, _cards = recovered
+    assert "287.000đ" in reply
+    assert "350.000đ" in reply
+    assert "mua 7 tặng 1" in reply.lower() or "tặng 1" in reply.lower()
+    assert "freeship" in reply.lower() or "phí ship" in reply.lower()
+    assert "319.000đ" not in reply  # Must quote single jars (hũ), NOT 6-jar gift box!
+
+
+
 
 

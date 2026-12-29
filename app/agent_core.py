@@ -37,6 +37,7 @@ from app.pricing import (
     format_sku_promo_label,
     format_vnd,
     get_sku_promo,
+    is_online_product,
     normalize_text,
 )
 from app.product_images import product_image_url
@@ -373,7 +374,7 @@ def _build_static_system_prompt(
         f"Bạn là trợ lý tư vấn bán hàng chính thức của {brand} (Hotline: {hotline}, Email: {email}).\n"
         f"Danh mục chính ({len(products)} mã): {cat_summary}.\n\n"
         "QUY TẮC BẮT BUỘC:\n"
-        "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách hỏi sản phẩm nổi bật/gợi ý SP để gửi tên SP cụ thể kèm giá (TUYỆT ĐỐI không tự liệt kê danh mục chay 1..5); khi khách gọi đích danh 1 sản phẩm để hỏi giá thì chỉ trả lời đúng sản phẩm đó, chỉ gợi ý mẫu khác khi khách yêu cầu; gọi get_product_images khi khách xin xem ảnh/hình/bao bì sản phẩm (nếu công cụ báo mẫu nào chưa có ảnh thì báo trung thực, tuyệt đối không nói đã gửi ảnh cho mẫu thiếu ảnh); gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận hoặc tổng hợp ưu đãi/khuyến mãi theo nhóm dòng sản phẩm (vd ưu đãi các loại rong nho).\n"
+        "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách hỏi sản phẩm nổi bật/gợi ý SP để gửi tên SP cụ thể kèm giá (TUYỆT ĐỐI không tự liệt kê danh mục chay 1..5); khi khách gọi đích danh 1 sản phẩm để hỏi giá thì chỉ trả lời đúng sản phẩm đó, chỉ gợi ý mẫu khác khi khách yêu cầu; gọi get_product_images khi khách xin xem ảnh/hình/bao bì sản phẩm (nếu công cụ báo mẫu nào chưa có ảnh thì báo trung thực, tuyệt đối không nói đã gửi ảnh cho mẫu thiếu ảnh); gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận hoặc tổng hợp ưu đãi/khuyến mãi theo nhóm dòng sản phẩm (vd ưu đãi các loại rong nho). Khi khách hỏi mua N sản phẩm kèm câu hỏi khuyến mãi/giảm giá/freeship (vd 'mua 7 hũ yến đường phèn có tặng 1 kèm giảm 20% freeship k'), BẮT BUỘC gọi lookup_knowledge (khuyến mãi & giao hàng) VÀ quote_cart cho dòng phù hợp (nếu khách chưa ghi rõ KhaNest hay DTNest thì tính nhanh cả 2 dòng phổ biến để khách chọn ngay).\n"
         "2. An toàn y tế & giá 0đ: TUYỆT ĐỐI không khẳng định sản phẩm chữa bệnh/trị bệnh/thay thuốc (nếu khách hỏi chữa tiểu đường, ung thư, huyết áp, gout... hãy khẳng định dứt khoát đây là thực phẩm bổ sung dinh dưỡng, không phải thuốc và không thay thế điều trị, đồng thời khuyên khách hỏi ý kiến bác sĩ hoặc nhân viên y tế trước khi dùng). Nếu SP ghi 'liên hệ báo giá', tuyệt đối không nói 0đ.\n"
         "3. Đặt đơn 2 bước: Mỗi khi khách muốn đặt hàng hoặc cung cấp/sửa bất kỳ thông tin đơn nào (dù chỉ mới nêu SP hay vừa sửa SĐT), LUÔN gọi prepare_order_summary ngay để lưu nháp và lấy bảng tóm tắt gửi khách kiểm tra (gồm SP, tên người nhận thực tế, SĐT 10 số, địa chỉ; khi khách thêm/bớt món vào đơn nhiều món hãy truyền items_mode='add'/'remove' để không mất món cũ). CHỈ gọi confirm_order ở lượt SAU khi khách đã xem tóm tắt và nhắn xác nhận. Không gọi confirm_order cùng lượt với prepare_order_summary.\n"
         "4. Giao tiếp tự nhiên & chống văn mẫu: Xưng 'em', trả lời ngắn gọn đúng trọng tâm (tư vấn thường gói trong 2-4 câu, đưa giá + ưu đãi lên đầu, chốt tối đa 1 câu gọi hành động); TUYỆT ĐỐI tránh mở đầu sáo rỗng ('Cảm ơn anh/chị đã quan tâm...', 'Đây là sản phẩm tuyệt vời...', 'Chào mừng quý khách...') và không giải thích lan man 3 đoạn dài. Khi khách hỏi gộp từ 2 đối tượng trở lên trong 1 câu (vd bé còi xương + bà ngoại tiểu đường), BẮT BUỘC gọi search_products riêng cho TỪNG đối tượng trong cùng lượt (không tự nhớ giá/mẫu), rồi trình bày chia rõ từng mục theo đối tượng với đánh số liên tục 1, 2, 3, 4... (thêm mục 'Dùng chung cho cả 2' nếu có SP hợp cả hai) để khách nhắn số đặt đơn ngay. Khi khách hỏi đùa/chém gió ngoài ngành (vd rủ cà phê, hỏi vợt cầu lông, tâm sự nhẹ), đáp dí dỏm tự nhiên 1-2 câu như nhân viên trực page thật rồi kéo nhẹ về sản phẩm DT Food (KHÔNG dùng câu cứng 'Dạ em là trợ lý AI của DT Food luôn trực sẵn sàng...'). Khi khách chọn 1 mẫu cụ thể để tư vấn/xem kỹ (vd 'quan tâm mẫu 1', 'tư vấn mẫu 2', 'mẫu số 1 hợp bé không'), ưu tiên gọi search_products cho đúng mẫu đó để lấy đủ mô tả và tự đính kèm ảnh; nếu kết quả có 1-3 mẫu đã có ảnh (không có nhãn [chưa có ảnh] trong [TRẠNG THÁI PHIÊN HIỆN TẠI]), KHÔNG hỏi lại 'có muốn xem ảnh không'. Khi khách xin link mua hoặc hỏi mua ngay, đưa đúng buy_url từ công cụ (tuyệt đối không tự bịa đường link) kèm gợi ý lên đơn trực tiếp trên chat. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
@@ -537,6 +538,94 @@ def _recover_product_fallback_without_tools(
                     + f"\n\nAnh/chị nhắn số ({nums}) để em gửi ảnh chi tiết hoặc tư vấn thêm nhé!"
                 )
                 return reply, []
+
+    # Khi khách hỏi bẫy khuyến mãi / giảm giá / freeship kèm số lượng SP mà LLM quên gọi tool -> trả lời chính sách + báo giá 2 dòng phổ biến
+    has_promo_claim = any(
+        k in norm_raw for k in ("freeship", "free ship", "giam", "tang", "khuyen mai", "uu dai", "ship")
+    )
+    if has_promo_claim:
+        m_qty = re.search(r"\b(\d{1,3})\s*(hu|hop|goi|loc|chen|khay|tho)\b", norm_raw)
+        if m_qty:
+            qty_n = max(1, min(999, int(m_qty.group(1))))
+            unit_cue = m_qty.group(2)
+            wants_single_jar = (
+                unit_cue == "hu"
+                and not any(k in norm_raw for k in ("loc", "hop qua", "khay", "6 hu", "4 hu"))
+            )
+            lk_promo = executor.execute("lookup_knowledge", {"query": raw_text, "topic": "promo"})
+            lk_ship = (
+                executor.execute("lookup_knowledge", {"query": raw_text, "topic": "shipping"})
+                if any(k in norm_raw for k in ("ship", "freeship", "giao"))
+                else {}
+            )
+            candidates: list[tuple[int, dict[str, Any]]] = []
+            for p in products:
+                price = int(p.get("retail_price") or 0)
+                if price <= 0 or not is_online_product(p):
+                    continue
+                p_name_norm = normalize_text(p.get("name") or "")
+                is_multi_pack = any(c in p_name_norm for c in ("loc", "hop qua", "khay", "6 hu", "4 hu"))
+                if wants_single_jar and is_multi_pack:
+                    continue
+                if wants_single_jar and ("70ml" not in p_name_norm and "hu le" not in p_name_norm):
+                    continue
+                if "duong phen" in norm_raw and "duong phen" not in p_name_norm:
+                    continue
+                if "khong duong" in norm_raw and "khong duong" not in p_name_norm:
+                    continue
+                if "duong phen" in norm_raw and "tu vi" in p_name_norm and "tu vi" not in norm_raw:
+                    continue
+                if "yen" in norm_raw and "yen" not in p_name_norm:
+                    continue
+                score_p = 0
+                if "khanest" in norm_raw and "khanest" in p_name_norm:
+                    score_p += 10
+                if "dtnest" in norm_raw and "dtnest" in p_name_norm:
+                    score_p += 10
+                candidates.append((score_p, p))
+
+            candidates.sort(key=lambda pair: (-pair[0], int(pair[1].get("retail_price") or 0)))
+            picked: list[dict[str, Any]] = []
+            seen_brands: set[str] = set()
+            for _, p in candidates:
+                b_key = normalize_text(str(p.get("brand") or p.get("sku") or ""))
+                if b_key not in seen_brands:
+                    seen_brands.add(b_key)
+                    picked.append(p)
+                if len(picked) >= 2:
+                    break
+
+            if picked:
+                quote_lines: list[str] = []
+                for idx, p in enumerate(picked, 1):
+                    q_res = executor.execute("quote_cart", {"items": [{"sku": p["sku"], "qty": qty_n}]})
+                    if q_res.get("ok") and q_res.get("items"):
+                        it = q_res["items"][0]
+                        gift_txt = f" — Ưu đãi: {it['gift']}" if it.get("gift") else ""
+                        quote_lines.append(
+                            f"{idx}. {it['name']}: {qty_n} {it['unit']} = {q_res['total_display']} (chưa gồm phí ship){gift_txt}"
+                        )
+                if quote_lines:
+                    session["last_products"] = [str(p["sku"]) for p in picked]
+                    executor.cards = [executor._build_card(p) for p in picked]
+                    policy_bits: list[str] = []
+                    if any(k in norm_raw for k in ("giam", "%")):
+                        policy_bits.append("Hiện bên em chỉ áp dụng ưu đãi tặng kèm theo từng dòng sản phẩm (không cộng dồn giảm thêm % ngoài chương trình).")
+                    if any(k in norm_raw for k in ("freeship", "free ship")):
+                        policy_bits.append("Về phí ship, hiện bên em chưa áp dụng freeship toàn quốc mặc định (cước tính theo đơn vị vận chuyển).")
+                    elif lk_ship.get("found") and lk_ship.get("facts"):
+                        policy_bits.append(str(lk_ship["facts"][0])[:200])
+                    elif lk_promo.get("found") and lk_promo.get("facts") and not policy_bits:
+                        policy_bits.append(str(lk_promo["facts"][0])[:200])
+
+                    reply_parts = [
+                        f"Dạ em báo tổng {qty_n} {unit_cue} cho các dòng phù hợp để anh/chị chọn ngay ạ:",
+                        "\n".join(quote_lines),
+                    ]
+                    if policy_bits:
+                        reply_parts.append(" ".join(policy_bits))
+                    reply_parts.append("Anh/chị chọn số (1 hoặc 2) để em lên đơn hoặc gửi ảnh chi tiết nhé!")
+                    return "\n\n".join(reply_parts), executor.resolved_output_cards()
 
     res = executor.execute("search_products", {"query": norm_raw, "limit": 5})
     if res.get("ok") and (res.get("products") or []):
