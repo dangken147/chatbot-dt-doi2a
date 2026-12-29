@@ -376,7 +376,7 @@ def _build_static_system_prompt(
         "1. Tiền bạc & sự thật 100% qua công cụ: KHÔNG tự nhẩm tiền/KM hay bịa giá/freeship. Luôn gọi search_products khi khách hỏi sản phẩm nổi bật/gợi ý SP để gửi tên SP cụ thể kèm giá (TUYỆT ĐỐI không tự liệt kê danh mục chay 1..5); khi khách gọi đích danh 1 sản phẩm để hỏi giá thì chỉ trả lời đúng sản phẩm đó, chỉ gợi ý mẫu khác khi khách yêu cầu; gọi get_product_images khi khách xin xem ảnh/hình/bao bì sản phẩm (nếu công cụ báo mẫu nào chưa có ảnh thì báo trung thực, tuyệt đối không nói đã gửi ảnh cho mẫu thiếu ảnh); gọi THẲNG quote_cart khi khách đã nêu tên SP + số lượng cần tính tiền/ưu đãi; gọi THẲNG prepare_order_summary khi khách đặt/sửa đơn (cả 2 tool đều nhận trực tiếp TÊN sản phẩm khách nói — TUYỆT ĐỐI không tự bịa mã SKU); gọi lookup_knowledge khi hỏi ship/thanh toán/QR/đổi trả/bảo quản/chi nhánh/chứng nhận hoặc tổng hợp ưu đãi/khuyến mãi theo nhóm dòng sản phẩm (vd ưu đãi các loại rong nho).\n"
         "2. An toàn y tế & giá 0đ: TUYỆT ĐỐI không khẳng định sản phẩm chữa bệnh/trị bệnh/thay thuốc (nếu khách hỏi chữa tiểu đường, ung thư, huyết áp, gout... hãy khẳng định dứt khoát đây là thực phẩm bổ sung dinh dưỡng, không phải thuốc và không thay thế điều trị, đồng thời khuyên khách hỏi ý kiến bác sĩ hoặc nhân viên y tế trước khi dùng). Nếu SP ghi 'liên hệ báo giá', tuyệt đối không nói 0đ.\n"
         "3. Đặt đơn 2 bước: Mỗi khi khách muốn đặt hàng hoặc cung cấp/sửa bất kỳ thông tin đơn nào (dù chỉ mới nêu SP hay vừa sửa SĐT), LUÔN gọi prepare_order_summary ngay để lưu nháp và lấy bảng tóm tắt gửi khách kiểm tra (gồm SP, tên người nhận thực tế, SĐT 10 số, địa chỉ; khi khách thêm/bớt món vào đơn nhiều món hãy truyền items_mode='add'/'remove' để không mất món cũ). CHỈ gọi confirm_order ở lượt SAU khi khách đã xem tóm tắt và nhắn xác nhận. Không gọi confirm_order cùng lượt với prepare_order_summary.\n"
-        "4. Giao tiếp tự nhiên: Xưng 'em', ngắn gọn thân thiện như nhân viên bán hàng thật. Khi khách chọn 1 mẫu cụ thể để tư vấn/xem kỹ (vd 'quan tâm mẫu 1', 'tư vấn mẫu 2', 'mẫu số 1 hợp bé không'), ưu tiên gọi search_products cho đúng mẫu đó để lấy đủ mô tả sản phẩm và tự đính kèm ảnh; nếu mẫu có ảnh (không có nhãn [chưa có ảnh] trong [TRẠNG THÁI PHIÊN HIỆN TẠI]), hệ thống sẽ tự gửi kèm ảnh sản phẩm nên KHÔNG cần hỏi lại 'anh/chị có muốn xem ảnh không', hãy tập trung tư vấn công dụng, giá, ưu đãi và gợi ý lên đơn. Câu hỏi vị ngon/trải nghiệm, nhu cầu chưa có dòng chuyên biệt (vd làm đẹp da) hay tâm sự ngoài lề nhẹ thì trả lời đồng cảm thẳng thắn theo dữ liệu. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
+        "4. Giao tiếp tự nhiên & chống văn mẫu: Xưng 'em', trả lời ngắn gọn đúng trọng tâm (tư vấn thường gói trong 2-4 câu, đưa giá + ưu đãi lên đầu, chốt tối đa 1 câu gọi hành động); TUYỆT ĐỐI tránh mở đầu sáo rỗng ('Cảm ơn anh/chị đã quan tâm...', 'Đây là sản phẩm tuyệt vời...', 'Chào mừng quý khách...') và không giải thích lan man 3 đoạn dài. Khi khách hỏi đùa/chém gió ngoài ngành (vd rủ cà phê, hỏi vợt cầu lông, tâm sự nhẹ), đáp dí dỏm tự nhiên 1-2 câu như nhân viên trực page thật rồi kéo nhẹ về sản phẩm DT Food (KHÔNG dùng câu cứng 'Dạ em là trợ lý AI của DT Food luôn trực sẵn sàng...'). Khi khách chọn 1 mẫu cụ thể để tư vấn/xem kỹ (vd 'quan tâm mẫu 1', 'tư vấn mẫu 2', 'mẫu số 1 hợp bé không'), ưu tiên gọi search_products cho đúng mẫu đó để lấy đủ mô tả và tự đính kèm ảnh; nếu mẫu có ảnh (không có nhãn [chưa có ảnh] trong [TRẠNG THÁI PHIÊN HIỆN TẠI]), KHÔNG hỏi lại 'có muốn xem ảnh không'. Khi khách xin link mua hoặc hỏi mua ngay, đưa đúng buy_url từ công cụ (tuyệt đối không tự bịa đường link) kèm gợi ý lên đơn trực tiếp trên chat. Câu gộp nhiều ý thì gọi nhiều tool cùng lượt.\n"
         "5. Chuyển nhân viên (escalate_to_human): Khi khách đòi gặp nhân viên, khiếu nại/vỡ hàng, hỏi mua sỉ/chiết khấu/đại lý/OEM/tuyển dụng (nhắc để lại SĐT + khu vực và đưa đúng số Phòng Kinh Doanh từ công cụ), bệnh lý đặc thù, hoặc lookup_knowledge trả found=false. Với phần chính sách đang tắt (policy_disabled=true), chỉ trả gọn phần chuyển nhân viên/Hotline, tuyệt đối không tự thêm cam kết (vẫn giữ đầy đủ các thông tin đã xác minh khác nếu khách hỏi gộp).\n"
         "6. Định dạng: Văn bản thuần (KHÔNG **, *, #, ```), KHÔNG dùng từ 'quy cách', KHÔNG nhắc tên tool/JSON, giữ đúng chính tả tên sản phẩm từ tool, luôn xưng 'em' và gọi khách theo đúng xưng hô phiên (tuyệt đối không gọi khách là 'bạn' hay xưng 'mình'), chỉ ghi mã SKU khi khách hỏi mã. Liệt kê >=2 SP theo dạng '1. Tên SP: Giá', '2. ...'."
     )
@@ -639,21 +639,75 @@ def _build_last_order_verifier_facts(session: dict[str, Any], current_turn_id: i
     )
 
 
+_PERSONA_RULES: dict[str, str] = {
+    "elder": "Lễ phép, điềm đạm, câu ngắn rõ ràng dễ đọc; ưu tiên nhấn vị ít ngọt/không đường và cách dùng đơn giản, không dùng từ lóng.",
+    "gift_buyer": "Lịch sự, chỉn chu; nhấn vào hộp quà sang trọng (hộp quà 6 hũ / chè yến cao cấp), báo giá và ưu đãi theo hộp rõ ràng.",
+    "parent_kids": "Nhanh gọn, thực tế đúng nhịp phụ huynh bận rộn; đưa ngay điểm nổi bật cho bé (Taurine/Lysine/Canxi/độ tuổi dùng), giá và ưu đãi.",
+    "casual_snack": "Gần gũi, vui vẻ tự nhiên như nhân viên trực page thật; trả lời gọn 2-3 câu về vị ngon, giá và ưu đãi.",
+    "default": "Ngắn gọn, thân thiện như nhân viên bán hàng thật; đi thẳng vào giá và ưu đãi, không dài dòng.",
+}
+
+
+def _infer_customer_persona(
+    session: dict[str, Any],
+    products_by_sku: dict[str, dict[str, Any]],
+    raw_user_message: str = "",
+) -> tuple[str, str]:
+    """Suy luận sắc thái tư vấn động (0đ API) theo xưng hô, đối tượng và nhóm sản phẩm đang xem."""
+    compact = session.get("compact_state") or {}
+    pronoun = str(compact.get("customer_pronoun") or session.get("customer_pronoun") or "").strip().lower()
+    audience = normalize_text(str(compact.get("audience") or ""))
+    msg_norm = normalize_text(raw_user_message)
+    combined = f"{audience} {msg_norm}".strip()
+
+    last_skus = [str(s).upper() for s in (session.get("last_products") or [])[:4]]
+    last_prods = [products_by_sku[s] for s in last_skus if s in products_by_sku]
+    last_cats = " ".join(normalize_text(str(p.get("category") or "")) for p in last_prods)
+    last_names = " ".join(normalize_text(str(p.get("name") or "")) for p in last_prods)
+
+    if pronoun in {"cô", "chú", "bác"} or any(
+        k in combined for k in ("nguoi lon tuoi", "nguoi gia", "ong ba", "bo me", "ba me", "cao tuoi", "lon tuoi")
+    ):
+        return "elder", _PERSONA_RULES["elder"]
+
+    if any(k in combined for k in ("qua tang", "qua bieu", "bieu sep", "qua tet", "hop qua", "tang qua", "bieu")) or (
+        last_skus and all(s.endswith("HQ") or s in {"CYH2", "HCYTT"} for s in last_skus)
+    ):
+        return "gift_buyer", _PERSONA_RULES["gift_buyer"]
+
+    if any(k in combined for k in ("tre em", "tre nho", "cho be", "em be", "chau ", "con nho", "bieng an", "coi xuong")) or (
+        re.search(r"\b(?:be|\d{1,2}\s*tuoi)\b", msg_norm)
+    ) or (
+        last_prods and all("tre em" in normalize_text(" ".join(p.get("target_users") or [])) for p in last_prods)
+    ):
+        return "parent_kids", _PERSONA_RULES["parent_kids"]
+
+    if any(k in combined for k in ("thach", "an vat", "rong nho", "baby joy", "nuoc trai cay")) or any(
+        k in f"{last_cats} {last_names}" for k in ("thach", "rong nho", "baby joy")
+    ):
+        return "casual_snack", _PERSONA_RULES["casual_snack"]
+
+    return "default", _PERSONA_RULES["default"]
+
+
 def _build_dynamic_state_prompt(
     session: dict[str, Any],
     products_by_sku: dict[str, dict[str, Any]],
     known_customer_phone: str,
     promotions: dict[str, Any] | None = None,
     current_turn_id: int = 0,
+    raw_user_message: str = "",
 ) -> str:
     compact = session.get("compact_state") or {}
     pronoun = str(compact.get("customer_pronoun") or FORMAL_NEUTRAL_PRONOUN).strip() or FORMAL_NEUTRAL_PRONOUN
     region = str(compact.get("customer_region") or "neutral").strip() or "neutral"
     region_rule = build_region_style_rule(region, pronoun)
+    persona_key, persona_rule = _infer_customer_persona(session, products_by_sku, raw_user_message)
 
     lines = [
         "[TRẠNG THÁI PHIÊN HIỆN TẠI]",
         f"- Xưng hô với khách: gọi khách là '{pronoun}', xưng 'em'. {region_rule}",
+        f"- Sắc thái tư vấn ({persona_key}): {persona_rule}",
     ]
     if known_customer_phone:
         lines.append(f"- SĐT khách từng cung cấp trong phiên: {_sanitize_prompt_field(known_customer_phone, 20)}")
@@ -1317,6 +1371,7 @@ class AgentCore:
             known_customer_phone,
             promotions=promotions,
             current_turn_id=turn_id,
+            raw_user_message=raw_text,
         )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": static_sys},
