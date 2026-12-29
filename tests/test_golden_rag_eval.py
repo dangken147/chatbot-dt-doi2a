@@ -135,3 +135,32 @@ def test_evaluator_never_mutates_sqlite_db(tmp_path: Path):
             for t in ("qa_embeddings", "sessions", "orders", "support_tickets")
         }
     assert after_counts == before_counts
+
+
+@pytest.mark.skipif(not REAL_DB_PATH.exists(), reason="Local dt_chatbot.db not present")
+def test_live_db_golden_retrieval_floors():
+    """Read-only regression gate over real 43-SKU / 126-QA catalog enforcing measured retrieval floors."""
+    before_stat = REAL_DB_PATH.stat()
+    dataset = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+    db = Database(db_path=REAL_DB_PATH)
+    report = evaluate_dataset(
+        dataset,
+        db.get_all_products(),
+        db.get_all_qa(),
+        identity=load_bot_identity(),
+        company_profile=load_company_profile(),
+        promotions=load_promotions(),
+        policies_cfg=load_policies(),
+        db=db,
+    )
+    after_stat = REAL_DB_PATH.stat()
+    assert after_stat.st_mtime_ns == before_stat.st_mtime_ns
+    assert after_stat.st_size == before_stat.st_size
+
+    assert report["qa_rag"]["recall_at_3"] >= 0.90
+    assert report["qa_rag"]["false_positive_rate"] <= 0.05
+    assert report["lookup_knowledge"]["recall_at_3"] >= 0.95
+    assert report["lookup_knowledge"]["false_positive_rate"] <= 0.05
+    assert report["search_products"]["recall_at_3"] >= 0.95
+    assert report["search_products"]["false_positive_rate"] <= 0.05
+

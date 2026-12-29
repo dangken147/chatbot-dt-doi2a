@@ -403,3 +403,137 @@ def test_placeholder_name_address_offline_sku_and_nonfinite_qty_rejected(tmp_pat
     assert "address" in bad_ph["missing_fields"]
     assert session["order_state"]["active"] is True
     assert session["order_state"]["step"] == "đang điền"
+
+
+def _make_rich_search_executor(tmp_path: Path) -> AgentToolExecutor:
+    db = Database(db_path=tmp_path / "rich_search.db")
+    prods = _sample_products() + [
+        {
+            "sku": "TTRN",
+            "name": "Thạch thanh rong nho 3 vị (15 cây/Hộp)",
+            "brand": "Okinawa",
+            "category": "Thạch rong nho",
+            "retail_price": 77000,
+            "target_users": ["gia đình"],
+            "synonyms": ["thạch rong nho"],
+            "notes": "Thạch thanh ăn liền vị dâu, táo xanh, xoài",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "TM4V",
+            "name": "Thạch mềm rong nho 4 vị",
+            "brand": "Okinawa",
+            "category": "Thạch rong nho",
+            "retail_price": 238000,
+            "target_users": ["gia đình"],
+            "synonyms": ["thạch rong nho"],
+            "notes": "Thạch mềm 4 vị trái cây",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "KN-YKC70",
+            "name": "Khanest - Yến chưng dành cho trẻ em Canxi",
+            "brand": "KhaNest",
+            "category": "Yến sào",
+            "retail_price": 42000,
+            "target_users": ["trẻ em"],
+            "synonyms": ["yến trẻ em canxi"],
+            "notes": "Bổ sung Canxi và Lysine cho bé",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "KN-YKC70L6",
+            "name": "Khanest - Lốc yến chưng dành cho trẻ em Canxi (6 hũ)",
+            "brand": "KhaNest",
+            "category": "Yến sào",
+            "retail_price": 251000,
+            "target_users": ["trẻ em"],
+            "synonyms": ["lốc yến trẻ em canxi"],
+            "notes": "Lốc 6 hũ bổ sung Canxi cho bé",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "KN-YKT70L6",
+            "name": "Khanest - Lốc yến chưng dành cho trẻ em Taurine + Lysine (6 hũ)",
+            "brand": "KhaNest",
+            "category": "Yến sào",
+            "retail_price": 251000,
+            "target_users": ["trẻ em"],
+            "synonyms": ["lốc yến trẻ em taurine lysine"],
+            "notes": "Lốc 6 hũ bổ sung Taurine và Lysine",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "BJVX",
+            "name": "Baby Joy - Nước trái cây yến sào rong nho (vị xoài)",
+            "brand": "Baby Joy",
+            "category": "Nước Baby Joy",
+            "retail_price": 330000,
+            "target_users": ["trẻ em", "gia đình"],
+            "synonyms": ["nước baby joy vị xoài"],
+            "notes": "Hương xoài thơm ngon",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-YDT70",
+            "name": "DTNest - Yến chưng đông trùng hạ thảo 70ml",
+            "brand": "DTNest",
+            "category": "Yến sào",
+            "retail_price": 66000,
+            "target_users": ["người lớn tuổi", "gia đình"],
+            "synonyms": ["yến đông trùng hạ thảo"],
+            "notes": "Đường phèn, sợi yến tươi, đông trùng hạ thảo",
+            "sales_channel": "online",
+        },
+    ]
+    return AgentToolExecutor(
+        db=db,
+        user_id="u_search",
+        channel="web",
+        session={},
+        turn_id=1,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=_sample_promotions(),
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        dry_run=True,
+    )
+
+
+def test_search_products_explicit_product_line_beats_generic_audience(tmp_path: Path) -> None:
+    ex = _make_rich_search_executor(tmp_path)
+    res = ex.execute("search_products", {"query": "thạch cho bé ăn vặt"})
+    top3 = [p["sku"] for p in (res.get("products") or [])[:3]]
+    assert top3
+    assert top3[0] in {"TTRN", "TM4V"}
+    assert not (set(top3) & {"KN-YKC70", "KN-YKT70", "DT-YK70"})
+
+
+def test_search_products_child_nutrition_symptom_boosts_taurine_canxi(tmp_path: Path) -> None:
+    ex = _make_rich_search_executor(tmp_path)
+    res = ex.execute("search_products", {"query": "bé biếng ăn còi xương", "audience": "tre em"})
+    top2 = [p["sku"] for p in (res.get("products") or [])[:2]]
+    assert top2
+    assert top2[0] in {"KN-YKT70", "KN-YKC70"}
+
+    # Unsweetened phrasing ('không ngọt') must filter to sugar-free SKUs only
+    res_ns = ex.execute(
+        "search_products",
+        {"query": "yến chưng cho ông bà người lớn tuổi không ngọt", "audience": "nguoi lon tuoi"},
+    )
+    skus_ns = [p["sku"] for p in (res_ns.get("products") or [])]
+    assert skus_ns == ["DT-YKD70"]
+
+
+def test_search_products_strict_pack_and_out_of_catalog_guards(tmp_path: Path) -> None:
+    ex = _make_rich_search_executor(tmp_path)
+    res_loc = ex.execute("search_products", {"query": "loc yen tre em khanest canxi"})
+    top3_loc = [p["sku"] for p in (res_loc.get("products") or [])[:3]]
+    assert top3_loc and top3_loc[0] == "KN-YKC70L6"
+    assert "KN-YKC70" not in top3_loc
+
+    assert ex.execute("search_products", {"query": "kem dưỡng da mặt làm đẹp"})["count"] == 0
+    assert ex.execute("search_products", {"query": "tổ yến thô nguyên tổ"})["count"] == 0
+

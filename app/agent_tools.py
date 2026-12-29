@@ -804,12 +804,43 @@ class AgentToolExecutor:
             q_tokens = _extract_search_tokens(norm_q_no_age)
             norm_q = " ".join(q_tokens)
             exact_sku_q = norm_q_raw.replace(" ", "")
-            wants_no_sugar = ("khong duong" in norm_q_raw) and ("duong phen" not in norm_q_raw)
+            wants_no_sugar = bool(
+                re.search(r"\b(?:khong|ko|kh|khg)\s*(?:duong|ngot)\b", norm_q_raw)
+            ) and ("duong phen" not in norm_q_raw)
             explicit_diet_q = any(
                 k in norm_q_raw for k in ("an kieng", "tieu duong", "giam can", "eat clean", "kieng duong")
             )
             if wants_no_sugar and not audience_raw and not explicit_diet_q:
                 aud_targets.discard("nguoi an kieng")
+
+            # Dòng sản phẩm nêu đích danh (vd "thạch cho bé") không để audience chung lấn át
+            _family_matchers: dict[str, Any] = {
+                "thach": lambda pn, pc, pb: "thach" in (pn + " " + pc),
+                "che yen": lambda pn, pc, pb: "che yen" in (pn + " " + pc),
+                "sua yen": lambda pn, pc, pb: "sua yen" in pn,
+                "baby joy": lambda pn, pc, pb: "baby joy" in (pn + " " + pb),
+            }
+            explicit_families = [fk for fk in _family_matchers if _has_cue(norm_q_raw, fk)]
+            if explicit_families:
+                has_any_family_in_catalog = any(
+                    any(
+                        _family_matchers[fk](
+                            _normalize_search_units(normalize_text(p.get("name") or "")),
+                            normalize_text(str(p.get("category") or "")),
+                            normalize_text(str(p.get("brand") or "")),
+                        )
+                        for fk in explicit_families
+                    )
+                    for p in self.products
+                )
+                if not has_any_family_in_catalog:
+                    explicit_families = []
+
+            _symptom_targets: list[tuple[str, ...]] = []
+            if any(_has_cue(norm_q_raw, k) for k in ("bieng an", "an ngon", "taurine", "lysine")):
+                _symptom_targets.append(("taurine", "taurin", "lysine", "sua yen"))
+            if any(_has_cue(norm_q_raw, k) for k in ("coi xuong", "chieu cao", "canxi", "calci")):
+                _symptom_targets.append(("canxi", "calci", "sua yen"))
 
             q_brands = _detect_brands(norm_q_raw)
             search_pack_cues = (
@@ -821,6 +852,7 @@ class AgentToolExecutor:
                 "loc", "hop qua", "khay", "tho", "hu le",
                 "hop 5 goi", "hop 12 goi", "goi zip",
             }
+            requested_strict_packs = [c for c in search_strict_pack_cues if _has_cue(norm_q_raw, c)]
             has_specific_pack_cue = any(_has_cue(norm_q_raw, c) for c in search_pack_cues)
             is_rong_nho_q = ("rong nho" in norm_q_raw) and ("che" not in norm_q_raw) and ("yen" not in norm_q_raw)
             wants_detail_notes = bool(_DETAIL_NOTES_QUERY_RE.search(norm_q_raw))
@@ -858,6 +890,8 @@ class AgentToolExecutor:
                     normalize_text(" ".join(str(x) for x in (p.get("synonyms") or [])))
                 )
                 p_auds = _product_audiences(p)
+                if explicit_families and not any(_family_matchers[fk](norm_name, norm_cat, norm_brand) for fk in explicit_families):
+                    continue
                 if wants_no_sugar and "khong duong" not in norm_name:
                     continue
                 if audience_raw and aud_targets and not (aud_targets & p_auds):
@@ -903,10 +937,14 @@ class AgentToolExecutor:
                         )
                         score += (overlap / len(q_tokens)) * 35.0
                     score += fuzz.token_set_ratio(norm_q, norm_name) * 0.35
-                    if wants_detail_notes:
-                        norm_notes = _normalize_search_units(normalize_text(str(p.get("notes") or "")))
-                        if norm_notes and any(t in norm_notes for t in q_tokens):
-                            score += 15.0
+                    norm_notes = _normalize_search_units(normalize_text(str(p.get("notes") or "")))
+                    if wants_detail_notes and norm_notes and any(t in norm_notes for t in q_tokens):
+                        score += 15.0
+                    if _symptom_targets:
+                        nutri_hay = f"{norm_name} {norm_notes}"
+                        for target_kws in _symptom_targets:
+                            if any(k in nutri_hay for k in target_kws):
+                                score += 28.0
                     is_single_jar = _is_single_jar_product(norm_name, norm_syn)
                     for cue in search_pack_cues:
                         in_q = _has_cue(norm_q_raw, cue)
@@ -942,6 +980,23 @@ class AgentToolExecutor:
                 scored.append((score, p))
 
             scored.sort(key=lambda x: (-x[0], int(x[1].get("retail_price") or 999_999_999)))
+
+            # Khi khách nêu rõ dạng đóng gói chặt (lốc, hộp quà, khay, hũ lẻ...) và có mẫu khớp -> ưu tiên lọc đúng dạng đó
+            if requested_strict_packs and len(scored) > 1:
+                def _matches_req_pack(prod: dict[str, Any]) -> bool:
+                    pn = _normalize_search_units(normalize_text(prod.get("name") or ""))
+                    ps = _normalize_search_units(normalize_text(" ".join(str(x) for x in (prod.get("synonyms") or []))))
+                    for rc in requested_strict_packs:
+                        if rc == "hu le":
+                            if _is_single_jar_product(pn, ps):
+                                return True
+                        elif _has_cue(pn, rc):
+                            return True
+                    return False
+
+                pack_matched = [pair for pair in scored if _matches_req_pack(pair[1])]
+                if pack_matched:
+                    scored = pack_matched
 
             # Khi truy vấn cụm sản phẩm đặc thù (>=2 từ, không phải tên danh mục chung), ưu tiên đúng dòng khớp cụm trong tên
             if norm_q and len(q_tokens) >= 2 and norm_q not in all_norm_cats and not aud_targets and max_price is None and min_price is None:
