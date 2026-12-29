@@ -1,0 +1,162 @@
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { motion } from "motion/react";
+import { ease, ReducedMotionConfig, useShouldReduceMotion } from "@animate-ui/react/utils/motion";
+import "./style.css";
+
+type Order = { id: number; created_at: string; product_name: string; total_price: number; status: string };
+type Summary = {
+  start: string; end: string; users: number; orders: number; confirmed_orders: number;
+  order_value: number; conversion: number | null; avg_latency_ms: number | null; pending_support: number;
+  daily: { date: string; messages: number; order_value: number }[];
+  channels: { channel: string; users: number; converted: number }[];
+  products: { sku: string; name: string; quantity: number; value: number }[];
+  statuses: Record<string, number>; recent_orders: Order[];
+};
+declare global {
+  interface Window {
+    dashboardReactRender?: (data: Summary | null, error?: string) => void;
+    loadDashboard: () => void;
+    switchTab: (tab: string, subtab?: string) => void;
+  }
+}
+const number = (n: number) => n.toLocaleString("vi-VN");
+const money = (n: number) => number(n) + "đ";
+const percent = (n: number | null) => n == null ? "—" : number(n) + "%";
+const channelName = (c: string) => ({ messenger: "Messenger", zalo: "Zalo", web: "Web API" })[c] || c;
+const empty = <div className="dash-empty">Chưa có dữ liệu trong khoảng thời gian này.</div>;
+const iconPaths = {
+  value: "M3 6h18v12H3z M3 10h18 M7 15h3",
+  orders: "M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10",
+  users: "M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M20 21v-2a4 4 0 0 0-3-3.9 M16 3.1a4 4 0 0 1 0 7.8",
+  conversion: "M4 19l6-6 4 4 6-10 M14 7h6v6"
+};
+function DashIcon({ kind }: { kind: keyof typeof iconPaths }) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[kind]} /></svg>;
+}
+function statusClass(status: string) {
+  if (status === "Hoàn tất" || status === "Đã xác nhận") return "success";
+  if (status === "Đang giao") return "info";
+  if (status === "Hủy") return "danger";
+  return "pending";
+}
+function StatusBadge({ status }: { status: string }) {
+  return <span className={"dash-status " + statusClass(status)}>{status}</span>;
+}
+
+function Trend({ data }: { data: Summary }) {
+  const [metric, setMetric] = useState<"order_value" | "messages">("order_value");
+  const [selected, setSelected] = useState<number | null>(null);
+  const reduce = useShouldReduceMotion();
+  const rows = data.daily;
+  const max = Math.max(1, ...rows.map(r => r[metric]));
+  const x = (i: number) => 85 + (rows.length === 1 ? 260 : i * 490 / (rows.length - 1));
+  const y = (v: number) => 150 - 125 * v / max;
+  const points = rows.map((r, i) => x(i) + "," + y(r[metric])).join(" ");
+  const high = Math.max(...rows.map(r => r[metric]));
+  const active = selected == null ? null : rows[selected];
+  const compact = (n: number) => n.toLocaleString("vi-VN", { notation: "compact", maximumFractionDigits: 1 });
+  return <article className="dash-card dash-trend">
+    <div className="dash-toolbar" style={{ justifyContent: "space-between" }}>
+      <h2>Xu hướng theo ngày</h2>
+      <select aria-label="Chỉ số biểu đồ" value={metric} onChange={e => setMetric(e.target.value as typeof metric)}>
+        <option value="order_value">Giá trị đơn</option><option value="messages">Tin khách</option>
+      </select>
+    </div>
+    <div className="dash-note">Theo ngày · {metric === "order_value" ? "Giá trị đơn xác nhận (đ)" : "Số tin khách"}</div>
+    <svg className="dash-chart" viewBox="0 0 600 185" role="img" aria-label="Xu hướng theo ngày. Chọn ngày bên dưới để xem giá trị.">
+      {Array.from({ length: 5 }, (_, i) => <g key={i}>
+        <line x1="85" x2="575" y1={150-i*31.25} y2={150-i*31.25} stroke="var(--border)" strokeDasharray={i ? "3 4" : undefined} />
+        <text x="77" y={154-i*31.25} textAnchor="end">{compact(max*i/4)}</text>
+      </g>)}
+      {rows.length > 1 && <motion.polyline key={metric + data.start} points={points} fill="none" stroke="var(--accent)"
+        strokeWidth="3" strokeLinejoin="round" initial={reduce ? false : { pathLength: 0 }}
+        animate={{ pathLength: 1 }} transition={{ duration: 1.25, ease: ease.out }} />}
+      {rows.map((r, i) => <g key={r.date}>
+        <motion.circle key={metric + r.date} cx={x(i)} cy={y(r[metric])} r={selected === i ? 6 : 4} fill="var(--accent)"
+          onMouseEnter={() => setSelected(i)} onClick={() => setSelected(i)}
+          initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }}
+          transition={{ duration: .25, delay: reduce ? 0 : 1.05 * i / Math.max(1, rows.length-1) }}>
+          <title>{r.date + " · " + (metric === "order_value" ? money(r[metric]) : number(r[metric]))}</title>
+        </motion.circle>
+        {(rows.length <= 7 || i === 0 || i === rows.length-1 || (i % 6 === 0 && i < rows.length-3)) &&
+          <text x={x(i)} y="174" textAnchor="middle">{r.date.slice(8,10) + "/" + r.date.slice(5,7)}</text>}
+      </g>)}
+      {active && selected != null && <line x1={x(selected)} x2={x(selected)} y1="20" y2="150" stroke="var(--accent)" strokeDasharray="4 4" pointerEvents="none" />}
+    </svg>
+    <div className="dash-chart-footer">
+      <span className="dash-note">Cao nhất · {metric === "order_value" ? money(high) : number(high)}</span>
+      <label className="dash-note">Xem ngày <select value={selected ?? ""} onChange={e => setSelected(e.target.value === "" ? null : Number(e.target.value))}>
+        <option value="">Chọn ngày</option>{rows.map((r,i) => <option key={r.date} value={i}>{r.date}</option>)}
+      </select></label>
+    </div>
+    {active && <div className="dash-chart-detail" aria-live="polite">{active.date} · <strong>{metric === "order_value" ? money(active[metric]) : number(active[metric])}</strong></div>}
+  </article>;
+}
+
+function Dashboard({ data }: { data: Summary }) {
+  const reduce = useShouldReduceMotion();
+  const cards: { icon: keyof typeof iconPaths; label: string; value: number | null; suffix?: string; note: string }[] = [
+    { icon: "value", label: "Giá trị đơn xác nhận", value: data.order_value, suffix: "đ", note: "Đã xác nhận, đang giao, hoàn tất" },
+    { icon: "orders", label: "Đơn hàng", value: data.orders, note: number(data.confirmed_orders) + " đơn đã xác nhận trở lên" },
+    { icon: "users", label: "Khách nhắn tin", value: data.users, note: "Theo ID hội thoại trong kỳ" },
+    { icon: "conversion", label: "Tỷ lệ chuyển đổi", value: data.conversion, suffix: "%", note: "Khách có đơn xác nhận trong kỳ" }
+  ];
+  return <>
+    <div className="dash-note">{data.start} đến {data.end}</div>
+    <div className="dash-grid">{cards.map(c => <article className="dash-card" key={c.label}>
+      <div className="dash-kpi-head"><div className="dash-label">{c.label}</div><span className={"dash-kpi-icon " + c.icon}><DashIcon kind={c.icon} /></span></div>
+      <div className="dash-value">{c.value == null ? "—" : number(c.value) + (c.suffix || "")}</div>
+      <div className="dash-note">{c.note}</div>
+    </article>)}</div>
+    <div className="dash-panels">
+      <Trend data={data} />
+      <article className="dash-card dash-channel"><h2>Hiệu quả theo kênh</h2>
+        <div className="dash-note">Thanh biểu thị tỷ trọng khách · % là tỷ lệ chuyển đổi</div>
+        {data.channels.length ? data.channels.map((c, i) => <div className="dash-row" key={c.channel}>
+          <div style={{ flex: 1, minWidth: 0 }}><strong>{channelName(c.channel)}</strong>
+            <div className="dash-bar"><motion.span style={{ originX: 0 }}
+              initial={reduce ? false : { scaleX: 0 }} animate={{ scaleX: data.users ? c.users/data.users : 0 }}
+              transition={{ duration: .95, ease: ease.out, delay: reduce ? 0 : .2 + i * .18 }} /></div>
+          </div><div className="dash-channel-numbers"><strong>{percent(c.users ? Math.round(1000*c.converted/c.users)/10 : null)}</strong><span>{number(c.users)} khách</span></div>
+        </div>) : empty}
+      </article>
+      <article className="dash-card"><h2>Top sản phẩm</h2><div className="dash-note">Theo số lượng trong đơn đã xác nhận</div>
+        {data.products.length ? data.products.map(p => <div className="dash-row" key={p.sku}>
+          <div><strong>{p.name}</strong><div className="dash-note">{p.sku}</div></div><span>{number(p.quantity)} sp</span>
+        </div>) : empty}
+      </article>
+      <article className="dash-card"><h2>Trạng thái đơn hàng</h2>
+        {Object.keys(data.statuses).length ? Object.entries(data.statuses).map(([s,n]) =>
+          <div className="dash-row" key={s}><StatusBadge status={s} /><strong>{number(n)}</strong></div>) : empty}
+      </article>
+      <article className="dash-card"><h2>Vận hành chatbot</h2>
+        <div className="dash-row"><span>Thời gian phản hồi trung bình</span><strong>
+          {data.avg_latency_ms == null ? "Chưa ghi nhận" : number(data.avg_latency_ms) + " ms"}</strong></div>
+        <div className="dash-row"><span>Phiếu hỗ trợ đang mở (tất cả thời gian)</span><strong>{number(data.pending_support)}</strong></div>
+        <button type="button" className="btn" onClick={() => window.switchTab("history", "orders")}>Mở đơn &amp; hỗ trợ</button>
+      </article>
+      <article className="dash-card"><h2>Đơn gần đây</h2>
+        {data.recent_orders.length ? data.recent_orders.map(o => <div className="dash-row" key={o.id}>
+          <div><strong>Đơn #{o.id}</strong> · {o.product_name}<div className="dash-note">{o.created_at}</div></div>
+          <div style={{ textAlign: "right" }}><strong>{money(o.total_price)}</strong><div><StatusBadge status={o.status} /></div></div>
+        </div>) : empty}
+      </article>
+    </div>
+  </>;
+}
+
+const element = document.getElementById("dashContent");
+if (element) {
+  const root = createRoot(element);
+  let revision = 0;
+  const render = (data: Summary | null, error?: string) => {
+    root.render(<ReducedMotionConfig>
+      {data ? <Dashboard key={++revision} data={data} /> : <div className="dash-empty">Không tải được dashboard. {error}
+        {" "}<button className="btn" onClick={() => window.loadDashboard()}>Thử lại</button></div>}
+    </ReducedMotionConfig>);
+  };
+  window.dashboardReactRender = render;
+  if (document.getElementById("tab-dashboard")?.classList.contains("active")) window.loadDashboard();
+}
