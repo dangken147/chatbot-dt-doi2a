@@ -140,3 +140,70 @@ def test_dashboard_index_html_has_no_duplicate_fallback_or_double_init_load():
     assert "Thanh biểu thị tỷ trọng khách" not in dash_tsx
     assert "Theo ID hội thoại trong kỳ" not in dash_tsx
 
+
+def test_dashboard_bi_deltas_aov_p50_containment_channel_revenue_and_exclude_test(tmp_path):
+    db = Database(tmp_path / "bi_metrics.db")
+    with db._connect() as conn:
+        # Previous 7-day window (2026-12-16 .. 2026-12-22): 1 real user, 1 order of 100k
+        # Current 7-day window (2026-12-23 .. 2026-12-29): 2 real users + 1 test user
+        conn.executemany(
+            "INSERT INTO chat_messages (created_at,user_id,channel,role,message,intent,latency_ms) VALUES (?,?,?,?,?,?,?)",
+            [
+                ("2026-12-20 10:00:00", "fb_100", "messenger", "user", "mua hang", "order_flow", 0),
+                ("2026-12-20 10:00:01", "fb_100", "messenger", "assistant", "da ok", "order_flow", 900),
+                # Current period — real user 1 (Zalo, converts 300k, fast replies)
+                ("2026-12-28 09:00:00", "zalo_901", "zalo", "user", "dat yen", "order_flow", 0),
+                ("2026-12-28 09:00:01", "zalo_901", "zalo", "assistant", "da ok", "order_flow", 700),
+                ("2026-12-28 09:01:00", "zalo_901", "zalo", "assistant", "da chot", "order_flow", 800),
+                # Current period — real user 2 (Messenger, handed off + 1 huge 60s outlier)
+                ("2026-12-29 10:00:00", "fb_902", "messenger", "user", "gap nhan vien", "handoff", 0),
+                ("2026-12-29 10:01:00", "fb_902", "messenger", "assistant", "chuyen nv", "handoff", 60000),
+                # Current period — internal test user
+                ("2026-12-29 11:00:00", "fb_test_999", "messenger", "user", "test", "general_chat", 0),
+                ("2026-12-29 11:00:01", "fb_test_999", "messenger", "assistant", "ok", "general_chat", 500),
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO orders (created_at,user_id,customer_name,phone,address,product_sku,product_name,quantity,unit_price,total_price,status) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                ("2026-12-20 10:05:00", "fb_100", "A", "0901111111", "HN", "S_OLD", "Old", 1, 100000, 100000, "Mới"),
+                ("2026-12-28 09:05:00", "zalo_901", "B", "0902222222", "HCM", "S_BIG", "Hộp quà", 1, 300000, 300000, "Mới"),
+                ("2026-12-29 11:05:00", "fb_test_999", "Test", "0903333333", "NT", "S_SMALL", "Hũ lẻ", 5, 40000, 200000, "Mới"),
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO support_tickets (created_at,user_id,reason,original_message,phone,status) VALUES (?,?,?,?,?,?)",
+            [
+                ("2026-12-10 08:00:00", "fb_old", "old", "old", "", "Chờ xử lý"),
+                ("2026-12-29 10:01:00", "fb_902", "handoff", "gap nv", "", "Chờ xử lý"),
+            ],
+        )
+
+    # 1. Include all (default)
+    all_res = dashboard_summary(db, 7, date(2026, 12, 29), exclude_test=False)
+    assert all_res["users"] == 3
+    assert all_res["order_value"] == 500000
+    assert all_res["avg_order_value"] == 250000
+    assert all_res["deltas"]["order_value_pct"] == 400.0
+    assert all_res["p50_latency_ms"] <= 800  # Median NOT distorted by 60000ms outlier
+    assert all_res["p95_latency_ms"] == 60000
+    assert all_res["ai_containment_rate"] == 66.7  # 2 of 3 users handled without handoff
+    assert all_res["pending_support"] == 2
+    assert all_res["new_support_in_period"] == 1
+    # Top products sorted by revenue (value) first: S_BIG (300k, qty 1) above S_SMALL (200k, qty 5)
+    assert all_res["products"][0]["sku"] == "S_BIG"
+    ch_map = {c["channel"]: c for c in all_res["channels"]}
+    assert ch_map["zalo"]["order_value"] == 300000
+    assert ch_map["messenger"]["order_value"] == 200000
+
+    # 2. Exclude internal test traffic
+    real_res = dashboard_summary(db, 7, date(2026, 12, 29), exclude_test=True)
+    assert real_res["users"] == 2
+    assert real_res["orders"] == 1
+    assert real_res["order_value"] == 300000
+    assert real_res["avg_order_value"] == 300000
+    assert real_res["conversion"] == 50.0
+    assert real_res["ai_containment_rate"] == 50.0  # 1 of 2 real users contained
+    assert real_res["deltas"]["order_value_pct"] == 200.0
+
+

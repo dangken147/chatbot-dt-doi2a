@@ -60,6 +60,34 @@
 #dashContent select {
   min-height: 36px;
 }
+#tab-dashboard .dash-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  padding: 0 4px;
+}
+#dashContent .dash-value-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#dashContent .dash-delta {
+  font-size: 12px;
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+#dashContent .dash-delta.up { background: var(--ok-soft); color: var(--ok); }
+#dashContent .dash-delta.down { background: var(--danger-soft); color: var(--danger); }
+#dashContent .dash-delta.flat { background: var(--surface-2); color: var(--muted); }
+#dashContent .dash-row-link { cursor: pointer; border-radius: 8px; padding-inline: 6px; margin-inline: -6px; }
+#dashContent .dash-row-link:hover { background: var(--surface-hover); }
 #dashContent .dash-period {
   color: var(--muted);
   font-size: 12.5px;

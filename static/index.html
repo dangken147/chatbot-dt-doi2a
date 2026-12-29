@@ -2659,6 +2659,7 @@
       <div class="page-header">
         <h1>Dashboard</h1>
         <div class="dash-toolbar">
+          <label class="dash-toggle"><input type="checkbox" id="dashExcludeTest" onchange="loadDashboard()"> Ẩn luồng test</label>
           <select id="dashDays" aria-label="Khoảng thời gian" onchange="loadDashboard()">
             <option value="1">Hôm nay</option>
             <option value="7" selected>7 ngày gần nhất</option>
@@ -4332,9 +4333,11 @@
       const request = ++dashboardRequest;
       const target = document.getElementById("dashContent");
       const days = document.getElementById("dashDays").value;
+      const excludeTest = Boolean(document.getElementById("dashExcludeTest")?.checked);
       target.setAttribute("aria-busy", "true");
       try {
-        const data = await api("/api/dashboard?days=" + encodeURIComponent(days));
+        const qs = "?days=" + encodeURIComponent(days) + (excludeTest ? "&exclude_test=true" : "");
+        const data = await api("/api/dashboard" + qs);
         if (request !== dashboardRequest) return;
         if (window.dashboardReactRender) window.dashboardReactRender(data);
         else window._pendingDashboard = { data };

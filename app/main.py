@@ -1913,10 +1913,13 @@ async def api_delete_conversation(user_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/dashboard")
-async def api_dashboard(days: int = Query(7)) -> dict[str, Any]:
+async def api_dashboard(
+    days: int = Query(7),
+    exclude_test: bool = Query(False),
+) -> dict[str, Any]:
     if days not in (1, 7, 30):
         raise HTTPException(status_code=400, detail="Chỉ hỗ trợ 1, 7 hoặc 30 ngày")
-    return dashboard_summary(db, days)
+    return dashboard_summary(db, days, exclude_test=exclude_test)
 
 
 @app.get("/api/orders")
