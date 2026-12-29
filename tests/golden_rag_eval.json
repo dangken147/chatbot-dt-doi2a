@@ -1,0 +1,488 @@
+{
+  "version": 1,
+  "description": "0-API-cost offline golden retrieval benchmark across QA RAG, lookup_knowledge, and search_products (48 cases, 4 buckets).",
+  "qa_cases": [
+    {
+      "id": "QA01",
+      "bucket": "exact",
+      "query": "Mã số thuế của công ty DT Food là gì?",
+      "topic": "company",
+      "expected_qa_ids": ["DT03"],
+      "expected_sources": ["qa_exact:DT03", "qa_rag:DT03", "policy:chu_quan", "company_profile"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Direct company tax ID lookup"
+    },
+    {
+      "id": "QA02",
+      "bucket": "exact",
+      "query": "Rong nho tách nước Okinawa bảo quản được trong bao lâu?",
+      "topic": "usage",
+      "expected_qa_ids": ["DT30"],
+      "expected_sources": ["qa_exact:DT30", "qa_rag:DT30"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Direct shelf-life FAQ"
+    },
+    {
+      "id": "QA03",
+      "bucket": "exact",
+      "query": "DT Food có chi nhánh hay cửa hàng bán lẻ không?",
+      "topic": "company",
+      "expected_qa_ids": ["DT57B"],
+      "expected_sources": ["qa_exact:DT57B", "qa_rag:DT57B"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Case #25 retail branch"
+    },
+    {
+      "id": "QA04",
+      "bucket": "exact",
+      "query": "Người ăn chay có dùng được rong nho tách nước Okinawa không?",
+      "topic": "usage",
+      "expected_qa_ids": ["DT34", "SP17"],
+      "expected_sources": ["qa_exact:DT34", "qa_rag:DT34", "qa_exact:SP17", "qa_rag:SP17"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Vegetarian suitability"
+    },
+    {
+      "id": "QA05",
+      "bucket": "exact",
+      "query": "Yến chưng DT Nest có cần bảo quản lạnh trước khi mở nắp không?",
+      "topic": "usage",
+      "expected_qa_ids": ["DT49"],
+      "expected_sources": ["qa_exact:DT49", "qa_rag:DT49"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Cold storage before opening"
+    },
+    {
+      "id": "QA06",
+      "bucket": "exact",
+      "query": "Trẻ em mấy tuổi có thể dùng được yến sào DT Nest?",
+      "topic": "usage",
+      "expected_qa_ids": ["DT48", "SP02", "SP16"],
+      "expected_sources": ["qa_exact:DT48", "qa_rag:DT48", "qa_exact:SP02", "qa_rag:SP02", "qa_exact:SP16", "qa_rag:SP16"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Minimum child age for bird nest"
+    },
+    {
+      "id": "QA07",
+      "bucket": "typo_teencode",
+      "query": "hsd rong nho bnh lau vay shop",
+      "topic": "usage",
+      "expected_qa_ids": ["DT30"],
+      "expected_sources": ["qa_exact:DT30", "qa_rag:DT30"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Teencode abbreviation hsd/bnh for shelf life"
+    },
+    {
+      "id": "QA08",
+      "bucket": "typo_teencode",
+      "query": "ben minh co thanh toan chuyen khoan ma qr dc k",
+      "topic": "payment",
+      "expected_qa_ids": [],
+      "expected_sources": ["policy:thanh_toan"],
+      "expect_empty_rag": true,
+      "expect_empty_lookup": false,
+      "notes": "Case #33 QR payment teencode"
+    },
+    {
+      "id": "QA09",
+      "bucket": "typo_teencode",
+      "query": "sp ben e co giay chung nhan fda iso ko",
+      "topic": "company",
+      "expected_qa_ids": [],
+      "expected_sources": ["company_cert"],
+      "expect_empty_rag": true,
+      "expect_empty_lookup": false,
+      "notes": "Cert question with teencode (must not leak trap NL37)"
+    },
+    {
+      "id": "QA10",
+      "bucket": "typo_teencode",
+      "query": "ng tieu duong uong yen khg duong dc kh e",
+      "topic": "usage",
+      "expected_qa_ids": ["DT39"],
+      "expected_sources": ["qa_exact:DT39", "qa_rag:DT39"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Diabetic / sugar-free teencode"
+    },
+    {
+      "id": "QA11",
+      "bucket": "typo_teencode",
+      "query": "rong nho tach nuoc ngam an co gion k e",
+      "topic": "usage",
+      "expected_qa_ids": ["DT31"],
+      "expected_sources": ["qa_exact:DT31", "qa_rag:DT31"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Crispness after soaking typo/teencode"
+    },
+    {
+      "id": "QA12",
+      "bucket": "typo_teencode",
+      "query": "thoi gian lam viec ho tro khach hang may gio vay e",
+      "topic": "company",
+      "expected_qa_ids": ["DT60"],
+      "expected_sources": ["qa_exact:DT60", "qa_rag:DT60"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Working hours no-accent"
+    },
+    {
+      "id": "QA13",
+      "bucket": "synonym_semantic",
+      "query": "giao hỏa tốc trong ngày được không",
+      "topic": "shipping",
+      "expected_qa_ids": [],
+      "expected_sources": ["policy:van_chuyen", "shipping_policy"],
+      "expect_empty_rag": true,
+      "expect_empty_lookup": false,
+      "notes": "Homograph trap: 'trong' must NOT hit DT14 (vùng nuôi trồng); lookup must route to shipping policy"
+    },
+    {
+      "id": "QA14",
+      "bucket": "synonym_semantic",
+      "query": "yến chưng mở nắp để ngăn mát tủ lạnh được mấy tiếng",
+      "topic": "usage",
+      "expected_qa_ids": ["DT49", "SP08"],
+      "expected_sources": ["qa_exact:DT49", "qa_rag:DT49", "qa_exact:SP08", "qa_rag:SP08"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Cold storage synonym (ngăn mát / tủ lạnh vs bảo quản lạnh)"
+    },
+    {
+      "id": "QA15",
+      "bucket": "synonym_semantic",
+      "query": "muốn nhập sỉ số lượng lớn làm đại lý thì liên hệ đâu",
+      "topic": "company",
+      "expected_qa_ids": ["DT54", "NL44"],
+      "expected_sources": ["qa_exact:DT54", "qa_rag:DT54", "qa_exact:NL44", "qa_rag:NL44"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "B2B wholesale distributor registration"
+    },
+    {
+      "id": "QA16",
+      "bucket": "synonym_semantic",
+      "query": "công ty có xuất khẩu sang Mỹ với Nhật Bản chưa",
+      "topic": "company",
+      "expected_qa_ids": ["DT53", "DT26"],
+      "expected_sources": ["qa_exact:DT53", "qa_rag:DT53", "qa_exact:DT26", "qa_rag:DT26"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Export markets synonym phrasing"
+    },
+    {
+      "id": "QA17",
+      "bucket": "synonym_semantic",
+      "query": "sữa yến trẻ em có bổ sung DHA canxi giúp bé ăn ngon không",
+      "topic": "usage",
+      "expected_qa_ids": ["DT47"],
+      "expected_sources": ["qa_exact:DT47", "qa_rag:DT47"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "Child milk bird-nest micronutrients"
+    },
+    {
+      "id": "QA18",
+      "bucket": "synonym_semantic",
+      "query": "bên mình có nhận sản xuất gia công in logo riêng không",
+      "topic": "company",
+      "expected_qa_ids": ["DT56", "DT44", "NL45"],
+      "expected_sources": ["qa_exact:DT56", "qa_rag:DT56", "qa_exact:DT44", "qa_rag:DT44", "qa_exact:NL45", "qa_rag:NL45"],
+      "expect_empty_rag": false,
+      "expect_empty_lookup": false,
+      "notes": "OEM/ODM private label manufacturing"
+    },
+    {
+      "id": "QA19",
+      "bucket": "negative_trap",
+      "query": "hôm nay trời mưa buồn quá em ơi",
+      "topic": "",
+      "expected_qa_ids": [],
+      "expected_sources": [],
+      "expect_empty_rag": true,
+      "expect_empty_lookup": true,
+      "notes": "Homograph trap: 'quá' must NOT hit DT50 (hộp quà)"
+    },
+    {
+      "id": "QA20",
+      "bucket": "negative_trap",
+      "query": "cho anh hỏi giá iPhone 16 pro max",
+      "topic": "",
+      "expected_qa_ids": [],
+      "expected_sources": [],
+      "expect_empty_rag": true,
+      "expect_empty_lookup": true,
+      "notes": "Completely out-of-domain electronics query"
+    },
+    {
+      "id": "QA21",
+      "bucket": "negative_trap",
+      "query": "hú em",
+      "topic": "",
+      "expected_qa_ids": [],
+      "expected_sources": [],
+      "expect_empty_rag": true,
+      "expect_empty_lookup": true,
+      "notes": "Case #42 casual greeting"
+    },
+    {
+      "id": "QA22",
+      "bucket": "negative_trap",
+      "query": "mình vừa mới chia tay người yêu buồn quá",
+      "topic": "",
+      "expected_qa_ids": [],
+      "expected_sources": [],
+      "expect_empty_rag": true,
+      "expect_empty_lookup": true,
+      "notes": "Case #35 personal smalltalk must not pull product/company QA"
+    },
+    {
+      "id": "QA23",
+      "bucket": "negative_trap",
+      "query": "mẫu 3 ăn có ngon không em",
+      "topic": "",
+      "expected_qa_ids": [],
+      "expected_sources": [],
+      "expect_empty_rag": true,
+      "expect_empty_lookup": true,
+      "notes": "Case #41 subjective taste question must not hijack via QA RAG"
+    },
+    {
+      "id": "QA24",
+      "bucket": "negative_trap",
+      "query": "dự báo thời tiết cuối tuần ở Hà Nội thế nào",
+      "topic": "",
+      "expected_qa_ids": [],
+      "expected_sources": [],
+      "expect_empty_rag": true,
+      "expect_empty_lookup": true,
+      "notes": "Unrelated weather query"
+    }
+  ],
+  "product_cases": [
+    {
+      "id": "PR01",
+      "bucket": "exact",
+      "args": {"query": "rong nho gói zip 100g"},
+      "expected_any_skus": ["DT-RT100"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "Exact Okinawa zip pack 100g"
+    },
+    {
+      "id": "PR02",
+      "bucket": "exact",
+      "args": {"query": "chè yến ngũ vị"},
+      "expected_any_skus": ["CYNV"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "Exact Chè Yến Ngũ vị bowl"
+    },
+    {
+      "id": "PR03",
+      "bucket": "exact",
+      "args": {"query": "yến hũ lẻ khanest"},
+      "expected_any_skus": ["KN-YDP70"],
+      "forbidden_top3_skus": ["KN-YDP70L6", "KN-YDP70HQ"],
+      "expect_empty": false,
+      "notes": "Exact KhaNest single jar"
+    },
+    {
+      "id": "PR04",
+      "bucket": "exact",
+      "args": {"query": "sữa yến cho trẻ em"},
+      "expected_any_skus": ["DT-STK70", "DT-STK70C4"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "Exact DTNest child milk bird-nest"
+    },
+    {
+      "id": "PR05",
+      "bucket": "exact",
+      "args": {"query": "yến tươi thố 800g"},
+      "expected_any_skus": ["DT-YT800"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "Must NOT be blocked by raw-nest guard"
+    },
+    {
+      "id": "PR06",
+      "bucket": "exact",
+      "args": {"query": "DT-YKD70"},
+      "expected_any_skus": ["DT-YKD70"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "Exact SKU lookup"
+    },
+    {
+      "id": "PR07",
+      "bucket": "typo_teencode",
+      "args": {"query": "yen khg duong cho ng tieu duong"},
+      "expected_any_skus": ["DT-YKD70", "DT-YKD70HQ"],
+      "forbidden_top3_skus": ["KN-YDP70", "DT-YDP70"],
+      "expect_empty": false,
+      "notes": "Teencode khg duong -> sugar-free SKUs only"
+    },
+    {
+      "id": "PR08",
+      "bucket": "typo_teencode",
+      "args": {"query": "rong nho okinawa 100gr hop 5 goi"},
+      "expected_any_skus": ["DT-RH100"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "Unit variant 100gr + pack cue hop 5 goi"
+    },
+    {
+      "id": "PR09",
+      "bucket": "typo_teencode",
+      "args": {"query": "loc yen tre em khanest canxi"},
+      "expected_any_skus": ["KN-YKC70L6"],
+      "forbidden_top3_skus": ["KN-YKC70"],
+      "expect_empty": false,
+      "notes": "Pack cue loc + brand + flavor no-accent"
+    },
+    {
+      "id": "PR10",
+      "bucket": "typo_teencode",
+      "args": {"query": "thach mem rong nho 4 vi"},
+      "expected_any_skus": ["TM4V"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "No-accent soft jelly 4 flavors"
+    },
+    {
+      "id": "PR11",
+      "bucket": "typo_teencode",
+      "args": {"query": "baby joy vi vai"},
+      "expected_any_skus": ["BJVV"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "'vai' after 'vi' must not be stripped as filler"
+    },
+    {
+      "id": "PR12",
+      "bucket": "typo_teencode",
+      "args": {"query": "yen dong trung ha thao hu le"},
+      "expected_any_skus": ["DT-YDT70"],
+      "forbidden_top3_skus": ["DT-YDT70L6", "DT-YDT70HQ"],
+      "expect_empty": false,
+      "notes": "Cordyceps single jar no-accent"
+    },
+    {
+      "id": "PR13",
+      "bucket": "synonym_semantic",
+      "args": {"query": "thạch cho bé ăn vặt"},
+      "expected_any_skus": ["TTRN", "TM4V", "TTRN500", "TTRN1000"],
+      "forbidden_top3_skus": ["KN-YKC70", "KN-YKT70", "DT-YK70"],
+      "expect_empty": false,
+      "notes": "Explicit product family 'thạch' must beat generic audience 'bé'"
+    },
+    {
+      "id": "PR14",
+      "bucket": "synonym_semantic",
+      "args": {"query": "bé biếng ăn còi xương", "audience": "tre em"},
+      "expected_any_skus": ["KN-YKT70", "KN-YKC70", "DT-STK70"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "Child poor-appetite/calcium symptom should rank Taurine+Lysine/Canxi/Sữa yến top"
+    },
+    {
+      "id": "PR15",
+      "bucket": "synonym_semantic",
+      "args": {"query": "quà biếu sếp dịp tết"},
+      "expected_any_skus": ["KN-YDP70HQ", "DT-YDP70HQ", "DT-YTV70HQ", "DT-YDT70HQ", "DT-YKD70HQ", "HCYTT", "CYH2"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "Tet gift intent -> gift box / premium sets"
+    },
+    {
+      "id": "PR16",
+      "bucket": "synonym_semantic",
+      "args": {"query": "nước uống trái cây cho bé vị việt quất"},
+      "expected_any_skus": ["BJVVQ"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "Fruit drink blueberry synonym -> BJVVQ rank #1"
+    },
+    {
+      "id": "PR17",
+      "bucket": "synonym_semantic",
+      "args": {"query": "rong nho ăn kiêng giảm cân"},
+      "expected_any_skus": ["DT-RT100", "DT-RH100", "DT-RH240"],
+      "forbidden_top3_skus": ["CYNV", "CYRN"],
+      "expect_empty": false,
+      "notes": "Sea grapes diet intent must stay in rong nho, not che yen"
+    },
+    {
+      "id": "PR18",
+      "bucket": "synonym_semantic",
+      "args": {"query": "yến chưng cho ông bà người lớn tuổi không ngọt", "audience": "nguoi lon tuoi"},
+      "expected_any_skus": ["DT-YKD70", "DT-YKD70HQ"],
+      "forbidden_top3_skus": [],
+      "expect_empty": false,
+      "notes": "Elderly unsweetened synonym ('không ngọt' -> không đường)"
+    },
+    {
+      "id": "PR19",
+      "bucket": "negative_trap",
+      "args": {"query": "tổ yến thô nguyên tổ chưa nhặt lông"},
+      "expected_any_skus": [],
+      "forbidden_top3_skus": [],
+      "expect_empty": true,
+      "notes": "Out-of-catalog raw bird nest"
+    },
+    {
+      "id": "PR20",
+      "bucket": "negative_trap",
+      "args": {"query": "kem dưỡng da mặt làm đẹp"},
+      "expected_any_skus": [],
+      "forbidden_top3_skus": [],
+      "expect_empty": true,
+      "notes": "Case #31/#32 skincare cosmetics out-of-catalog"
+    },
+    {
+      "id": "PR21",
+      "bucket": "negative_trap",
+      "args": {"query": "mặt nạ bùn khoáng Ania"},
+      "expected_any_skus": [],
+      "forbidden_top3_skus": [],
+      "expect_empty": true,
+      "notes": "NL42 out-of-catalog cosmetic brand"
+    },
+    {
+      "id": "PR22",
+      "bucket": "negative_trap",
+      "args": {"query": "iPhone 16 pro max 256gb"},
+      "expected_any_skus": [],
+      "forbidden_top3_skus": [],
+      "expect_empty": true,
+      "notes": "Unrelated electronics"
+    },
+    {
+      "id": "PR23",
+      "bucket": "negative_trap",
+      "args": {"query": "rong nho tươi sống vừa vớt"},
+      "expected_any_skus": [],
+      "forbidden_top3_skus": [],
+      "expect_empty": true,
+      "notes": "NL43 fresh (non-dehydrated) sea grapes not sold"
+    },
+    {
+      "id": "PR24",
+      "bucket": "negative_trap",
+      "args": {"query": "cà phê sữa đá hòa tan"},
+      "expected_any_skus": [],
+      "forbidden_top3_skus": [],
+      "expect_empty": true,
+      "notes": "Unrelated beverage"
+    }
+  ]
+}
