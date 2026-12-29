@@ -594,15 +594,71 @@ class AgentToolExecutor:
         else:
             self.fallback_render = self._image_fallback or base
 
-    def resolved_output_cards(self) -> list[dict[str, Any]]:
-        """Áp dụng quy tắc gửi ảnh: explicit tool -> tối đa 3 ảnh; bước đơn hàng -> không đính ảnh; 1-3 SP tư vấn -> tự đính ảnh thật; >=4 SP -> không tự gửi ảnh."""
+    def _cards_mentioned_in_reply(self, final_reply: str) -> list[dict[str, Any]]:
+        """Tìm đúng các card trong self.cards thực sự được AI trình bày trong câu trả lời cuối (giữ thứ tự xuất hiện)."""
+        lines = [ln.strip() for ln in str(final_reply or "").splitlines() if ln.strip()]
+        if not lines or not self.cards:
+            return []
+        matched: list[tuple[int, int, int, dict[str, Any]]] = []
+        for orig_idx, c in enumerate(self.cards):
+            c_name = _strip_punct_spaces(_normalize_search_units(normalize_text(c.get("name") or "")))
+            c_toks = [t for t in c_name.split() if len(t) >= 2]
+            c_brand = normalize_text(str(c.get("brand") or ""))
+            price_val = int(c.get("retail_price") or 0)
+            price_dot = f"{price_val:,}".replace(",", ".") if price_val > 0 else ""
+            hit_line: int | None = None
+            hit_pos = 0
+            for li, ln in enumerate(lines):
+                ln_norm = _strip_punct_spaces(_normalize_search_units(normalize_text(ln)))
+                if c_name and c_name in ln_norm:
+                    hit_line = li
+                    hit_pos = ln_norm.find(c_name)
+                    break
+                if price_dot and price_dot in ln and c_toks:
+                    overlap = sum(1 for t in c_toks if t in ln_norm) / len(c_toks)
+                    brand_ok = (not c_brand) or (c_brand in ln_norm)
+                    if overlap >= 0.70 and brand_ok:
+                        hit_line = li
+                        hit_pos = ln.find(price_dot)
+                        break
+            if hit_line is not None:
+                matched.append((hit_line, hit_pos, orig_idx, c))
+        matched.sort(key=lambda pair: (pair[0], pair[1], pair[2]))
+        return [c for _, _, _, c in matched]
+
+    def sync_last_products_from_reply(self, final_reply: str) -> None:
+        """Đồng bộ session['last_products'] theo đúng thứ tự sản phẩm trình bày trong câu trả lời cuối của lượt tìm kiếm mới."""
+        if not self._turn_search_skus or not (final_reply or "").strip():
+            return
+        if self._order_tool_called or self.order_saved or self.support_saved:
+            return
+        mentioned = self._cards_mentioned_in_reply(final_reply)
+        if not mentioned:
+            return
+        synced = [str(c.get("sku") or "").strip() for c in mentioned if str(c.get("sku") or "").strip()]
+        if synced:
+            self.session["last_products"] = synced
+
+    def resolved_output_cards(self, final_reply: str = "") -> list[dict[str, Any]]:
+        """Áp dụng quy tắc gửi ảnh: explicit tool -> tối đa 3 ảnh; bước đơn hàng -> không đính ảnh; 1-3 SP trình bày -> tự đính ảnh thật; >=4 SP -> không tự gửi ảnh."""
         if self._explicit_image_called:
             return list(self._explicit_image_cards[:3])
         if self._order_tool_called:
             return [{**c, "image_url": ""} for c in self.cards]
-        if 1 <= len(self.cards) <= 3:
+        target_cards: list[dict[str, Any]] | None = None
+        if final_reply and len(self.cards) >= 2:
+            mentioned = self._cards_mentioned_in_reply(final_reply)
+            if 1 <= len(mentioned) <= 3:
+                target_cards = mentioned
+            elif len(mentioned) >= 4:
+                target_cards = None
+            elif 1 <= len(self.cards) <= 3:
+                target_cards = self.cards
+        elif 1 <= len(self.cards) <= 3:
+            target_cards = self.cards
+        if target_cards is not None:
             out: list[dict[str, Any]] = []
-            for raw_card in self.cards:
+            for raw_card in target_cards:
                 card = dict(raw_card)
                 card["image_url"] = product_image_url(str(card.get("sku") or ""))
                 out.append(card)

@@ -567,6 +567,223 @@ def test_brandless_promo_freeship_trap_quotes_both_lines_and_answers_policy(tmp_
     assert "319.000đ" not in reply  # Must quote single jars (hũ), NOT 6-jar gift box!
 
 
+def test_reply_subset_3_of_5_attaches_exact_images_and_syncs_last_products_order(tmp_path, monkeypatch):
+    import app.agent_tools as at_mod
+    import app.product_images as img_mod
+    from app.agent_tools import AgentToolExecutor
+    from app.database import Database
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    monkeypatch.setattr(
+        img_mod,
+        "product_image_url",
+        lambda sku: f"/product-images/{str(sku).upper()}?v=1",
+    )
+    monkeypatch.setattr(at_mod, "product_image_url", img_mod.product_image_url)
+
+    db = Database(db_path=tmp_path / "subset_1726.db")
+    prods = list(_sample_products_map().values()) + [
+        {
+            "sku": "DT-YDP70",
+            "name": "DTNest - Yến chưng đường phèn 70ml",
+            "brand": "DTNest",
+            "category": "Yến hũ lẻ 70ml",
+            "retail_price": 50000,
+            "target_users": ["gia đình"],
+            "synonyms": ["yến chưng đường phèn 70ml"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "DT-YTV70",
+            "name": "DTNest - Yến chưng đường phèn tứ vị 70ml",
+            "brand": "DTNest",
+            "category": "Yến hũ lẻ 70ml",
+            "retail_price": 55000,
+            "target_users": ["gia đình"],
+            "synonyms": ["yến đường phèn tứ vị"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+        {
+            "sku": "KN-YDP70L6",
+            "name": "KhaNest - Lốc yến chưng đường phèn (6 hũ)",
+            "brand": "KhaNest",
+            "category": "Lốc yến 6 hũ",
+            "retail_price": 238000,
+            "target_users": ["gia đình"],
+            "synonyms": ["lốc yến đường phèn"],
+            "buy_url": "https://sieuthidt.com",
+            "sales_channel": "online",
+        },
+    ]
+    session: dict[str, Any] = {}
+    ex = AgentToolExecutor(
+        db=db,
+        user_id="u_1726",
+        channel="web",
+        session=session,
+        turn_id=1,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=_sample_promotions(),
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message="anh mua 7 hũ yến chưng đường phèn có được tặng 1 hũ kèm giảm thêm 20% freeship không em",
+        dry_run=True,
+    )
+    res = ex.execute("search_products", {"query": "yến chưng đường phèn", "limit": 5})
+    assert res["count"] >= 4
+
+    final_reply = (
+        "Dạ về mua 7 hũ yến chưng đường phèn, các mẫu được tặng 1 hũ/lốc cùng loại:\n\n"
+        "1. DTNest - Yến chưng đường phèn 70ml: 50.000đ/hũ — mua 7 tặng 1 hũ\n"
+        "2. KhaNest - Yến chưng đường phèn 18% (Hũ lẻ): 41.000đ/hũ — mua 7 tặng 1 hũ\n"
+        "3. KhaNest - Lốc yến chưng đường phèn (6 hũ): 238.000đ — mua 7 tặng 1 lốc\n\n"
+        "Anh muốn em tính tiền hay đặt đơn mẫu nào không ạ?"
+    )
+    out_cards = ex.resolved_output_cards(final_reply=final_reply)
+    assert [c["sku"] for c in out_cards] == ["DT-YDP70", "KN-YDP70", "KN-YDP70L6"]
+    assert all(bool(c.get("image_url")) for c in out_cards)
+
+    ex.sync_last_products_from_reply(final_reply)
+    assert session["last_products"] == ["DT-YDP70", "KN-YDP70", "KN-YDP70L6"]
+
+    # Follow-up turn: "mẫu 3" must resolve to KN-YDP70L6, NOT DT-YTV70
+    ex_next = AgentToolExecutor(
+        db=db,
+        user_id="u_1726",
+        channel="web",
+        session=session,
+        turn_id=2,
+        identity=_sample_identity(),
+        company_profile=_sample_profile(),
+        promotions=_sample_promotions(),
+        policies_cfg=_sample_policies(),
+        products=prods,
+        qa_list=_sample_qa(),
+        raw_user_message="lấy mẫu 3",
+        dry_run=True,
+    )
+    res_ord = ex_next.execute("search_products", {"query": "3"})
+    assert res_ord["count"] == 1
+    assert res_ord["products"][0]["sku"] == "KN-YDP70L6"
+
+
+def test_reply_mentioning_4_or_more_skus_stays_image_free_and_preserve_list_untouched(tmp_path, monkeypatch):
+    import app.agent_tools as at_mod
+    import app.product_images as img_mod
+    from app.agent_tools import AgentToolExecutor
+    from app.database import Database
+    from tests.test_agent_tools import _sample_policies, _sample_profile, _sample_qa
+
+    monkeypatch.setattr(
+        img_mod,
+        "product_image_url",
+        lambda sku: f"/product-images/{str(sku).upper()}?v=1",
+    )
+    monkeypatch.setattr(at_mod, "product_image_url", img_mod.product_image_url)
+
+    db = Database(db_path=tmp_path / "edge_cards.db")
+    prods = list(_sample_products_map().values())
+
+    def _mk(sess: dict[str, Any], msg: str) -> AgentToolExecutor:
+        return AgentToolExecutor(
+            db=db,
+            user_id="u_edge",
+            channel="web",
+            session=sess,
+            turn_id=1,
+            identity=_sample_identity(),
+            company_profile=_sample_profile(),
+            promotions=_sample_promotions(),
+            policies_cfg=_sample_policies(),
+            products=prods,
+            qa_list=_sample_qa(),
+            raw_user_message=msg,
+            dry_run=True,
+        )
+
+    # 1. 4+ mentioned SKUs -> NO images attached
+    sess4: dict[str, Any] = {}
+    ex4 = _mk(sess4, "xem nhiều mẫu")
+    r4 = ex4.execute("search_products", {"query": "", "limit": 5})
+    assert r4["count"] >= 4
+    reply_all = "\n".join(
+        f"{i}. {p['name']}: {p['retail_price']:,}đ".replace(",", ".")
+        for i, p in enumerate(r4["products"][:4], 1)
+    )
+    cards4 = ex4.resolved_output_cards(final_reply=reply_all)
+    assert all(not c.get("image_url") for c in cards4)
+
+    # 2. 3 search hits, reply presents reordered 2-item subset [B, A] -> ONLY [B, A] images & synced last_products
+    sess3: dict[str, Any] = {}
+    ex3 = _mk(sess3, "xem yến cho bé")
+    r3 = ex3.execute("search_products", {"audience": "tre em", "limit": 3})
+    assert r3["count"] == 3
+    p_a, p_b = r3["products"][0], r3["products"][1]
+    reply_sub = (
+        f"1. {p_b['name']}: {p_b['retail_price']:,}đ\n"
+        f"2. {p_a['name']}: {p_a['retail_price']:,}đ"
+    ).replace(",", ".")
+    cards_sub = ex3.resolved_output_cards(final_reply=reply_sub)
+    assert [c["sku"] for c in cards_sub] == [p_b["sku"], p_a["sku"]]
+    assert all(bool(c.get("image_url")) for c in cards_sub)
+    ex3.sync_last_products_from_reply(reply_sub)
+    assert sess3["last_products"] == [p_b["sku"], p_a["sku"]]
+
+    # 3. preserve_last_products turn (query="2") must NOT overwrite prior 5-item list
+    prior_list = [p["sku"] for p in r4["products"][:5]]
+    sess_pres: dict[str, Any] = {"last_products": list(prior_list)}
+    ex_pres = _mk(sess_pres, "tư vấn mẫu 2")
+    r_pres = ex_pres.execute("search_products", {"query": "2"})
+    assert r_pres["count"] == 1
+    p2 = r_pres["products"][0]
+    ex_pres.sync_last_products_from_reply(f"Dạ {p2['name']} giá {p2['retail_price']:,}đ ạ.".replace(",", "."))
+    assert sess_pres["last_products"] == prior_list
+
+    # 4. Order tool called in same turn -> images stay suppressed even if final_reply names 2 products
+    sess_ord: dict[str, Any] = {}
+    ex_ord = _mk(sess_ord, "đặt 2 hũ KN-YDP70")
+    ex_ord.execute("search_products", {"query": "yến", "limit": 2})
+    ex_ord.execute("prepare_order_summary", {"items": [{"sku": "KN-YDP70", "qty": 2}]})
+    ord_cards = ex_ord.resolved_output_cards(final_reply=f"1. {p_a['name']}: {p_a['retail_price']:,}đ".replace(",", "."))
+    assert all(not c.get("image_url") for c in ord_cards)
+
+
+def test_strip_repair_meta_prefix_hides_self_repair_seam_without_hurting_normal_reply():
+    from app.agent_core import _strip_repair_meta_prefix
+
+    repaired_1726 = (
+        "Dạ em xin trả lời lại cho chính xác nha anh:\n\n"
+        "Về mua 7 hũ yến chưng đường phèn, các mẫu được tặng 1 hũ/lốc cùng loại:\n\n"
+        "1. DTNest - Yến chưng đường phèn 70ml: 50.000đ/hũ — mua 7 tặng 1 hũ"
+    )
+    cleaned = _strip_repair_meta_prefix(repaired_1726)
+    assert "trả lời lại" not in cleaned.lower()
+    assert cleaned.startswith("Dạ về mua 7 hũ yến chưng đường phèn")
+    assert "1. DTNest - Yến chưng đường phèn 70ml: 50.000đ/hũ" in cleaned
+
+    repaired_brand = "Dạ em xin đính chính lại thông tin ạ:\n\nDTNest - Yến chưng đường phèn 70ml giá 50.000đ ạ."
+    cleaned_brand = _strip_repair_meta_prefix(repaired_brand)
+    assert "đính chính" not in cleaned_brand.lower()
+    assert cleaned_brand == "Dạ DTNest - Yến chưng đường phèn 70ml giá 50.000đ ạ."
+
+    repaired_inline = "Em xin sửa lại cho chính xác: Về phí ship thì tính theo khu vực ạ."
+    cleaned_inline = _strip_repair_meta_prefix(repaired_inline)
+    assert "sửa lại" not in cleaned_inline.lower()
+    assert cleaned_inline == "Về phí ship thì tính theo khu vực ạ."
+
+    normal_reply = "Dạ em gửi anh bảng giá 2 mẫu yến ạ:\n1. DTNest - Yến chưng đường phèn 70ml: 50.000đ"
+    assert _strip_repair_meta_prefix(normal_reply) == normal_reply
+
+    meta_only = "Dạ em xin trả lời lại cho chính xác nha anh:"
+    assert _strip_repair_meta_prefix(meta_only) == meta_only
+
+
+
+
 
 
 

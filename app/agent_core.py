@@ -452,6 +452,58 @@ _EMPTY_REPAIR_APOLOGY_CUES: tuple[str, ...] = (
 )
 
 
+_REPAIR_META_PREFIX_CUES = (
+    "tra loi lai",
+    "dinh chinh",
+    "sua lai thong tin",
+    "sua lai cho chinh xac",
+    "chinh sua lai",
+    "viet lai cau tra loi",
+    "cap nhat lai cau tra loi",
+    "xin loi vi su nham lan",
+    "nham lan truoc do",
+    "noi lai cho chinh xac",
+    "bao lai cho chinh xac",
+)
+
+
+def _strip_repair_meta_prefix(text: str) -> str:
+    """Ẩn câu mở đầu tự sửa nội bộ ('Dạ em xin trả lời lại...') khi verifier vừa repair 1-shot."""
+    raw = str(text or "")
+    s = raw.strip()
+    if not s:
+        return raw
+
+    def _is_repair_meta_clause(clause: str) -> bool:
+        if len(clause) > 140 or re.search(r"\d", clause):
+            return False
+        norm_cl = normalize_text(clause)
+        return any(cue in norm_cl for cue in _REPAIR_META_PREFIX_CUES)
+
+    had_da = bool(re.match(r"^dạ\b", s, re.IGNORECASE))
+    rest = ""
+    if "\n" in s:
+        first_line, tail = s.split("\n", 1)
+        if _is_repair_meta_clause(first_line.strip()):
+            rest = tail.lstrip(" \t\r\n")
+    if not rest:
+        colon_idx = s.find(":")
+        if 0 < colon_idx <= 120:
+            head = s[:colon_idx].strip()
+            tail = s[colon_idx + 1 :].lstrip(" \t\r\n")
+            if tail and _is_repair_meta_clause(head):
+                rest = tail
+    if not rest:
+        return raw
+
+    if had_da and not re.match(r"^dạ\b", rest, re.IGNORECASE):
+        if re.match(r"^(?:DTNest|KhaNest|Baby\s+Joy|Okinawa|[A-Z]{2,}\b)", rest):
+            rest = f"Dạ {rest}"
+        elif rest[0].isalpha():
+            rest = f"Dạ {rest[0].lower()}{rest[1:]}"
+    return rest
+
+
 def _is_empty_repair_apology(candidate: str, fallback_render: str) -> bool:
     """Chặn câu repair chỉ xin lỗi/chờ kiểm tra lại rỗng thông tin khi tool đã có fallback_render chuẩn từ DB."""
     if not (fallback_render or "").strip():
@@ -1769,7 +1821,8 @@ class AgentCore:
                                 else ""
                             )
                             + "Hãy viết lại ngắn gọn bằng văn bản thuần (không Markdown, không từ 'quy cách'), "
-                            "chỉ dùng đúng giá bán, đối tượng và ưu đãi từ dữ liệu đã cung cấp, tuyệt đối không bịa giá/freeship/chữa bệnh."
+                            "chỉ dùng đúng giá bán, đối tượng và ưu đãi từ dữ liệu đã cung cấp, tuyệt đối không bịa giá/freeship/chữa bệnh. "
+                            "Trả lời thẳng vào câu hỏi khách như lượt trả lời đầu tiên, tuyệt đối không mở đầu kiểu 'em xin trả lời lại', 'em xin đính chính' hay nhắc tới lỗi trước đó."
                         ),
                     },
                 ]
@@ -1853,7 +1906,7 @@ class AgentCore:
                         if ok_rep and not _is_empty_repair_apology(cand_rep, executor.fallback_render):
                             repaired = cand_rep
             if repaired:
-                cleaned_reply = repaired
+                cleaned_reply = _strip_repair_meta_prefix(repaired)
                 verifier_repaired = True
             elif executor.fallback_render:
                 verifier_fallback_reason = f"tool_fallback:{ver_reason}"
@@ -1886,7 +1939,8 @@ class AgentCore:
             matched_level = f"verifier_fallback:{verifier_fallback_reason}"
         else:
             matched_level = f"tools:{','.join(dict.fromkeys(tool_calls_log))}" if tool_calls_log else "agent_direct"
-        out_cards = executor.resolved_output_cards()
+        out_cards = executor.resolved_output_cards(final_reply=cleaned_reply)
+        executor.sync_last_products_from_reply(cleaned_reply)
         # Case #45: LLM trả lời thẳng 1 mẫu trong last_products không gọi tool -> tự đính kèm 1 ảnh nếu mẫu có ảnh
         if (
             not out_cards
