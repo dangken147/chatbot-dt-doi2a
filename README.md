@@ -1,8 +1,9 @@
 # Chatbot AI Bán Hàng & Chăm Sóc Khách Hàng — Đội 2A
 
-Hệ thống Chatbot AI tư vấn & chốt đơn tự động trên **Facebook Fanpage (Meta Messenger Webhook)**, đi kèm **Trang Quản Trị Dữ Liệu 5 Phân Hệ** (cho cả đội vận hành không cần sửa code), **Live Execution Graph** trực quan hóa từng bước xử lý thời gian thực, và endpoint headless `POST /api/chat` sẵn sàng tích hợp Website.
+Hệ thống Chatbot AI tư vấn & chốt đơn tự động trên **Facebook Fanpage (Meta Messenger Webhook)**, đi kèm **Trang Quản Trị Dữ Liệu có tab Dashboard BI** (cho cả đội vận hành không cần sửa code), **Live Execution Graph** trực quan hóa từng bước xử lý thời gian thực, và endpoint headless `POST /api/chat` sẵn sàng tích hợp Website.
 
-> **Trạng thái mặc định (Vỏ rỗng sạch):** Repo chỉ chứa mã nguồn, tệp mẫu `.env.example` và cấu trúc JSON rỗng trong `data/`. Không chứa API Key, Token, hay cơ sở dữ liệu thật (`dt_chatbot.db` tự sinh cục bộ khi chạy và bị chặn bởi `.gitignore`). Thành viên sau khi clone có thể nhập trực tiếp hoặc Import CSV dữ liệu sản phẩm/Q&A ngay trên Trang Quản Trị.
+> **Dữ liệu mẫu sạch tích hợp sẵn (Offline-ready cho VPS DT Lab)**
+> Repo đi kèm bộ dữ liệu mẫu sạch `data/seed_products.json` (**43 SKU**) và `data/seed_qa.json` (**126 câu Q&A**), tự động nạp vào SQLite nội bộ khi khởi động lần đầu để chạy demo độc lập trên VPS mà không cần khóa API ngoài. Cơ sở dữ liệu vận hành (`*.db`), khóa riêng và thông tin kết nối cục bộ (`.env`) đều nằm trong `.gitignore`.
 
 ---
 
@@ -55,7 +56,8 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 ### Đường dẫn truy cập sau khi chạy
 
-- **Trang Quản Trị 5 Phân Hệ:** `http://127.0.0.1:8000`
+- **Trang Quản Trị:** `http://127.0.0.1:8000`
+  - **Dashboard BI:** Theo dõi AOV, doanh thu & đơn hàng, tỷ lệ bot tự xử lý, độ trễ p50/p95, sản phẩm quan tâm nhiều và biểu đồ theo kênh. Luồng test/eval được ẩn khỏi thống kê vận hành thật.
   - **Context tài liệu:** Cấu hình danh tính thương hiệu, Hồ sơ công ty, quản lý System Prompt có lưu phiên bản + rollback, và thêm/sửa/xóa/Import-Export CSV **Kho Q&A & Từ khóa 3 cấp**.
   - **SKU:** Tìm kiếm, lọc nhóm và thêm/sửa/xóa/Import CSV danh mục sản phẩm trực tiếp vào SQLite nội bộ.
   - **Khuyến mãi:** Bật/tắt cộng dồn (`allow_stacking`), chỉnh `Mua X tặng Y`, `Đơn từ N giảm M`, `Phí ship` và test bẫy ngay tại chỗ.
@@ -69,7 +71,7 @@ Tab Dashboard dùng React, Animate UI và Motion. FastAPI phục vụ bản buil
 `static/dashboard-build/`, nên khi chạy chatbot bình thường không cần khởi động
 Node.js. Mã nguồn nằm trong `dashboard-ui/`.
 
-Khi sửa giao diện Dashboard, cài Node.js 20.19+ hoặc 22.12+ và chạy
+Khi sửa giao diện Dashboard, cài Node.js 20.19+ hoặc 22.12+ và chạy:
 
 ```powershell
 Set-Location dashboard-ui
@@ -131,10 +133,10 @@ Content-Type: application/json
 ## 5. Kiểm Thử Tự Động, Đánh Giá RAG (`0đ` API) & Lưu Ý Bảo Mật
 
 ```powershell
-# 1. Toàn bộ bộ kiểm thử hồi quy offline (32 file test, 245 cases, khóa mạng/API thật)
+# 1. Chạy toàn bộ bộ kiểm thử hồi quy offline (cô lập mạng & .env)
 $env:LLM_MODE='offline'; .\.venv\Scripts\python.exe -m pytest -q
 
-# 2. Bộ đo định lượng RAG & tìm kiếm sản phẩm (48 golden cases, ~1.2s, read-only, 0 API calls)
+# 2. Đo định lượng Golden RAG và tìm kiếm sản phẩm (0 API calls)
 .\.venv\Scripts\python.exe scripts/eval_rag_retrieval.py
 
 # 3. Thống kê trace vận hành, Verifier & failover đa nhà cung cấp (read-only)
@@ -144,13 +146,54 @@ $env:LLM_MODE='offline'; .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe scripts/export_bug_regression.py --status open --format pytest-stub
 ```
 
-**Chỉ số kiểm chứng offline hiện tại (`0đ` phí API tìm kiếm & kiểm thử):**
+**Kết quả kiểm thử offline hiện tại:**
 
 | Hạng mục | Kết quả đo thực tế | Công cụ kiểm chứng |
 | :--- | :--- | :--- |
-| Bộ test hồi quy offline | `245 passed, 0 failed` (`~17.6s`) | `pytest` (`32` tệp test, cô lập mạng & `.env`) |
-| Golden Retrieval Eval (`qa_rag` / `lookup_knowledge`) | Recall@3 `100.0%` · FPR `0.0%` (`~1.2s`) | `scripts/eval_rag_retrieval.py` (`48` ca, `4` nhóm) |
+| Bộ test hồi quy offline | `280 passed, 0 failed` | `pytest -q` (khóa mạng/API ngoài) |
+| Golden Retrieval Eval (`qa_rag` / `lookup_knowledge`) | Recall@3 `100.0%` · Tỷ lệ nhận nhầm `0.0%` | `scripts/eval_rag_retrieval.py` |
 | Golden Retrieval Eval (`search_products`) | Recall@1 `100.0%` · Recall@3 `100.0%` · MRR `1.000` | `scripts/eval_rag_retrieval.py` |
 
 - Các tệp `.env`, `credentials.json`, `*.key`, `*.pem`, `*.db` đã nằm trong `.gitignore` — **tuyệt đối không commit API Key, Page Access Token hoặc dữ liệu khách hàng thật lên GitHub**.
 - Khi dùng model cỡ nhỏ hoặc muốn giữ ngữ cảnh gọn, nên đặt `COMPACT_AFTER_MESSAGES=6` trong `.env`.
+
+---
+
+## 6. Deploy VPS DT Lab V4.2 — Nhóm 2A
+
+Môi trường VPS DT Lab V4.2 sử dụng cấu hình trong `dtlab/` (`dtlab/Dockerfile`, `dtlab/compose.yaml`), giới hạn tài nguyên container **168 MiB RAM** (`network_mode: none`), cơ sở dữ liệu SQLite bền vững lưu tại `/state/dt_chatbot.db`. Trang web công khai của nhóm: [https://nhom2a.upbase.vn/](https://nhom2a.upbase.vn/).
+
+### Chuẩn bị
+
+- `dtlab/` nằm cùng cấp với `app/`, chứa `Dockerfile` và `compose.yaml` tương thích runtime `dtlab-runtime:py312-1`.
+- Dữ liệu mẫu sạch (`43` SKU + `126` Q&A) được tự động nạp từ `data/seed_products.json` và `data/seed_qa.json` khi `/state/dt_chatbot.db` chưa có bảng; không đưa database vận hành hoặc dữ liệu khách hàng thật vào Git.
+- Vì container chạy `network_mode: none` (không truy cập Internet ra ngoài), hệ thống tự động vận hành ở chế độ offline fallback sạch (tra giá, khuyến mãi, Q&A RAG, tạo đơn nháp/chốt đơn và Dashboard BI đầy đủ).
+
+### Triển khai và cập nhật trên VPS
+
+Đăng nhập SSH tài khoản nhóm `dtb2a` rồi chạy lần lượt từng lệnh (xác nhận viết hoa `OK` khi hệ thống hỏi; riêng `dt publish` gõ `PUBLIC`):
+
+```text
+dt git pull
+dt compose build
+dt compose up -d
+dt health
+dt db check
+dt publish
+```
+
+> **Lưu ý quan trọng của DT Lab V4.2:** Mọi lệnh `dt compose up -d`, `start`, `stop`, `restart`, `down` đều tự động đưa website về trạng thái `PRIVATE`. Luôn chạy `dt publish` (xác nhận `PUBLIC`) ở bước cuối cùng và kiểm tra lại bằng `dt publish status` rồi mở [https://nhom2a.upbase.vn/](https://nhom2a.upbase.vn/) ở tab ẩn danh.
+
+### Kiểm tra, giám sát và bàn giao
+
+```text
+dt health
+dt db check
+dt publish status
+dt compose stats
+dt compose logs
+```
+
+- Khi cần chia sẻ link xem thử riêng tư (hết hạn sau 2 giờ, không mở công khai), dùng `dt review` và đóng lại bằng `dt review close` sau khi hoàn tất.
+- Khi có bản sao lưu trước khi nâng cấp schema, dùng `dt db backup` rồi `dt db migrate`.
+- Trước khi bàn giao, ghi lại mã commit SHA đang chạy, kết quả `dt health` (`HTTP 200`), trạng thái `dt publish status`, rồi gõ `exit` để thoát phiên SSH.
