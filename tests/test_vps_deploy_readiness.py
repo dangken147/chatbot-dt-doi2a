@@ -169,4 +169,14 @@ def test_dtlab_docker_profile_matches_vps_template():
     assert ign == ["*", "!release.txt", "!Dockerfile"]
 
 
+def test_admin_frontend_throttles_api_concurrency_and_retries_transient_502():
+    root = Path(__file__).resolve().parent.parent
+    html = (root / "static" / "index.html").read_text(encoding="utf-8")
+    assert "const MAX_CONCURRENT_API = 2;" in html
+    assert "resp.status === 502 || resp.status === 503 || resp.status === 504" in html
+    assert 'window.addEventListener("load"' in html
+    assert "_dashboardScriptRetried" in html
+
+
+
 

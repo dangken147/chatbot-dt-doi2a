@@ -4111,11 +4111,55 @@
       return Number(n || 0).toLocaleString("vi-VN") + "đ";
     }
 
+    const MAX_CONCURRENT_API = 2;
+    let _apiInFlight = 0;
+    const _apiWaiters = [];
+
+    function _acquireApiSlot() {
+      if (_apiInFlight < MAX_CONCURRENT_API) {
+        _apiInFlight++;
+        return Promise.resolve();
+      }
+      return new Promise(resolve => _apiWaiters.push(resolve));
+    }
+
+    function _releaseApiSlot() {
+      const next = _apiWaiters.shift();
+      if (next) next();
+      else _apiInFlight = Math.max(0, _apiInFlight - 1);
+    }
+
     async function api(url, opts = {}) {
-      const resp = await fetch(url, opts);
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
-      return data;
+      const method = String(opts.method || "GET").toUpperCase();
+      const maxAttempts = method === "GET" ? 3 : 1;
+      let lastErr = null;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (attempt > 0) {
+          await new Promise(r => setTimeout(r, attempt === 1 ? 250 : 600));
+        }
+        await _acquireApiSlot();
+        try {
+          const resp = await fetch(url, opts);
+          if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt < maxAttempts - 1) {
+            lastErr = new Error(`HTTP ${resp.status}`);
+            continue;
+          }
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            const err = new Error(data.detail || `HTTP ${resp.status}`);
+            err._noRetry = true;
+            throw err;
+          }
+          return data;
+        } catch (err) {
+          lastErr = err;
+          if (err && err._noRetry) throw err;
+          if (attempt >= maxAttempts - 1) throw err;
+        } finally {
+          _releaseApiSlot();
+        }
+      }
+      throw lastErr || new Error("API request failed");
     }
 
     function _updateTabHash(tab, subtab = "") {
@@ -4350,7 +4394,20 @@
       }
     }
 
+    let _dashboardScriptRetried = false;
+
     function onDashboardScriptError() {
+      if (!_dashboardScriptRetried) {
+        _dashboardScriptRetried = true;
+        setTimeout(() => {
+          const s = document.createElement("script");
+          s.type = "module";
+          s.src = "/static/dashboard-build/dashboard.js?retry=" + Date.now();
+          s.onerror = onDashboardScriptError;
+          document.body.appendChild(s);
+        }, 450);
+        return;
+      }
       const target = document.getElementById("dashContent");
       if (!target) return;
       target.setAttribute("aria-busy", "false");
@@ -8804,16 +8861,23 @@
     });
 
     /* ==================== INIT ==================== */
-    (async function init() {
+    async function init() {
       const mHash = location.hash.match(/^#tab=([^:]+)(?::(.+))?$/);
       if (mHash) switchTab(decodeURIComponent(mHash[1]), mHash[2] ? decodeURIComponent(mHash[2]) : "");
       syncHistoryViewportMode();
       try {
-        await Promise.all([loadHealth(), loadContext(), loadSkus(), loadPromotions(), loadPolicies(), loadSettings()]);
+        await loadHealth();
+        await loadContext();
+        await loadSkus();
+        await loadPromotions();
+        await loadPolicies();
+        await loadSettings();
       } catch (e) {
         toast("Không tải được dữ liệu: " + e.message);
       }
-    })();
+    }
+    if (document.readyState === "complete") init();
+    else window.addEventListener("load", () => { void init(); }, { once: true });
   </script>
   <script type="module" src="/static/dashboard-build/dashboard.js" onerror="onDashboardScriptError()"></script>
 </body>
